@@ -1,6 +1,9 @@
 // 联机传输抽象契约（GameTransport）与存档/房主迁移检查点快照结构。
 // 之所以提取此接口，是因为系统真实存在 3 套可切换实现：
-// 1. LocalTransport（单机直连） 2. DevWsTransport（开发期本地多窗口仿真） 3. SteamSdrTransport（正式版 Steam 中继）。
+// 1. LocalTransport（单机直连与教学残局） 2. DevWsTransport（开发期本地多窗口仿真） 3. SteamSdrTransport（正式版 Steam 中继）。
+// v0.3.0 联机体验扩展：
+// - PublicLobbySummary 新增 `hasPasscode`（4 位数字密令房锁标）与 `isRanked`（论道天梯分池标记，隔离普通大厅与天梯队列）；
+// - StateSyncEnvelope 新增 `turnDeadlineMs`（75s 主回合 / 15s 中断防烧绳截止毫秒时间戳）与 `quickChat`（3s 限流仙侠快捷传音事件）。
 
 import type { GameAction } from './actions';
 import type { GameEvent } from './events';
@@ -19,13 +22,15 @@ export interface RoomSeatInfo {
   aiTakeover: boolean;
 }
 
-/** 公开大厅列表单条房间摘要 */
+/** 公开大厅列表单条房间摘要（hasPasscode=true 表示需输入 4 位数字房间密令方可加入） */
 export interface PublicLobbySummary {
   lobbyId: string;
   hostName: string;
   playerCount: number;
   maxPlayers: number;
   status: 'waiting' | 'playing';
+  hasPasscode?: boolean;
+  isRanked?: boolean;
 }
 
 /** 单机本地/Steam Cloud 存档快照结构 */
@@ -49,7 +54,7 @@ export interface MigrationCheckpoint {
   encodedState: string;
 }
 
-/** 权威端向单名客户端推送的帧同步数据包 */
+/** 权威端向单名客户端推送的帧同步数据包（含可选联机回合截止时间戳与快捷传音事件） */
 export interface StateSyncEnvelope {
   stateVersion: number;
   view: PlayerView;
@@ -57,6 +62,12 @@ export interface StateSyncEnvelope {
   seats: RoomSeatInfo[];
   hostPlayerId: string;
   checkpoint?: MigrationCheckpoint;
+  turnDeadlineMs?: number;
+  quickChat?: {
+    playerId: string;
+    emoteId: string;
+    sentAt: number;
+  };
 }
 
 export type TransportConnectionStatus =
@@ -71,6 +82,7 @@ export interface GameTransport {
   getLocalPlayerId(): string;
   getStatus(): TransportConnectionStatus;
   sendAction(action: GameAction): Promise<void>;
+  sendQuickChat?(emoteId: string): Promise<void>;
   onSync(listener: (envelope: StateSyncEnvelope) => void): () => void;
   onStatusChange(listener: (status: TransportConnectionStatus) => void): () => void;
   disconnect(): void;

@@ -136,6 +136,12 @@ export type GameAction =
       snatch: boolean;
     }
   | {
+      /** 开战前宗门遁令突围响应：被攻击方或被夺宝原买家选择是否捏碎 1 枚遁令投 1D6>=3 免战突围 */
+      type: 'USE_ESCAPE_TOKEN';
+      playerId: string;
+      useToken: boolean;
+    }
+  | {
       /** PVP 2D6 决斗反应窗口：激发战斗法宝、诛仙剑狂重投单骰、神符天师焚符、破界巨灵爆法宝，或结束反应 */
       type: 'COMBAT_REACT';
       playerId: string;

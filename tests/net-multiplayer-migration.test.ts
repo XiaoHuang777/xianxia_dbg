@@ -98,9 +98,9 @@ describe('规则 9：联机权威房间防透视、30s 掉线托管重连与房�
       },
     );
 
-    // 原房主先走完移动阶段进入 TURN_ACTION（假设在行动阶段中途拔网线/崩溃掉线！）
+    // 原房主先走完移动阶段（出山至 O-1，若有动态奇遇一并解完）进入稳定的空间坐标后再崩溃掉线！
     const m1 = getLegalActions(oldRoom.getAuthoritativeState(), 'host_p1').find(
-      (a) => a.type === 'MOVE' && a.targetNodeId === 'I-2',
+      (a) => a.type === 'MOVE' && a.targetNodeId === 'I-1',
     )!;
     oldRoom.handlePlayerAction('host_p1', m1);
     const versionBeforeCrash = oldRoom.getStateVersion();
@@ -127,7 +127,7 @@ describe('规则 9：联机权威房间防透视、30s 掉线托管重连与房�
       connected: false,
       aiTakeover: true,
     });
-    expect(migratedRoom.getAuthoritativeState().players[0].nodeId).toBe('I-2');
+    expect(migratedRoom.getAuthoritativeState().players[0].nodeId).toBe('I-1');
 
     // 新房主的 AI 托管立即帮掉线的原房主完成剩余行动阶段并切入新房主 peer_p2 本人的回合！
     while (getPriorityPlayerId(migratedRoom.getAuthoritativeState()) === 'host_p1') {

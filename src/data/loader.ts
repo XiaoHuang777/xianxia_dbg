@@ -129,8 +129,9 @@ export function loadGameDatabase(): GameDatabase {
     mapById[node.id] = node;
   }
 
-  // 隐含防错契约：外圈节点的 neighbors 从数据源头就不包含任何内圈宗门 ID，使寻路 DFS 天然不可能从外圈逆行走回内圈；
-  // 唯有在 PVP 决斗战败选择“重伤损道”时，才由 combat-snatch 规则直接将败者坐标重置回所选的 I-1..I-4 宗门格。
+  // 拓扑安全契约（v0.3.0 独立宗门与双向山门规则）：
+  // 1. 内圈 4 座宗门（I-1..I-4）互不相通，各自 neighbors 严禁指向任何其他 inner 节点；
+  // 2. 外圈仅 4 座山门格（type === 'gate'）可双向连通其唯一对应的内圈宗门（exitGate），其余荒野与坊市格严禁直连内圈。
   const innerNodes = mapNodes.filter((n) => n.ring === 'inner');
   const outerNodes = mapNodes.filter((n) => n.ring === 'outer');
   if (innerNodes.length !== 4 || outerNodes.length !== 12) {
@@ -142,8 +143,15 @@ export function loadGameDatabase(): GameDatabase {
       if (!target) {
         throw new Error(`配表错误：节点 ${node.id} 指向不存在的邻居 ${neighborId}`);
       }
-      if (node.ring === 'outer' && target.ring === 'inner') {
-        throw new Error(`配表错误：外圈节点 ${node.id} 非法连通了内圈节点 ${neighborId}`);
+      if (node.ring === 'inner' && target.ring === 'inner') {
+        throw new Error(`配表错误：内圈宗门必须独立互不相通 (${node.id} -> ${neighborId})`);
+      }
+      if (
+        node.ring === 'outer' &&
+        target.ring === 'inner' &&
+        (node.type !== 'gate' || node.exitGate !== neighborId)
+      ) {
+        throw new Error(`配表错误：非山门外圈节点 ${node.id} 非法连通了内圈节点 ${neighborId}`);
       }
     }
     if (node.ring === 'inner' && (!node.exitGate || mapById[node.exitGate]?.ring !== 'outer')) {

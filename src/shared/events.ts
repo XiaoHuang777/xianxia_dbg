@@ -3,6 +3,12 @@
 // 前端 PresentationDirector 按队列逐条播放飞牌、粒子、骰子与音效，彻底告别通过 State Diff 猜动画。
 // 示例：一次买牌触发夺宝并决斗时，依次产出 CARD_BOUGHT -> SNATCH_DECLARED -> COMBAT_STARTED -> COMBAT_CONCLUDED。
 // 联机隐私约束：所有含暗牌信息的事件在广播前均须经过 projectEventsForViewer 按接收者席位脱敏。
+//
+// v0.3.0 新增高潮博弈与动态世界事件说明：
+// - ESCAPE_TOKEN_USED   ：防守方在主动被攻或被夺宝开战前捏碎 1 枚【宗门遁令】，携带 1D6 点数 `roll`、`guaranteed`（虚空挪移令必成）与 `succeeded`；
+// - OUTER_MAP_REFRESHED ：全局轮次每推进 1 大轮时触发，广播本轮新刷出奇遇迷雾的 4 个节点 ID 与野生灵草的 3 个节点 ID；
+// - 暗藏纳戒脱敏契约     ：当玩家装备纯战斗法宝（revealed=false）产出 `CARD_PLAYED(equippedAsTreasure=true)` 时，
+//   非本人席位收到的脱敏事件中 `cardId` 会被改写为 `'hidden_treasure'`，战报据此渲染“将一件秘宝收入《暗藏纳戒》”而不泄露底牌！
 
 import type { LineageBranch, VictoryReason } from './types';
 
@@ -102,6 +108,23 @@ export type GameEvent =
       snatcherId: string;
       buyerId: string;
       cardId: string;
+    }
+  | {
+      /** 开战前防守方捏碎【宗门遁令】突围检定事件：roll>=3（或持虚空挪移令必成）直接化解战斗 */
+      type: 'ESCAPE_TOKEN_USED';
+      playerId: string;
+      attackerId: string;
+      kind: 'active_attack' | 'snatch';
+      roll: number;
+      guaranteed: boolean;
+      succeeded: boolean;
+    }
+  | {
+      /** 每大轮开始时外圈 9 个非坊市动态格重新随机刷新 4 处奇遇迷雾与 3 株灵草事件 */
+      type: 'OUTER_MAP_REFRESHED';
+      round: number;
+      encounterNodeIds: string[];
+      herbNodeIds: string[];
     }
   | {
       /** 1v1 零手牌决斗开场事件：同步展示双方初始 2D6 掷骰点数并展开决斗卷轴 */

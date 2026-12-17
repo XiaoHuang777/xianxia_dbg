@@ -6,6 +6,17 @@
 // - 突破一阶境界基础分 +120 ~ +260（随境界攀升递增，冲刺元婴渡劫最高优先级）；
 // - 采集缺失属性灵草 +38 ~ +55（凑齐三色破境硬门槛时额外叠加破境紧迫度权重）；
 // - 斩杀匹配本流派转职材料的妖兽 +45 ~ +75，废牌精简净化 +22 ~ +35，零收益空转动作严控 <= 0。
+//
+// v0.3.0 四档难度梯度（easy / normal / hard / tribulation）与新机制博弈估值契约：
+// 1. 难度行为区分度（零作弊、纯靠估值视野深度与扰动幅度拉开梯度）：
+//    - `easy`（初窥门径）：附加适度评分温度抖动，降低主动杀人夺宝与围猎护道者的侵略性，给新手留出从容构筑与体验奇遇的空间；
+//    - `normal`（江湖历练）：标准 VU 价值评估，兼顾采草冲关、猎妖转职与高性价比坊市竞拍；
+//    - `hard` / `tribulation`（大荒争锋 / 九天劫数）：零失误贪心算路，当侦测到场上任何对手挂上 `tribulationPending` 元婴护道标记时，
+//      大幅拉高靠近该对手并发起主动 PVP 决斗的权重（迫使其破财逃脱中断渡劫），同时精准利用主动烧草省灵力买核心高费牌！
+// 2. 宗门遁令（USE_ESCAPE_TOKEN）与补令走位估值：
+//    - 当被夺取高价值外圈重宝、自身正处残血（`daoBase === 1`）或装备了 100% 必成的《虚空挪移令》时，AI 优先捏碎遁令免战保牌；
+//    - 唯独当 AI 自身正处于 `tribulationPending` 元婴护道期且胜算占优时，会拒绝捏碎遁令（因遁令移位会自断元婴渡劫！）而选择正面迎敌；
+//    - 当身处山门格（O-1/O-4/O-7/O-10）且 `escapeTokens === 0`、道基受损时，赋予 1 步退入宗门补令休整正向防身加分。
 
 import { loadGameDatabase } from '../data/loader';
 import type { GameAction } from '../shared/actions';
@@ -61,7 +72,12 @@ function estimateStaticCombatPower(player: PlayerProjectedState, isDefender: boo
 
   let power = tier.combat + db.realms[player.realmIndex].pvpBonus;
   for (const eq of player.treasures) {
-    const t = db.cardById[eq.cardId].treasure;
+    // 对手暗藏在纳戒中的未亮明战斗法宝（hidden_treasure）按平均 +1.8 威胁期望估算，严格遵守零透视公平原则
+    if (eq.cardId === 'hidden_treasure') {
+      power += 1.8;
+      continue;
+    }
+    const t = db.cardById[eq.cardId]?.treasure;
     if (!t) continue;
     power += t.passiveCombat + (isDefender ? t.passiveDefense : 0);
   }
@@ -146,10 +162,12 @@ function evaluateCardAcquisitionValue(
     }
   }
 
-  // 破境仙丹按当前所处境界精准匹配价值
+  // 破境仙丹与宗门遁令卡按当前所处态势精准匹配价值
   if (cardCfg.id === 'auc_zhujidan' && player.realmIndex <= 2) score += 9 * weights.breakthrough;
   if (cardCfg.id === 'auc_jiedandan' && player.realmIndex <= 5) score += 11 * weights.breakthrough;
   if (cardCfg.id === 'auc_poyingdan' && player.realmIndex >= 5) score += 13 * weights.breakthrough;
+  if (cardCfg.id === 'in_jinchan') score += player.escapeTokens === 0 ? 4.5 : 2.2;
+  if (cardCfg.id === 'out_xukong') score += player.escapeTokens === 0 ? 6.0 : 3.5;
 
   return score;
 }
@@ -173,35 +191,41 @@ export function scoreLegalAction(
 
   switch (action.type) {
     case 'MOVE': {
-      // 移动阶段选格策略：
-      // 1. 第 1 回合倾向留在内圈买 1 张低费过渡牌稳固灵力基底，第 2 回合起赋予外圈 +12 分驱动尽早出山；
-      // 2. 缺大境瓶颈灵草时以最高倍率冲向有草节点，阵符修额外偏好大荒奇遇格享受翻 2 选 1 收益。
+      // v0.3.0 移动选格策略（适配独立宗门原地闭关、单步进出山门补遁令、以及外圈每大轮动态刷新 4 奇遇 + 3 灵草）：
+      // 1. 第 1 回合倾向留在内圈原地闭关买 1 张宗门过渡牌，第 2 回合起果断走 1 步出山门闯大荒；
+      // 2. 在外圈唯有残血（daoBase === 1）且失去宗门遁令（escapeTokens === 0）时才考虑从山门退入内圈补令避祸，其余时刻不盲目回宗亏节奏；
+      // 3. 动态追踪 view.nodeHerbs 与 view.nodeEncounters 抢夺当轮刷出的明置灵草与奇遇迷雾。
       const dest = db.mapById[action.targetNodeId];
+      const difficulty = view.aiDifficulty ?? 'normal';
+      const hardBoost = difficulty === 'hard' || difficulty === 'tribulation' ? 1.25 : 1.0;
       let score = 0;
-      // 鼓励第 1 回合买完宗门牌后第 2 回合尽早出山抢资源
+
       if (dest.ring === 'outer') {
-        score += 12;
+        score += 14;
+      } else if (player.nodeId === dest.id) {
+        // 宗门原地闭关：仅首回合尚未购牌发育时推荐闭关 1 次，第 2 回合起尽快出山
+        score += view.round === 1 ? 18 : 2;
       } else {
-        score += view.round === 1 ? 8 : 2;
+        // 从外圈山门退回内圈宗门：仅当无遁令且残血避险时赋予正收益，否则抑制回宗拖慢破境
+        score += player.escapeTokens === 0 && player.daoBase <= 1 ? 22 : -8;
       }
 
       const needHerbs = getNeededHerbsForNextBottleneck(player);
       if ((view.nodeHerbs[dest.id] ?? 0) > 0) {
-        // 全流派在外圈缺大境破境灵草时均优先抢占灵草格，同时控草压制丹修滚雪球
-        score += (needHerbs > 0 ? 25 : 13) * Math.max(1.05, weights.herb);
+        score += (needHerbs > 0 ? 26 : 14) * Math.max(1.05, weights.herb) * hardBoost;
       }
-      if (dest.type === 'encounter') {
-        score += (player.lineageId === 'zhen' ? 16 : 12) * weights.economy;
+      if (view.nodeEncounters?.[dest.id] || dest.type === 'encounter') {
+        score += (player.lineageId === 'zhen' ? 17 : 12.5) * weights.economy;
       }
       if (dest.type === 'market' && player.stones >= 2) {
-        score += 7 * weights.economy;
+        score += 7.5 * weights.economy;
       }
       const drop = view.groundDrops[dest.id];
       if (drop) {
-        score += (drop.stones * 3 + drop.herbs * 6);
+        score += drop.stones * 3 + drop.herbs * 6;
       }
 
-      // 杀伐型或场上有人正在元婴护道时，主动贴近目标准备狙击
+      // 杀伐型、困难难度或场上有人正在元婴护道/高境界悬赏领跑时，主动贴近目标准备狙击
       for (const other of view.players) {
         if (!other.alive || other.id === player.id) continue;
         const dist =
@@ -211,12 +235,12 @@ export function scoreLegalAction(
                 12 - Math.abs((dest.order ?? 0) - (db.mapById[other.nodeId].order ?? 0)),
               )
             : 99;
-        if (dist <= 1 && other.tribulationPending) {
-          score += 25;
-        } else if (dist <= 1 && profile === 'aggressor') {
+        if (dist <= 1 && other.tribulationPending && difficulty !== 'easy') {
+          score += 28 * hardBoost;
+        } else if (dist <= 1 && profile === 'aggressor' && difficulty !== 'easy') {
           const advantage =
             estimateStaticCombatPower(player, false) - estimateStaticCombatPower(other, true);
-          if (advantage >= 1.5) score += 9;
+          if (advantage >= 1.5) score += 9 + Math.max(0, other.realmIndex - player.realmIndex) * 2;
         }
       }
       return score;
@@ -264,6 +288,9 @@ export function scoreLegalAction(
       // 已筑基吃筑基丹或已结丹吃结金丹免费升小阶，无脑最高优
       if (eq.cardId === 'auc_zhujidan' || eq.cardId === 'auc_jiedandan') return 120;
       if (eq.cardId === 'auc_lingyaoxia') return 82;
+      if (eq.cardId === 'out_xukong') {
+        return player.escapeTokens === 0 && player.daoBase <= 2 ? 77 : -30;
+      }
       if (eq.cardId === 'out_jiuqiao') {
         return action.mode === 'herb' && getNeededHerbsForNextBottleneck(player) > 0 ? 78 : 74;
       }
@@ -290,15 +317,15 @@ export function scoreLegalAction(
     }
 
     case 'BREAKTHROUGH': {
-      // 冲关破境是《问鼎元婴》主胜利航道：优先使用仙丹减免，且避免在瓶颈前把刚需灵草烧光
+      // 冲关破境评估：支持主动多烧灵草省灵力买牌，但严格优先保住下一大境瓶颈刚需灵草，不无故多烧稀缺灵草
       const isBottleneck = db.realms[player.realmIndex].isBottleneck;
       const neededAfter = isBottleneck ? 0 : (player.realmIndex < 2 ? 1 : player.realmIndex < 5 ? 2 : 3);
       const herbsLeft = player.herbs - db.realms[player.realmIndex].nextCostHerbs - action.burnHerbs;
-      let score = 115 * weights.breakthrough;
+      let score = 115 * weights.breakthrough - action.burnHerbs * 6;
       if (action.useTreasureInstanceId) score += 15;
-      if (player.realmIndex === 8) score += 80; // 引元婴雷劫直接冲刺胜利！
+      if (player.realmIndex === 8) score += 80;
       if (!isBottleneck && action.burnHerbs > 0 && herbsLeft < neededAfter) {
-        score -= action.burnHerbs * 18;
+        score -= action.burnHerbs * 22;
       }
       return score;
     }
@@ -335,19 +362,24 @@ export function scoreLegalAction(
     }
 
     case 'INITIATE_PVP': {
+      const difficulty = view.aiDifficulty ?? 'normal';
+      if (difficulty === 'easy') return -60;
       const target = view.players.find((p) => p.id === action.targetPlayerId);
       if (!target) return -100;
       const myPow = estimateStaticCombatPower(player, false);
       const oppPow = estimateStaticCombatPower(target, true);
       const diff = myPow - oppPow;
-      // 对正在护道渡劫、高境界领跑（>=6）或残血（<=1 道基）的敌人积极发起压制狙击
-      if (target.tribulationPending && diff >= -1.5) return 112;
-      if (target.daoBase === 1 && diff >= 0.5) return 102;
-      if (target.realmIndex >= 6 && target.realmIndex > player.realmIndex && diff >= 1.0) {
-        return 92;
+      const bountyBonus = Math.max(0, target.realmIndex - player.realmIndex) * 4;
+      // 对正在护道渡劫（破财亦会断护道！）、高境界悬赏领跑或残血敌人积极发起狙击
+      if (target.tribulationPending && diff >= -1.5) {
+        return difficulty === 'hard' || difficulty === 'tribulation' ? 128 : 114;
+      }
+      if (target.daoBase === 1 && diff >= 0.5) return 102 + bountyBonus;
+      if (target.realmIndex > player.realmIndex && diff >= 0.5) {
+        return 82 + bountyBonus;
       }
       if (diff >= (profile === 'aggressor' ? 1.0 : 2.5)) {
-        return 52 + diff * 6 * weights.pvp;
+        return 52 + diff * 6 * weights.pvp + bountyBonus;
       }
       return -30;
     }
@@ -356,10 +388,10 @@ export function scoreLegalAction(
       return 1;
 
     case 'DECLARE_SNATCH': {
-      // 场外“跳过下回合杀人夺宝”机会成本核算：
-      // - 普通修士跳过整整一回合的隐含产能损失约 16 VU，唯有对方刚买下高价值至宝/仙丹且己方战力领先 >=1.5 时才值得出手；
-      // - 蛮荒霸体（体修 Lv3-B）夺宝胜仅下回少抽 2 牌（约 6 VU 成本）无需跳回合，故压低门槛高频截胡压制全场。
+      // 场外“跳过下回合杀人夺宝”机会成本核算（初窥门径简单难度从不抢玩家牌，给新手舒适发育期）
       if (!action.snatch) return 10;
+      const difficulty = view.aiDifficulty ?? 'normal';
+      if (difficulty === 'easy') return -50;
       const win = view.snatchWindow;
       if (!win) return 0;
       const buyer = view.players.find((p) => p.id === win.buyerId)!;
@@ -367,9 +399,31 @@ export function scoreLegalAction(
       const diff = estimateStaticCombatPower(player, false) - estimateStaticCombatPower(buyer, true);
       const isManhuang =
         player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'B';
-      const skipCost = isManhuang ? 6 : 16;
+      // 若买家手握宗门遁令，有 66.7% 概率捏碎免战白吞己方跳过回合，需更高收益期望才出手
+      const tokenRiskExtra = buyer.escapeTokens > 0 ? 5 : 0;
+      const skipCost = (isManhuang ? 6 : 16) + tokenRiskExtra;
       const gain = evaluateCardAcquisitionValue(cardCfg, player, weights) + diff * 3.5 * weights.pvp;
       return gain > skipCost && diff >= (isManhuang ? 0 : 1.5) ? 25 + gain : 0;
+    }
+
+    case 'USE_ESCAPE_TOKEN': {
+      // 宗门遁令突围估值：
+      // - 若本人正处于元婴护道期，捏碎遁令逃离会直接中断自己的元婴渡劫！除非战力大幅劣势必败（diff < -2.5），否则绝不自断护道；
+      // - 若为被夺宝（护住刚买的高价值新卡且白赚袭击者跳过下回合）或战力处于劣势/残血，果断捏碎遁令突围！
+      if (!action.useToken) return 15;
+      const esc = view.tokenEscapeWindow;
+      if (!esc) return 0;
+      const attacker = view.players.find((p) => p.id === esc.attackerId);
+      const diff = attacker
+        ? estimateStaticCombatPower(player, true) - estimateStaticCombatPower(attacker, false)
+        : 0;
+      if (player.tribulationPending) {
+        return diff < -2.5 ? 25 : 2;
+      }
+      if (esc.kind === 'snatch') {
+        return diff <= 1.5 ? 45 : 12;
+      }
+      return diff <= 0.5 || player.daoBase <= 1 ? 42 : 8;
     }
 
     case 'COMBAT_REACT': {

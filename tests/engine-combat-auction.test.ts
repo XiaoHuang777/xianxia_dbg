@@ -11,6 +11,22 @@
 // - 契约 C（战中爆发）：战斗法宝在 COMBAT_REACTION 弃置或放逐时，其原本留场常驻战力仍在本场保留并叠加主动爆发值（如 +3 常驻叠 +3 爆发 = +6）；
 // - 契约 D（淘汰终局）：修士累计第 3 次重伤道基崩毁出局，若场上仅剩最后 1 名存活修士则立即触发“唯我独尊”霸道获胜终局；
 // - 契约 E（万宝明拍）：宝船每踏入 O-4/O-8/O-12 刷新全图空草格与外圈最旧牌，外圈修士顺时针竞价并将成交稀有牌直置个人抽牌堆顶。
+//
+// v0.3.0 战斗、宗门遁令、道首悬赏与破财断护道新增接缝断言说明：
+// - 契约 F（宗门遁令拦截）：防守方持有 `escapeTokens === 1` 时，被主动进攻或被夺宝均会先停在 `COMBAT_TOKEN_ESCAPE`；
+//   选择保留遁令（`useToken: false`）才真正扣牌亮剑进入 `COMBAT_REACTION`，而若装备了《虚空挪移令》捏碎遁令则 100% 免战保住新购外圈卡；
+// - 契约 G（破财与遁令双双中断元婴护道）：结丹后期挂有 `tribulationPending = true` 的修士，一旦在决斗战败后选择 `pay_escape` 破财移位逃往外圈空格，
+//   或使用护身玉牌/宗门遁令发生位移，其 `tribulationPending` 必须立刻被清为 `false` 并退还 1 株灵草（唯有【东皇残钟】原地免罚可保留护道标记）；
+// - 契约 H（3-5-4 不规则坊市与原位汰旧）：宝船从 `O-12` 顺时针走 3 步抵达 `O-3` 东海云市开拍，按 `enteredSeq` 原下标替换外圈最旧一格卡牌；
+// - 契约 I（道首悬赏追赶经济）：当低小阶修士在主动挑战或防夺宝决斗中击败高小阶领先者时，除常规战果外额外获颁 `min(3, realmDiff)` 枚悬赏灵石；
+// - 契约 J（买命灵石复合算式）：严格验证【大境基础价 -> 体修/飞舟减法保底 1 -> 诡道阴魔减半向上取整 -> 诛仙剑狂胜者敲诈 +1】四步不可交换顺序：
+//   数据样例：结丹期基础 4 石 -> 无减免 -> 诡道阴魔 `ceil(4/2) = 2` 石 -> 若败于诛仙剑狂手下则最终实付 `2 + 1 = 3` 枚买命灵石；
+// - 契约 K（练气初期无阶可跌重创惩罚）：处于 `realmIndex = 0`（练气初期）的败者若拒绝或无力破财而选 `heavy_injury`，
+//   由于境界已无可跌，道基直接重扣 `-2` 点（而非普通阶位的 `-1` 点），防止 0 阶裸奔修士无代价赖在外圈无限碰瓷抢牌；
+// - 契约 L（坊市东道主与周天阵皇实付折扣）：驻留在 O-3/O-8/O-12 坊市格上的玩家，或身处外圈任意格的 Lv3-A 周天阵皇，
+//   在坊市竞价时可叫出 `自身灵石 + 1` 的最高报价，成交结算时实付自动减免 `1` 枚灵石（最低保底实付 `1` 枚灵石）；
+// - 契约 M（杀人夺宝连环防透支约束）：已经挂有 `skipNextTurn = true` 的修士在本轮后续他人买牌时不再进入 `findSnatchCandidates` 候选环，
+//   杜绝一名修士透支未来两三个回合在单轮内连续强抢全场所有买家的新购卡牌。
 
 import { describe, expect, it } from 'vitest';
 import { applyAction, createGame, getLegalActions, getPriorityPlayerId } from '../src/engine';
@@ -30,30 +46,58 @@ describe('规则 5 & 6：外圈夺宝、2D6 决斗反应与平局仲裁', () => 
     // 置 p1 于外圈 O-4（坊市格）行动阶段，p2 于距离 2 格的 O-6（筑基后期高战力确保夺宝必胜）
     const exit = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'O-1')!;
     state = applyAction(state, exit).nextState;
-    if (state.phase === 'PENDING_CHOICE') {
-      state = applyAction(state, { type: 'RESOLVE_ENCOUNTER_OPTION', playerId: 'p1', choice: 'A' }).nextState;
+    while (state.phase === 'PENDING_CHOICE') {
+      state = applyAction(state, getLegalActions(state, getPriorityPlayerId(state)!)[0]).nextState;
     }
 
-    // 将 p1 置于外圈东海云市 O-4 行动阶段，p2 置于环形距离恰好 2 格的葬剑荒原 O-6（并赋予结丹后期+诛仙剑狂高面板保证夺宝稳赢）
+    // 先验证【宗门遁令 + 虚空挪移令 100% 免战突围】：p1 持有 1 枚遁令与虚空挪移令，p2 开抢后 p1 捏碎遁令保住新卡，而 p2 仍背负跳过下回合！
+    let escapeState: typeof state = {
+      ...state,
+      outerRow: [{ instanceId: 'buy_safe_1', cardId: 'out_tuntian' }, ...state.outerRow.slice(1)],
+      players: state.players.map((p) => {
+        if (p.id === 'p1') {
+          return {
+            ...p,
+            nodeId: 'O-4',
+            qi: 6,
+            escapeTokens: 1,
+            treasures: [{ instanceId: 'xk1', cardId: 'out_xukong', usedThisTurn: false, revealed: true }],
+          };
+        }
+        if (p.id === 'p2') return { ...p, nodeId: 'O-6', realmIndex: 8 };
+        return p;
+      }),
+    };
+    escapeState = applyAction(escapeState, { type: 'BUY_CARD', playerId: 'p1', instanceId: 'buy_safe_1' }).nextState;
+    escapeState = applyAction(escapeState, { type: 'DECLARE_SNATCH', playerId: 'p2', snatch: true }).nextState;
+    expect(escapeState.phase).toBe('COMBAT_TOKEN_ESCAPE');
+    expect(getPriorityPlayerId(escapeState)).toBe('p1');
+    escapeState = applyAction(escapeState, { type: 'USE_ESCAPE_TOKEN', playerId: 'p1', useToken: true }).nextState;
+    expect(escapeState.phase).toBe('TURN_ACTION');
+    expect(escapeState.players[0].escapeTokens).toBe(0);
+    expect(escapeState.players[0].discard.some((c) => c.instanceId === 'buy_safe_1')).toBe(true);
+    expect(escapeState.players[1].skipNextTurn).toBe(true);
+
+    // 再验证正式夺宝决斗：p1 保留遁令迎战（useToken=false），p2 夺宝胜截胡卡牌且下回合自动跳过并推宝船
     state = {
       ...state,
       outerRow: [{ instanceId: 'buy_target_1', cardId: 'out_tuntian' }, ...state.outerRow.slice(1)],
       players: state.players.map((p) => {
-        if (p.id === 'p1') return { ...p, nodeId: 'O-4', qi: 6, realmIndex: 0 };
+        if (p.id === 'p1') return { ...p, nodeId: 'O-4', qi: 6, realmIndex: 0, escapeTokens: 1 };
         if (p.id === 'p2') return { ...p, nodeId: 'O-6', realmIndex: 8, lineageLevel: 3, lineageBranch: 'A' };
         return p;
       }),
     };
 
-    // p1 花 6 灵力购买吞天纳灵大法 -> 立即切入 INTERRUPT_SNATCH 询问 p2
     state = applyAction(state, { type: 'BUY_CARD', playerId: 'p1', instanceId: 'buy_target_1' }).nextState;
     expect(state.phase).toBe('INTERRUPT_SNATCH');
     expect(getPriorityPlayerId(state)).toBe('p2');
     expect(state.players[0].qi).toBe(0);
 
-    // p2 宣告跳过下一回合杀人夺宝 -> 领跳过标记并进入决斗反应
     state = applyAction(state, { type: 'DECLARE_SNATCH', playerId: 'p2', snatch: true }).nextState;
     expect(state.players[1].skipNextTurn).toBe(true);
+    expect(state.phase).toBe('COMBAT_TOKEN_ESCAPE');
+    state = applyAction(state, { type: 'USE_ESCAPE_TOKEN', playerId: 'p1', useToken: false }).nextState;
     expect(state.phase).toBe('COMBAT_REACTION');
 
     // 攻守双方依次 pass 反应（p2 战6 + 境8 + 2D6 >= 16 > p1 战1 + 境0 + 2D6 <= 13，p2 必胜）
@@ -96,15 +140,15 @@ describe('规则 5 & 6：外圈夺宝、2D6 决斗反应与平局仲裁', () => 
 
     const exit = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'O-1')!;
     state = applyAction(state, exit).nextState;
-    if (state.phase === 'PENDING_CHOICE') {
-      state = applyAction(state, { type: 'RESOLVE_ENCOUNTER_OPTION', playerId: 'p1', choice: 'A' }).nextState;
+    while (state.phase === 'PENDING_CHOICE') {
+      state = applyAction(state, getLegalActions(state, getPriorityPlayerId(state)!)[0]).nextState;
     }
 
-    // 场景 A：同为练气初期（realmIndex=0，战力均为2），发起战斗后强制将双方骰子对齐为 [4, 4] 构造绝对平局 -> 防守方 p2 胜
+    // 场景 A：同为练气初期（realmIndex=0，战力均为2，p2 无遁令直接进决斗），强制将双方骰子对齐为 [4, 4] -> 防守方 p2 胜
     state = {
       ...state,
       players: state.players.map((p) =>
-        p.id === 'p1' ? { ...p, nodeId: 'O-2', mana: 5 } : { ...p, nodeId: 'O-3' },
+        p.id === 'p1' ? { ...p, nodeId: 'O-2', mana: 5 } : { ...p, nodeId: 'O-3', escapeTokens: 0 },
       ),
     };
     state = applyAction(state, { type: 'INITIATE_PVP', playerId: 'p1', targetPlayerId: 'p2' }).nextState;
@@ -154,16 +198,16 @@ describe('规则 7 & 8：战败惩罚、道基淘汰唯我独尊、坊市钟摆�
 
     const exit = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'O-1')!;
     state = applyAction(state, exit).nextState;
-    if (state.phase === 'PENDING_CHOICE') {
-      state = applyAction(state, { type: 'RESOLVE_ENCOUNTER_OPTION', playerId: 'p1', choice: 'A' }).nextState;
+    while (state.phase === 'PENDING_CHOICE') {
+      state = applyAction(state, getLegalActions(state, getPriorityPlayerId(state)!)[0]).nextState;
     }
 
-    // p2 处于练气初期（realmIndex=0），剩余 2 点道基，身怀 4 灵石与 2 株灵草
+    // p2 处于练气初期（realmIndex=0，遁令已用完），剩余 2 点道基，身怀 4 灵石与 2 株灵草
     state = {
       ...state,
       players: state.players.map((p) => {
         if (p.id === 'p1') return { ...p, nodeId: 'O-2', mana: 5, stones: 1, herbs: 0 };
-        return { ...p, nodeId: 'O-2', realmIndex: 0, daoBase: 2, stones: 4, herbs: 2 };
+        return { ...p, nodeId: 'O-2', realmIndex: 0, daoBase: 2, stones: 4, herbs: 2, escapeTokens: 0 };
       }),
     };
 
@@ -196,16 +240,12 @@ describe('规则 7 & 8：战败惩罚、道基淘汰唯我独尊、坊市钟摆�
     expect(state.victoryReason).toBe('last_survivor');
   });
 
-  it('元婴护道期战败跌境退回内圈时，立即中断渡劫并退还 1 株灵草', () => {
-    // 边界联动验证（规则 3 × 规则 7）：
-    // 结丹后期修士提交 10灵+3草挂上护道标记后，在一轮护道期内防守战力 -1；
-    // 若在轮回自己前被外圈对手击败并选择重伤损道跌至结丹中期退回宗门，则渡劫当场中断并获退 1 株安慰灵草，
-    // 且这株刚退还的灵草随即会被击败他的胜者按重伤掠夺规则顺手抢走（证明退草早于战利品掠夺结算）！
+  it('元婴护道期战败无论选破财逃脱还是重伤退宗门均立即中断渡劫退 1 草，且以弱胜强获道首悬赏灵石', () => {
     let state = createGame({
       matchId: 'test-interrupt-trib',
       seed: 755,
       seats: [
-        { id: 'p1', name: '猎杀者', lineageId: 'jian' },
+        { id: 'p1', name: '低阶猎杀者', lineageId: 'jian' },
         { id: 'p2', name: '渡劫者', lineageId: 'dan' },
         { id: 'p3', name: '路人', lineageId: 'qi' },
       ],
@@ -213,21 +253,24 @@ describe('规则 7 & 8：战败惩罚、道基淘汰唯我独尊、坊市钟摆�
 
     const exit = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'O-1')!;
     state = applyAction(state, exit).nextState;
-    if (state.phase === 'PENDING_CHOICE') {
-      state = applyAction(state, { type: 'RESOLVE_ENCOUNTER_OPTION', playerId: 'p1', choice: 'A' }).nextState;
+    while (state.phase === 'PENDING_CHOICE') {
+      state = applyAction(state, getLegalActions(state, getPriorityPlayerId(state)!)[0]).nextState;
     }
 
+    // p1 为筑基后期(5)，击败结丹后期(8)护道者 p2：触发【道首悬赏】+3 灵石，且 p2 即便交 4 灵石【破财消灾】也同样中断元婴护道！
     state = {
       ...state,
       players: state.players.map((p) => {
-        if (p.id === 'p1') return { ...p, nodeId: 'O-5', mana: 5, realmIndex: 8 };
+        if (p.id === 'p1') return { ...p, nodeId: 'O-5', mana: 5, realmIndex: 5, stones: 0 };
         if (p.id === 'p2') {
           return {
             ...p,
             nodeId: 'O-5',
             realmIndex: 8,
             daoBase: 3,
+            stones: 5,
             herbs: 0,
+            escapeTokens: 0,
             tribulationPending: true,
           };
         }
@@ -242,21 +285,24 @@ describe('规则 7 & 8：战败惩罚、道基淘汰唯我独尊、坊市钟摆�
     };
     state = applyAction(state, { type: 'COMBAT_REACT', playerId: 'p1', reactionType: 'pass' }).nextState;
     state = applyAction(state, { type: 'COMBAT_REACT', playerId: 'p2', reactionType: 'pass' }).nextState;
+    // 以弱胜强道首悬赏：境界差 8 - 5 = 3 -> p1 立即获赠 3 灵石！
+    expect(state.players[0].stones).toBe(3);
+
     state = applyAction(state, {
       type: 'CHOOSE_DEFEAT_OUTCOME',
       playerId: 'p2',
-      outcome: 'heavy_injury',
-      targetInnerNodeId: 'I-2',
+      outcome: 'pay_escape',
+      targetOuterNodeId: 'O-6',
     }).nextState;
 
-    // p2 跌至结丹中期(7)、退回 I-2、解除护道标记，且原本退还的 1 株灵草被胜者 p1 当场作为重伤战利品夺走（p1 得 1 草）
-    expect(state.players[1].realmIndex).toBe(7);
+    // p2 虽交 4 灵石保住结丹后期(8)境界，但元婴护道已被破财逃离打断（tribulationPending=false，退还 1 草），p1 累计 3 + 4 = 7 灵石！
+    expect(state.players[1].realmIndex).toBe(8);
     expect(state.players[1].tribulationPending).toBe(false);
-    expect(state.players[1].nodeId).toBe('I-2');
-    expect(state.players[0].herbs).toBe(1);
+    expect(state.players[1].herbs).toBe(1);
+    expect(state.players[0].stones).toBe(7);
   });
 
-  it('2 人局坊市拍卖底价统一 +1 灵石；站坊市格享实付 -1 优惠并将拍品置于个人牌库顶', () => {
+  it('3-5-4 不规则坊市周期：2 人局底价 +1 灵石，站坊市格（O-3）享实付 -1 优惠且拍品直置牌库顶', () => {
     let state = createGame({
       matchId: 'test-auction-2p',
       seed: 808,
@@ -268,28 +314,26 @@ describe('规则 7 & 8：战败惩罚、道基淘汰唯我独尊、坊市钟摆�
 
     const exit = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'O-1')!;
     state = applyAction(state, exit).nextState;
-    if (state.phase === 'PENDING_CHOICE') {
-      state = applyAction(state, { type: 'RESOLVE_ENCOUNTER_OPTION', playerId: 'p1', choice: 'A' }).nextState;
+    while (state.phase === 'PENDING_CHOICE') {
+      state = applyAction(state, getLegalActions(state, getPriorityPlayerId(state)!)[0]).nextState;
     }
 
-    // 构造坊市准入测试夹具：
-    // - 令万宝楼船停在 O-3，使得 p1 一点 END_TURN 楼船即顺时针踏入东海云市 O-4 触发全套坊市三连事件；
-    // - 将原本有草的百草灵涧 O-2 人为置 0，用于验证坊市事件 ①“所有空灵草格自动回生补至 1 株”；
-    // - 将原始底价 2 石的筑基灵丹摆上坊市首槽，用于验证 2 人局底价自动 +1 升至 3 石。
+    // 令万宝楼船位于 O-2（下一步即踏入东海云市 O-3，对应 O-12 出发第 3 步），清空全场灵草验证坊市自动补满 3 株动态灵草
     state = {
       ...state,
-      auctionTokenNodeId: 'O-3',
-      nodeHerbs: { ...state.nodeHerbs, 'O-2': 0 },
+      auctionTokenNodeId: 'O-2',
+      nodeHerbs: {},
+      nodeEncounters: {},
       auctionRow: [
-        { instanceId: 'auc_pill_1', cardId: 'auc_zhujidan' }, // 原始底价 2 石 -> 2人局底价应为 3 石
+        { instanceId: 'auc_pill_1', cardId: 'auc_zhujidan' },
         ...state.auctionRow.slice(1),
       ],
-      players: state.players.map((p) => (p.id === 'p1' ? { ...p, nodeId: 'O-4', stones: 5 } : p)),
+      players: state.players.map((p) => (p.id === 'p1' ? { ...p, nodeId: 'O-3', stones: 5 } : p)),
     };
 
     state = applyAction(state, { type: 'END_TURN', playerId: 'p1' }).nextState;
-    expect(state.auctionTokenNodeId).toBe('O-4');
-    expect(state.nodeHerbs['O-2']).toBe(1);
+    expect(state.auctionTokenNodeId).toBe('O-3');
+    expect(Object.values(state.nodeHerbs).reduce((s, v) => s + v, 0)).toBe(3);
     expect(state.phase).toBe('AUCTION_SELECT');
 
     state = applyAction(state, {

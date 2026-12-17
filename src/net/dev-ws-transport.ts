@@ -17,6 +17,17 @@
 // - 默认中继地址为 `ws://127.0.0.1:8787`（纯 IPv4 环回地址，避免部分 Windows 主机将 `localhost` 解析至 IPv6 `::1` 产生握手超时）；
 // - 传输报文体积：单帧 JSON 约 5KB~12KB，本地环回往返延迟 < 1ms，可高保真复现生产端 Steam SDR 多席位并发抢牌竞态；
 // - 销毁幂等性：重复调用 `disconnect()` 会安全清理重连计时器与监听器集合，不会对已关闭的 WebSocket 抛出二次异常。
+//
+// v0.3.0 密令好友房、天梯分池、防烧绳巡检与快捷传音协议说明：
+// 1. 4 位数字密令房（passcode）：
+//    - 房主创建房间时可传入 4 位数字字符串 `passcode`（如 `"8866"`），中继服仅在 `ServerLobbyRecord` 内存保存明文密令，
+//      向外广播的 `PublicLobbySummary` 与 `DevLobbyDetail` 仅暴露布尔值 `hasPasscode: true`，严防通过房间列表数据包嗅探他人房间密码！
+//    - 好友既可在列表点击加锁房间携带密令加入，也可不填 `lobbyId` 直接凭 4 位密令调用 `joinLobby(undefined, lineage, "8866")` 一键精准入房；
+//    - `QUICK_MATCH` 快速匹配严格跳过所有 `hasPasscode === true` 的私密房，并按 `isRanked` 布尔值将“万界仙盟休闲房”与“论道天梯冲段房”物理分池。
+// 2. 房主双职看门狗（startDisconnectWatchdog）：
+//    - 每 1000ms 执行一次巡检，同时调用 `checkDisconnectTimeouts()`（掉线满 30 秒转 AI 托管）与 `checkTurnTimeout()`（75s 主回合 / 15s 中断超时自动保守让过）。
+// 3. 快捷传音上行（CLIENT_QUICK_CHAT）：
+//    - 客机发送 `emoteId` 经中继单播至当前 Host，由 `RoomController.handleQuickChat` 统一执行每名玩家 3 秒冷却限流后再下发全房气泡。
 
 import type { GameAction } from '../shared/actions';
 import type {
@@ -44,6 +55,8 @@ export interface DevLobbyDetail {
   hostId: string;
   maxPlayers: number;
   status: 'waiting' | 'playing';
+  hasPasscode?: boolean;
+  isRanked?: boolean;
   seats: LobbyRoomSeatDraft[];
 }
 
@@ -57,14 +70,37 @@ export interface DevLobbyDetail {
 export type RelayWireMessage =
   | { type: 'LIST_LOBBIES' }
   | { type: 'LOBBY_LIST_RESULT'; lobbies: PublicLobbySummary[] }
-  | { type: 'CREATE_LOBBY'; playerId: string; name: string; lineageId: LineageId; maxPlayers: number }
-  | { type: 'QUICK_MATCH'; playerId: string; name: string; lineageId: LineageId }
-  | { type: 'JOIN_LOBBY'; lobbyId: string; playerId: string; name: string; lineageId: LineageId }
+  | {
+      type: 'CREATE_LOBBY';
+      playerId: string;
+      name: string;
+      lineageId: LineageId;
+      maxPlayers: number;
+      passcode?: string;
+      isRanked?: boolean;
+    }
+  | {
+      type: 'QUICK_MATCH';
+      playerId: string;
+      name: string;
+      lineageId: LineageId;
+      isRanked?: boolean;
+    }
+  | {
+      type: 'JOIN_LOBBY';
+      lobbyId?: string;
+      passcode?: string;
+      playerId: string;
+      name: string;
+      lineageId: LineageId;
+    }
+  | { type: 'LOBBY_ERROR'; message: string }
   | { type: 'SELECT_LINEAGE'; lobbyId: string; playerId: string; lineageId: LineageId }
   | { type: 'ADD_BOT_SEAT'; lobbyId: string; lineageId: LineageId }
   | { type: 'START_MATCH'; lobbyId: string }
   | { type: 'LOBBY_UPDATED'; lobby: DevLobbyDetail }
   | { type: 'CLIENT_ACTION'; lobbyId: string; fromPlayerId: string; action: GameAction }
+  | { type: 'CLIENT_QUICK_CHAT'; lobbyId: string; fromPlayerId: string; emoteId: string }
   | {
       type: 'HOST_SYNC_ENVELOPE';
       lobbyId: string;
@@ -96,6 +132,7 @@ export class DevWsTransport implements GameTransport {
   private statusListeners = new Set<(st: TransportConnectionStatus) => void>();
   private lobbyListListeners = new Set<(list: PublicLobbySummary[]) => void>();
   private lobbyDetailListeners = new Set<(lobby: DevLobbyDetail) => void>();
+  private lobbyErrorListeners = new Set<(msg: string) => void>();
 
   /**
    * 构造本地开发 WebSocket 联机传输实例。
@@ -146,32 +183,40 @@ export class DevWsTransport implements GameTransport {
     this.sendWire({ type: 'LIST_LOBBIES' });
   }
 
-  /** 创建新的公开等待房间，创建者默认成为初始房主并入座 1 号席位 */
-  createLobby(lineageId: LineageId, maxPlayers = 4): void {
+  /** 创建公开房间或带 4 位数字密令的私密好友房（支持论道天梯队列标记） */
+  createLobby(
+    lineageId: LineageId,
+    maxPlayers = 4,
+    options?: { passcode?: string; isRanked?: boolean },
+  ): void {
     this.sendWire({
       type: 'CREATE_LOBBY',
       playerId: this.localPlayerId,
       name: this.localName,
       lineageId,
       maxPlayers,
+      passcode: options?.passcode,
+      isRanked: options?.isRanked,
     });
   }
 
-  /** 快速匹配：中继服优先将玩家塞入首个未满员等待房间，若全场无空房则自动为其新建一间 4 人公开房 */
-  quickMatch(lineageId: LineageId): void {
+  /** 快速匹配：中继服优先将玩家排入未加密的公开/天梯等待房，无空房则自动新建 */
+  quickMatch(lineageId: LineageId, isRanked = false): void {
     this.sendWire({
       type: 'QUICK_MATCH',
       playerId: this.localPlayerId,
       name: this.localName,
       lineageId,
+      isRanked,
     });
   }
 
-  /** 按房间 ID 加入指定等待房间，或在断线后携原 playerId 重连回正在进行中的对局收回 AI 托管权 */
-  joinLobby(lobbyId: string, lineageId: LineageId): void {
+  /** 按房间 ID 或直接凭 4 位数字密令加入好友房（亦支持对局中断线重连） */
+  joinLobby(lobbyId: string | undefined, lineageId: LineageId, passcode?: string): void {
     this.sendWire({
       type: 'JOIN_LOBBY',
       lobbyId,
+      passcode,
       playerId: this.localPlayerId,
       name: this.localName,
       lineageId,
@@ -225,6 +270,7 @@ export class DevWsTransport implements GameTransport {
       {
         hostPlayerId: this.localPlayerId,
         autoStepAiDelayMs: 420,
+        enableRopeTimer: true,
         onDeliverSync: (recipientId, envelope) => {
           this.sendWire({
             type: 'HOST_SYNC_ENVELOPE',
@@ -265,6 +311,28 @@ export class DevWsTransport implements GameTransport {
     }
   }
 
+  /** 发送仙侠快捷传音气泡（每玩家 3 秒防刷屏限流由权威 RoomController 统一把关） */
+  async sendQuickChat(emoteId: string): Promise<void> {
+    if (!this.currentLobby) return;
+    if (this.hostRoom && this.currentHostId === this.localPlayerId) {
+      this.hostRoom.handleQuickChat(this.localPlayerId, emoteId);
+    } else {
+      this.sendWire({
+        type: 'CLIENT_QUICK_CHAT',
+        lobbyId: this.currentLobby.lobbyId,
+        fromPlayerId: this.localPlayerId,
+        emoteId,
+      });
+    }
+  }
+
+  /** 订阅房间密令错误或满员提示 */
+  onLobbyError(listener: (msg: string) => void): () => void {
+    this.lobbyErrorListeners.add(listener);
+    return () => {
+      this.lobbyErrorListeners.delete(listener);
+    };
+  }
   /** 订阅权威帧同步包（返回解绑函数供 React 视图卸载时注销） */
   onSync(listener: (envelope: StateSyncEnvelope) => void): () => void {
     this.syncListeners.add(listener);
@@ -326,9 +394,19 @@ export class DevWsTransport implements GameTransport {
         for (const cb of this.lobbyDetailListeners) cb(msg.lobby);
         break;
 
+      case 'LOBBY_ERROR':
+        for (const cb of this.lobbyErrorListeners) cb(msg.message);
+        break;
+
       case 'CLIENT_ACTION':
         if (this.hostRoom && this.currentHostId === this.localPlayerId) {
           this.hostRoom.handlePlayerAction(msg.fromPlayerId, msg.action);
+        }
+        break;
+
+      case 'CLIENT_QUICK_CHAT':
+        if (this.hostRoom && this.currentHostId === this.localPlayerId) {
+          this.hostRoom.handleQuickChat(msg.fromPlayerId, msg.emoteId);
         }
         break;
 
@@ -356,6 +434,7 @@ export class DevWsTransport implements GameTransport {
             this.sendWire({ type: 'PROMOTE_NEW_HOST', lobbyId, newHostId: this.localPlayerId });
             this.hostRoom = RoomController.fromMigration(this.latestCheckpoint, msg.playerId, {
               autoStepAiDelayMs: 420,
+              enableRopeTimer: true,
               onDeliverSync: (recipientId, envelope) => {
                 this.sendWire({
                   type: 'HOST_SYNC_ENVELOPE',
@@ -391,7 +470,8 @@ export class DevWsTransport implements GameTransport {
     if (this.disconnectCheckInterval) clearInterval(this.disconnectCheckInterval);
     this.disconnectCheckInterval = setInterval(() => {
       this.hostRoom?.checkDisconnectTimeouts();
-    }, 2000);
+      this.hostRoom?.checkTurnTimeout();
+    }, 1000);
   }
 
   /** 停止本机权威房间与断线巡检定时器（在退出房间或 WebSocket 意外关闭时幂等调用，防止后台孤儿定时器泄漏） */

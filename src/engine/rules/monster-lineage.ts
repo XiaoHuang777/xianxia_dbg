@@ -17,20 +17,25 @@ import type {
 import { pushBanishChoiceIfAvailable, pushPendingChoice } from '../effects';
 import { getOuterDistance } from './map-logic';
 import { SeededRng } from '../core/rng';
-import { drawCardsForPlayer, refillCentralRow } from '../core/state-utils';
+import { drawCardsForPlayer, replaceCentralRowSlot } from '../core/state-utils';
 
 /**
- * 计算玩家斩杀指定外圈妖兽所需的实际法力。
+ * 计算玩家斩杀指定外圈妖兽所需的实际法力（支持九天劫数进阶词条 monsterCostBonus 修正）。
  * 剑修《太白剑诀》核心优势：Lv1 起每回合首次斩杀原始费用 >=4 法力的大妖（如木灵树妖/玄铁剑傀/烈焰虎/蛟龙皇）
  * 或首次发起主动 PVP 攻击时，共享一次 -1 法力减免（通过 turnFlags.jianDiscountUsed 互斥消费）。
  */
-export function getMonsterManaCost(player: PlayerFullState, monsterCardId: string): number {
+export function getMonsterManaCost(
+  player: PlayerFullState,
+  monsterCardId: string,
+  state?: FullGameState,
+): number {
   const db = loadGameDatabase();
-  const baseCost = db.cardById[monsterCardId].cost;
+  const baseCost =
+    db.cardById[monsterCardId].cost + (state?.challengeModifiers?.monsterCostBonus ?? 0);
   if (
     player.lineageId === 'jian' &&
     !player.turnFlags.jianDiscountUsed &&
-    baseCost >= 4
+    db.cardById[monsterCardId].cost >= 4
   ) {
     return Math.max(1, baseCost - 1);
   }
@@ -50,6 +55,7 @@ export function resolveMonsterKill(
   player: PlayerFullState,
   monsterInstance: CardInstance,
   manaPaid: number,
+  slotIndex: number,
   rng: SeededRng,
   events: GameEvent[],
 ): void {
@@ -76,6 +82,9 @@ export function resolveMonsterKill(
     materials: [...m.trophyMaterials],
   });
 
+  // 原位槽位补牌：新翻出的大荒牌直接填入刚刚被斩杀妖兽所在的 slotIndex，其余 5 张牌不发生左移
+  replaceCentralRowSlot(state, state.outerDeck, state.outerDiscard, state.outerRow, slotIndex, rng);
+
   events.push({
     type: 'MONSTER_SLAIN',
     playerId: player.id,
@@ -89,8 +98,6 @@ export function resolveMonsterKill(
   if (m.rewardBanishDiscard > 0) {
     pushBanishChoiceIfAvailable(state, player, m.rewardBanishDiscard, false, false, true);
   }
-
-  refillCentralRow(state.outerDeck, state.outerDiscard, state.outerRow, 6, rng);
 }
 
 /**
@@ -403,8 +410,8 @@ export function applyLineageSkillAction(
       if (tIdx < 0 || mIdx < 0) throw new Error('破界巨灵目标法宝或妖兽不存在');
       const [eq] = player.treasures.splice(tIdx, 1);
       player.discard.push({ instanceId: eq.instanceId, cardId: eq.cardId });
-      const [mon] = state.outerRow.splice(mIdx, 1);
-      resolveMonsterKill(state, player, mon, 0, rng, events);
+      const mon = state.outerRow[mIdx];
+      resolveMonsterKill(state, player, mon, 0, mIdx, rng, events);
       break;
     }
   }

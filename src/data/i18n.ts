@@ -21,6 +21,12 @@ export interface LocaleBundle {
     {
       name: string;
       artName: string;
+      /** 外层 2 秒扫视玩法标签（如“打怪对决 · 新手推荐”） */
+      tag?: string;
+      /** 上手难度星级：1=极易上手（新手推荐），2=进阶策略，3=高手博弈 */
+      easeStars?: 1 | 2 | 3;
+      /** 外层一句话大白话选人定位 */
+      summary?: string;
       lv1Desc: string;
       lv2Desc: string;
       lv3AName: string;

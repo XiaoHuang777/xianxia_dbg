@@ -135,11 +135,25 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
             <span>
-              🔥 洗髓伐毛 · 可选择至多 {pc.maxCount} 张{pc.basicOnly ? '基础牌' : '卡牌'}永久放逐
+              🔥 洗髓精简牌库 · 最多可永久删掉 {pc.maxCount} 张{pc.basicOnly ? '普通基础牌' : '不要的旧牌'}
             </span>
             <span>
               已选 {selectedBanishIds.length} / {pc.maxCount}
             </span>
+          </div>
+          {/* 洗髓精简牌库“一句话为什么”白话策略提示（遵循 docs/ux-design-laws.md 法则 4，消除新手“删自己的牌是不是亏了”的直觉误区） */}
+          <div
+            style={{
+              fontSize: '0.9em',
+              color: '#a7f3d0',
+              background: 'rgba(17, 94, 89, 0.32)',
+              border: '1px solid rgba(52, 211, 153, 0.38)',
+              borderRadius: 8,
+              padding: '7px 11px',
+              lineHeight: 1.45,
+            }}
+          >
+            💡 为什么要删自己的牌？删掉前期只加 1 点的小牌（优先删【弃牌堆】里的牌最不亏当回合点数），你的牌库就变薄了，以后每回合更容易抽到刚买的强力大牌！不想删也可以点“一张不删”。
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>

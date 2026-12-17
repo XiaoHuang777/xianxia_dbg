@@ -4,9 +4,9 @@
     "ring": "inner",
     "order": null,
     "type": "sect",
-    "neighbors": ["I-2", "I-4", "O-1"],
+    "neighbors": ["O-1"],
     "exitGate": "O-1",
-    "gateFrom": null,
+    "gateFrom": "O-1",
     "initialHerbs": 0
   },
   {
@@ -14,9 +14,9 @@
     "ring": "inner",
     "order": null,
     "type": "sect",
-    "neighbors": ["I-1", "I-3", "O-4"],
+    "neighbors": ["O-4"],
     "exitGate": "O-4",
-    "gateFrom": null,
+    "gateFrom": "O-4",
     "initialHerbs": 0
   },
   {
@@ -24,9 +24,9 @@
     "ring": "inner",
     "order": null,
     "type": "sect",
-    "neighbors": ["I-2", "I-4", "O-7"],
+    "neighbors": ["O-7"],
     "exitGate": "O-7",
-    "gateFrom": null,
+    "gateFrom": "O-7",
     "initialHerbs": 0
   },
   {
@@ -34,18 +34,18 @@
     "ring": "inner",
     "order": null,
     "type": "sect",
-    "neighbors": ["I-3", "I-1", "O-10"],
+    "neighbors": ["O-10"],
     "exitGate": "O-10",
-    "gateFrom": null,
+    "gateFrom": "O-10",
     "initialHerbs": 0
   },
   {
     "id": "O-1",
     "ring": "outer",
     "order": 0,
-    "type": "encounter",
-    "neighbors": ["O-12", "O-2"],
-    "exitGate": null,
+    "type": "gate",
+    "neighbors": ["O-12", "O-2", "I-1"],
+    "exitGate": "I-1",
     "gateFrom": "I-1",
     "initialHerbs": 0
   },
@@ -53,17 +53,17 @@
     "id": "O-2",
     "ring": "outer",
     "order": 1,
-    "type": "herb",
+    "type": "wild",
     "neighbors": ["O-1", "O-3"],
     "exitGate": null,
     "gateFrom": null,
-    "initialHerbs": 1
+    "initialHerbs": 0
   },
   {
     "id": "O-3",
     "ring": "outer",
     "order": 2,
-    "type": "encounter",
+    "type": "market",
     "neighbors": ["O-2", "O-4"],
     "exitGate": null,
     "gateFrom": null,
@@ -73,9 +73,9 @@
     "id": "O-4",
     "ring": "outer",
     "order": 3,
-    "type": "market",
-    "neighbors": ["O-3", "O-5"],
-    "exitGate": null,
+    "type": "gate",
+    "neighbors": ["O-3", "O-5", "I-2"],
+    "exitGate": "I-2",
     "gateFrom": "I-2",
     "initialHerbs": 0
   },
@@ -83,17 +83,17 @@
     "id": "O-5",
     "ring": "outer",
     "order": 4,
-    "type": "herb",
+    "type": "wild",
     "neighbors": ["O-4", "O-6"],
     "exitGate": null,
     "gateFrom": null,
-    "initialHerbs": 1
+    "initialHerbs": 0
   },
   {
     "id": "O-6",
     "ring": "outer",
     "order": 5,
-    "type": "encounter",
+    "type": "wild",
     "neighbors": ["O-5", "O-7"],
     "exitGate": null,
     "gateFrom": null,
@@ -103,9 +103,9 @@
     "id": "O-7",
     "ring": "outer",
     "order": 6,
-    "type": "encounter",
-    "neighbors": ["O-6", "O-8"],
-    "exitGate": null,
+    "type": "gate",
+    "neighbors": ["O-6", "O-8", "I-3"],
+    "exitGate": "I-3",
     "gateFrom": "I-3",
     "initialHerbs": 0
   },
@@ -123,19 +123,19 @@
     "id": "O-9",
     "ring": "outer",
     "order": 8,
-    "type": "herb",
+    "type": "wild",
     "neighbors": ["O-8", "O-10"],
     "exitGate": null,
     "gateFrom": null,
-    "initialHerbs": 1
+    "initialHerbs": 0
   },
   {
     "id": "O-10",
     "ring": "outer",
     "order": 9,
-    "type": "encounter",
-    "neighbors": ["O-9", "O-11"],
-    "exitGate": null,
+    "type": "gate",
+    "neighbors": ["O-9", "O-11", "I-4"],
+    "exitGate": "I-4",
     "gateFrom": "I-4",
     "initialHerbs": 0
   },
@@ -143,11 +143,11 @@
     "id": "O-11",
     "ring": "outer",
     "order": 10,
-    "type": "herb",
+    "type": "wild",
     "neighbors": ["O-10", "O-12"],
     "exitGate": null,
     "gateFrom": null,
-    "initialHerbs": 1
+    "initialHerbs": 0
   },
   {
     "id": "O-12",

@@ -5,6 +5,16 @@
 // 2. 所有涉及洗牌的操作（个人弃牌堆回洗、中央牌库耗尽重洗）必须消费传入的 SeededRng 实例并推进 state.rngState，禁止调用 Math.random()；
 // 3. 每次改变卡牌归属、地图灵草或玩家境界时，必须在同一事务内向 events 数组追加有序 GameEvent，供 L5 演出导演播放飞牌与音效。
 // 数据样例：drawCardsForPlayer(p, 2) 当 p.deck 仅剩 1 张且 p.discard 有 4 张时 -> 先抽完顶牌，再将 4 张弃牌用 SeededRng 洗入 deck 并补抽第 2 张。
+//
+// v0.3.0 原位补牌（replaceCentralRowSlot）与外圈动态刷新（refreshOuterDynamicMapForNewRound）核心不变量：
+// 1. 原位补牌不移位：
+//    旧版 `splice(idx, 1)` 会把右侧所有展示牌向左挤压一格；新版 `replaceCentralRowSlot` 直接对 `row[slotIndex]` 原下标赋值新翻开的卡牌并递增 `seqBox.nextRowSeq`：
+//    - 仅当暗牌堆已彻底枯竭且无弃牌堆可回洗（如内圈 24 张宗门牌被全部买空）时，才移除该空槽缩减数组长度；
+//    - 万宝楼船进坊市汰换外圈老牌时，按 `enteredSeq` 最小值定位驻场最久的槽位下标原地换新，其余 5 张牌视觉位置纹丝不动。
+// 2. 外圈 9 格每大轮双资源无冲突洗牌刷新：
+//    - 筛选外圈 `type !== 'market'` 的全部 9 个节点（4 座山门 O-1/O-4/O-7/O-10 + 5 处荒野 O-2/O-5/O-6/O-9/O-11），用 `SeededRng.shuffle` 确定性打乱；
+//    - 前 4 个节点铺设明置奇遇迷雾（`nodeEncounters[id] = true`），紧随其后的 3 个节点铺设野生灵草（`nodeHerbs[id] = 1`），剩余 2 格留白，
+//      既保证同一节点同一轮不会既刷草又刷奇遇造成结算歧义，又让每轮大荒走位充满新鲜博弈。
 
 import { loadGameDatabase } from '../../data/loader';
 import type { GameEvent } from '../../shared/events';
@@ -33,6 +43,7 @@ export function createEmptyTurnFlags(): PlayerFullState['turnFlags'] {
     lineageSkillUsed: false,
     jiuqiaoQiDiscount: 0,
     disablePvpAttack: false,
+    activatedTreasureIds: [],
   };
 }
 
@@ -62,6 +73,7 @@ export function fastCloneFullState(s: FullGameState): FullGameState {
         instanceId: t.instanceId,
         cardId: t.cardId,
         usedThisTurn: t.usedThisTurn,
+        revealed: t.revealed,
       })),
       trophies: p.trophies.map((tr) => ({
         id: tr.id,
@@ -70,20 +82,27 @@ export function fastCloneFullState(s: FullGameState): FullGameState {
         exp: tr.exp,
         materials: [...tr.materials],
       })),
-      turnFlags: { ...p.turnFlags },
+      turnFlags: {
+        ...p.turnFlags,
+        activatedTreasureIds: p.turnFlags.activatedTreasureIds
+          ? [...p.turnFlags.activatedTreasureIds]
+          : [],
+      },
     })),
     // 中央三组牌列（宗门/大荒/坊市）、奇遇牌堆、全局放逐堆与挂起选择栈同样做独立浅拷贝断链，
     // 而子状态上下文（夺宝窗口、2D6 决斗骰子元组、坊市竞拍队列、雷劫骰子）按需拷贝内部可变数组。
     nodeHerbs: { ...s.nodeHerbs },
+    nodeEncounters: { ...(s.nodeEncounters ?? {}) },
+    challengeModifiers: s.challengeModifiers ? { ...s.challengeModifiers } : undefined,
     groundDrops,
-    innerDeck: s.innerDeck.slice(),
-    innerRow: s.innerRow.slice(),
-    outerDeck: s.outerDeck.slice(),
-    outerRow: s.outerRow.slice(),
-    outerDiscard: s.outerDiscard.slice(),
-    auctionDeck: s.auctionDeck.slice(),
-    auctionRow: s.auctionRow.slice(),
-    auctionDiscard: s.auctionDiscard.slice(),
+    innerDeck: s.innerDeck.map((c) => ({ ...c })),
+    innerRow: s.innerRow.map((c) => ({ ...c })),
+    outerDeck: s.outerDeck.map((c) => ({ ...c })),
+    outerRow: s.outerRow.map((c) => ({ ...c })),
+    outerDiscard: s.outerDiscard.map((c) => ({ ...c })),
+    auctionDeck: s.auctionDeck.map((c) => ({ ...c })),
+    auctionRow: s.auctionRow.map((c) => ({ ...c })),
+    auctionDiscard: s.auctionDiscard.map((c) => ({ ...c })),
     encounterDeck: s.encounterDeck.slice(),
     banishedCards: s.banishedCards.slice(),
     pendingChoices: s.pendingChoices.map((c) =>
@@ -97,6 +116,14 @@ export function fastCloneFullState(s: FullGameState): FullGameState {
       ? {
           ...s.snatchWindow,
           candidatePlayerIds: s.snatchWindow.candidatePlayerIds.slice(),
+        }
+      : null,
+    tokenEscapeWindow: s.tokenEscapeWindow
+      ? {
+          ...s.tokenEscapeWindow,
+          snatchCard: s.tokenEscapeWindow.snatchCard
+            ? { ...s.tokenEscapeWindow.snatchCard }
+            : null,
         }
       : null,
     combat: s.combat
@@ -138,7 +165,9 @@ export function getPlayerOrThrow(state: FullGameState, playerId: string): Player
  * 读取玩家当前功法等级对应的面板战力与移动力配置。
  * 分支回退契约：lineageLevel === 3 时按 lineageBranch ('A' | 'B') 索引双分支；若异常缺失则安全回退至 lv3A。
  */
-export function getPlayerLineageTier(player: PlayerFullState): LineageTierConfig {
+export function getPlayerLineageTier(
+  player: Pick<PlayerFullState, 'lineageId' | 'lineageLevel' | 'lineageBranch'>,
+): LineageTierConfig {
   const db = loadGameDatabase();
   const lin = db.lineageById[player.lineageId];
   if (player.lineageLevel === 1) return lin.lv1;
@@ -250,21 +279,98 @@ export function refillCentralRow(
   row: CardInstance[],
   targetSize: number,
   rng: SeededRng,
+  seqState?: { nextRowSeq: number },
 ): void {
   // 循环从中央暗牌堆顶 shift 补牌直至展示列填满 targetSize（内圈3 / 外圈6 / 坊市3）：
   // 当暗牌堆抽干且关联了中央弃牌堆（外圈 outerDiscard / 坊市 auctionDiscard）时，原地用确定性 PRNG 重洗弃牌堆无缝续供；
   // 注意通过 `discard.length = 0` 与 `deck.push(...)` 原地修改数组内容，确保外部持有的 state.outerDeck / outerDiscard 引用不断裂！
   while (row.length < targetSize) {
-    if (deck.length === 0) {
-      if (!discard || discard.length === 0) {
-        break;
-      }
-      const reshuffled = rng.shuffle(discard);
-      discard.length = 0;
-      deck.push(...reshuffled);
+    const drawn = drawSingleCentralCard(deck, discard, rng);
+    if (!drawn) break;
+    if (seqState) {
+      drawn.enteredSeq = seqState.nextRowSeq++;
     }
-    row.push(deck.shift()!);
+    row.push(drawn);
   }
+}
+
+/**
+ * 从中央暗牌堆抽取单张补充卡牌（暗牌堆为空时自动用 SeededRng 重洗对应弃牌堆续供）。
+ */
+export function drawSingleCentralCard(
+  deck: CardInstance[],
+  discard: CardInstance[] | null,
+  rng: SeededRng,
+): CardInstance | null {
+  if (deck.length === 0) {
+    if (!discard || discard.length === 0) {
+      return null;
+    }
+    const reshuffled = rng.shuffle(discard);
+    discard.length = 0;
+    deck.push(...reshuffled);
+  }
+  const card = deck.shift()!;
+  return { ...card };
+}
+
+/**
+ * 内/外圈中央展示列【原位槽位补牌】：
+ * 当第 slotIndex 格的卡牌被买走、斩杀、免费抓取或被坊市作为最旧牌淘汰时，
+ * 直接将新抽出的补充牌填入原 slotIndex 位置并盖上递增 enteredSeq 时间戳，绝不左移改变相邻卡牌的槽位顺序！
+ * 边界处理：若内圈 24 张暗牌库已彻底买空无牌可补，则安全移除该空槽。
+ */
+export function replaceCentralRowSlot(
+  state: FullGameState,
+  deck: CardInstance[],
+  discard: CardInstance[] | null,
+  row: CardInstance[],
+  slotIndex: number,
+  rng: SeededRng,
+): void {
+  const replacement = drawSingleCentralCard(deck, discard, rng);
+  if (replacement) {
+    replacement.enteredSeq = state.nextRowSeq++;
+    row[slotIndex] = replacement;
+  } else {
+    row.splice(slotIndex, 1);
+  }
+}
+
+/**
+ * 每大轮开始时（含第 1 轮开局），在外圈 9 个非坊市动态历练格（4 山门 + 5 荒野）中重新随机刷新：
+ * - 4 处大荒奇遇迷雾（地图位置明置 `❓`，踩入触发后清除并暗翻事件卡）；
+ * - 3 株野生灵草（地图位置明置 `🌿`）；
+ * - 其余 2 格留作平静通行格，彻底打破固定蹲点采草的单调走位。
+ */
+export function refreshOuterDynamicMapForNewRound(
+  state: FullGameState,
+  rng: SeededRng,
+  events: GameEvent[],
+): void {
+  const db = loadGameDatabase();
+  const dynamicNodes = db.outerNodesByOrder
+    .filter((n) => n.type !== 'market')
+    .map((n) => n.id);
+  const shuffled = rng.shuffle(dynamicNodes);
+  const herbNodeIds = shuffled.slice(0, 3);
+  const encounterNodeIds = shuffled.slice(3, 7);
+
+  state.nodeHerbs = {};
+  state.nodeEncounters = {};
+  for (const id of herbNodeIds) {
+    state.nodeHerbs[id] = 1;
+  }
+  for (const id of encounterNodeIds) {
+    state.nodeEncounters[id] = true;
+  }
+
+  events.push({
+    type: 'OUTER_MAP_REFRESHED',
+    round: state.round,
+    encounterNodeIds,
+    herbNodeIds,
+  });
 }
 
 /**

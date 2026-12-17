@@ -43,10 +43,23 @@
 // - 若要给特定节点增加动态环境特效（如北冥仙城坊市开拍时的金色灯笼光环），可在 `renderMapNodes` 中针对 `view.phase === 'AUCTION_SELECT'` 叠加脉冲环；
 // - 若要接入自定义棋子模型贴图（如御剑小人立绘），在 `syncBoatAndPlayerTokens` 中将圆形 `Graphics` 替换为来自 `asset-resolver` 的 `Sprite` 即可。
 // - 若未来扩展第 3 圈秘境星环（如化神天外天），只需在 `board-geometry.ts` 增加第 3 圈极坐标并在 `drawStaticStarCompass` 补一圈同心星轨。
+//
+// v0.3.0 空间拓扑、动态双资源光珠与真实道号棋子升级说明：
+// 1. 独立四宗与双向 1 步山门桥：
+//    内圈 I-1..I-4 四座宗门彼此独立不互通（移除了旧版误导性的内圈高亮连通环），仅与各自正对的外圈山门（O-1/O-4/O-7/O-10）绘制双向对称金虹箭头，
+//    直观传递“进宗门与出宗门均只能走 1 步，退入宗门立即补满 1 枚宗门遁令，且可在宗门内保持 0 步原地静修”的空间法则；
+// 2. 外圈每大轮动态刷新双光珠：
+//    除 O-3/O-8/O-12 三座不规则（3-5-4 步距）坊市外，其余 9 处大荒历练格每轮初动态刷新 4 处明置奇遇迷雾与 3 株明置灵草；
+//    渲染层在节点右上象限 `(r-4, -r+5)` 绘翡翠灵草珠（`草1`），在右下象限 `(r-4, r-6)` 绘紫晶奇遇迷雾珠（`奇`），与左上修士棋子互不遮挡；
+// 3. 道号短名棋子与洞府底座光环：
+//    棋子圆心统一调用 `formatTokenShortName(p.name)` 渲染玩家真实姓名短标（如“韩立”“厉飞”），彻底废除以流派首字充当棋子名的旧写法，
+//    流派归属改由 2.2~3px 流派代表色外框表达，本机玩家棋子额外渲染《洞府道果》中穿戴的专属底座光环色（COSMETIC_TOKEN_AURAS）。
 import gsap from 'gsap';
-import { Application, Container, Graphics, Text } from 'pixi.js';
+import { Application, Assets, Container, Graphics, Sprite, Text, type Texture } from 'pixi.js';
+import { resolveBoardAssetUrl } from '../../data/asset-resolver';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
+import { COSMETIC_TOKEN_AURAS, getProfileSync } from '../../data/profile-store';
 import type { GameAction } from '../../shared/actions';
 import type { PlayerView } from '../../shared/types';
 import { StageVfxLayer, type Point2D } from '../vfx/stage-vfx';
@@ -56,6 +69,7 @@ import {
   computeStarNodePositions,
   DESIGN_SIZE,
   EXIT_GATES,
+  formatTokenShortName,
   getStarNodeStyle,
   INNER_RADIUS,
   LINEAGE_COLORS,
@@ -89,6 +103,8 @@ export class PixiStarBoard {
   private nodePositions = new Map<string, Point2D>();
   private playerTokens = new Map<string, Container>();
   private boatToken: Container | null = null;
+  // 外部热插拔星盘罗盘底卷纹理缓存（对应 public/assets/board/compass_bg.webp，未放置时为 null 自动回退纯矢量底盘）
+  private compassBgTex: Texture | null = null;
   private currentView: PlayerView | null = null;
   private onDispatchAction: ((action: GameAction) => void) | null = null;
   private onHoverNode: ((nodeId: string | null) => void) | undefined;
@@ -192,6 +208,19 @@ export class PixiStarBoard {
       this.rootStage.addChild(this.worldContainer);
       app.stage.addChild(this.rootStage);
 
+      // 若美术资源仓已放入 compass_bg.webp，异步预载纹理并补绘单帧静态星盘（全程零 404，不影响休眠态 0% GPU）
+      const bgUrl = resolveBoardAssetUrl('compass_bg');
+      if (bgUrl) {
+        Assets.load<Texture>(bgUrl)
+          .then((tex) => {
+            if (this.destroyed) return;
+            this.compassBgTex = tex;
+            this.drawStaticStarCompass();
+            this.requestSingleFrame();
+          })
+          .catch(() => {});
+      }
+
       this.drawStaticStarCompass();
       this.fitViewport();
     } catch {
@@ -236,52 +265,84 @@ export class PixiStarBoard {
     const g = new Graphics();
     const isEn = getLocale() === 'en-US';
 
-    g.circle(CENTER, CENTER, OUTER_RADIUS + 54).fill({ color: 0x080c15, alpha: 0.8 });
-    g.circle(CENTER, CENTER, OUTER_RADIUS + 54).stroke({ width: 1.6, color: 0xc9a45c, alpha: 0.38 });
-    g.circle(CENTER, CENTER, OUTER_RADIUS).stroke({ width: 2.8, color: 0xc9a45c, alpha: 0.5 });
-    g.circle(CENTER, CENTER, (INNER_RADIUS + OUTER_RADIUS) / 2).stroke({
-      width: 1.2,
-      color: 0x38bdf8,
-      alpha: 0.18,
-    });
-    g.circle(CENTER, CENTER, INNER_RADIUS).fill({ color: 0x0f172a, alpha: 0.72 });
-    g.circle(CENTER, CENTER, INNER_RADIUS).stroke({ width: 2.2, color: 0x38bdf8, alpha: 0.5 });
-    g.circle(CENTER, CENTER, 40).stroke({ width: 1.3, color: 0xc9a45c, alpha: 0.42 });
+    const diskR = OUTER_RADIUS + 54;
+    g.circle(CENTER, CENTER, diskR).fill({ color: 0x246675, alpha: 0.78 });
 
-    // 绘制四道径向对齐的内圈单向出山金虹桥（I-1->O-1 正北, I-2->O-4 正东, I-3->O-7 正南, I-4->O-10 正西）：
-    // 从内圈节点外缘 35px 起笔至外圈山门前 40px 收笔，双翼箭头明确指向外圈，直观提示“出山后不可步行退回宗门”。
+    // 若外部星盘罗盘底图已就绪，将其居中裁剪进半径 340px 圆盘内并以 0.96 原色呈现明亮青玉祥云质感
+    let bgSprite: Sprite | null = null;
+    let bgMask: Graphics | null = null;
+    if (this.compassBgTex) {
+      bgSprite = new Sprite(this.compassBgTex);
+      bgSprite.anchor.set(0.5);
+      bgSprite.position.set(CENTER, CENTER);
+      bgSprite.width = diskR * 2;
+      bgSprite.height = diskR * 2;
+      bgSprite.alpha = 0.96;
+      bgMask = new Graphics();
+      bgMask.circle(CENTER, CENTER, diskR).fill({ color: 0xffffff });
+      bgSprite.mask = bgMask;
+    }
+
+    const ringG = new Graphics();
+    ringG.circle(CENTER, CENTER, diskR).stroke({ width: 2.5, color: 0xfacc15, alpha: 0.78 });
+    ringG.circle(CENTER, CENTER, OUTER_RADIUS).stroke({ width: 2.8, color: 0xd99b26, alpha: 0.62 });
+    ringG.circle(CENTER, CENTER, (INNER_RADIUS + OUTER_RADIUS) / 2).stroke({
+      width: 1.2,
+      color: 0xe0f2fe,
+      alpha: 0.24,
+    });
+    ringG.circle(CENTER, CENTER, INNER_RADIUS).fill({
+      color: 0x185566,
+      alpha: this.compassBgTex ? 0.08 : 0.55,
+    });
+    // 内圈 4 座宗门互不相通：仅保留极淡装饰定位细环（alpha=0.18），避免误导玩家以为内圈可横向串门
+    ringG.circle(CENTER, CENTER, INNER_RADIUS).stroke({ width: 1.2, color: 0x5eead4, alpha: 0.24 });
+    // 阵心青玉圆章底托：保证即使底层星盘为明亮青玉/祥云配色，“四宗独立·入山补令”文字依然清晰醒目
+    ringG.circle(CENTER, CENTER, 42).fill({ color: 0x14505e, alpha: 0.88 });
+    ringG.circle(CENTER, CENTER, 42).stroke({ width: 1.8, color: 0xfde047, alpha: 0.78 });
+
+    // 绘制四道径向对齐的双向 1 步进出山门金虹桥（I-1<->O-1, I-2<->O-4, I-3<->O-7, I-4<->O-10）：
+    // 双端对称箭头直观提示“进出宗门均限走 1 步，退入宗门立即补满 1 枚宗门遁令，且内圈四宗彼此独立不可横穿”。
     for (const [innerId, outerId] of EXIT_GATES) {
       const pIn = this.getNodePosition(innerId);
       const pOut = this.getNodePosition(outerId);
       const angle = Math.atan2(pOut.y - pIn.y, pOut.x - pIn.x);
-      const startX = pIn.x + Math.cos(angle) * 35;
-      const startY = pIn.y + Math.sin(angle) * 35;
+      const startX = pIn.x + Math.cos(angle) * 36;
+      const startY = pIn.y + Math.sin(angle) * 36;
       const endX = pOut.x - Math.cos(angle) * 40;
       const endY = pOut.y - Math.sin(angle) * 40;
 
-      g.moveTo(startX, startY).lineTo(endX, endY).stroke({ width: 2.8, color: 0xfbbf24, alpha: 0.62 });
-      const headLen = 10;
-      g.moveTo(endX, endY)
-        .lineTo(endX - headLen * Math.cos(angle - 0.45), endY - headLen * Math.sin(angle - 0.45))
+      ringG.moveTo(startX, startY).lineTo(endX, endY).stroke({ width: 2.8, color: 0xfbbf24, alpha: 0.68 });
+      const headLen = 9;
+      ringG.moveTo(endX, endY)
+        .lineTo(endX - headLen * Math.cos(angle - 0.48), endY - headLen * Math.sin(angle - 0.48))
         .moveTo(endX, endY)
-        .lineTo(endX - headLen * Math.cos(angle + 0.45), endY - headLen * Math.sin(angle + 0.45))
-        .stroke({ width: 2.8, color: 0xfbbf24, alpha: 0.92 });
+        .lineTo(endX - headLen * Math.cos(angle + 0.48), endY - headLen * Math.sin(angle + 0.48))
+        .moveTo(startX, startY)
+        .lineTo(startX + headLen * Math.cos(angle - 0.48), startY + headLen * Math.sin(angle - 0.48))
+        .moveTo(startX, startY)
+        .lineTo(startX + headLen * Math.cos(angle + 0.48), startY + headLen * Math.sin(angle + 0.48))
+        .stroke({ width: 2.6, color: 0xfbbf24, alpha: 0.94 });
     }
 
     const centerMark = new Text({
-      text: isEn ? 'SECT\nSAFE' : '宗门\n禁武',
+      text: isEn ? '4 SECTS\n+1 TOKEN' : '四宗独立\n入山补令',
       style: {
         fontFamily: '"Microsoft YaHei", "PingFang SC", serif',
-        fontSize: 13.5,
+        fontSize: 12.5,
         fontWeight: 'bold',
-        fill: 0x94a3b8,
+        fill: 0xfef08a,
         align: 'center',
       },
     });
     centerMark.anchor.set(0.5);
     centerMark.position.set(CENTER, CENTER);
 
-    this.bgLayer.addChild(g, centerMark);
+    this.bgLayer.addChild(g);
+    if (bgSprite && bgMask) {
+      this.bgLayer.addChild(bgMask, bgSprite);
+    }
+    this.bgLayer.addChild(ringG, centerMark);
   }
 
   /**
@@ -367,12 +428,12 @@ export class PixiStarBoard {
       sub.position.set(0, 11);
       nodeWrap.addChild(title, sub);
 
-      // 若该外圈灵草格当前存有野生灵草（herbCount > 0），在圆盘右上角挂载半径 10px 翡翠灵草珠，全桌控草争夺点一目了然
+      // 动态外圈双资源明置光珠：右上角挂载翡翠色野生灵草珠（草1），右下角挂载紫晶奇遇迷雾珠（奇/?，牌面暗置）
       const herbCount = view.nodeHerbs[node.id] ?? 0;
       if (herbCount > 0) {
         const herbOrb = new Graphics();
-        herbOrb.circle(radius - 4, -radius + 5, 10).fill({ color: 0x10b981, alpha: 0.96 });
-        herbOrb.circle(radius - 4, -radius + 5, 10).stroke({ width: 1.6, color: 0xd1fae5 });
+        herbOrb.circle(radius - 4, -radius + 5, 10.5).fill({ color: 0x10b981, alpha: 0.96 });
+        herbOrb.circle(radius - 4, -radius + 5, 10.5).stroke({ width: 1.6, color: 0xd1fae5 });
         const herbLabel = new Text({
           text: isEn ? `H${herbCount}` : `草${herbCount}`,
           style: { fontSize: 10.5, fontWeight: 'bold', fill: 0x022c22 },
@@ -380,6 +441,20 @@ export class PixiStarBoard {
         herbLabel.anchor.set(0.5);
         herbLabel.position.set(radius - 4, -radius + 5);
         nodeWrap.addChild(herbOrb, herbLabel);
+      }
+
+      const hasEncounter = Boolean(view.nodeEncounters?.[node.id]);
+      if (hasEncounter) {
+        const encOrb = new Graphics();
+        encOrb.circle(radius - 4, radius - 6, 10.5).fill({ color: 0x9333ea, alpha: 0.96 });
+        encOrb.circle(radius - 4, radius - 6, 10.5).stroke({ width: 1.6, color: 0xf3e8ff });
+        const encLabel = new Text({
+          text: isEn ? '?' : '奇',
+          style: { fontSize: 10.5, fontWeight: 'bold', fill: 0xfaf5ff },
+        });
+        encLabel.anchor.set(0.5);
+        encLabel.position.set(radius - 4, radius - 6);
+        nodeWrap.addChild(encOrb, encLabel);
       }
 
       // 所有节点均支持悬停触发侧边高清地理详情检视；可落子节点额外放大并绘出行进路径金线。
@@ -500,9 +575,13 @@ export class PixiStarBoard {
       const targetX = basePos.x + Math.cos(offsetAngle) * offsetRadius;
       const targetY = basePos.y + Math.sin(offsetAngle) * offsetRadius;
 
-      const linChar = (bundle.lineages[p.lineageId]?.name ?? p.name).slice(0, 1);
+      // 棋子中央显示玩家真实道号短名（严禁用流派字替代道号！），仅以外框色彩区分流派，本人棋子叠加洞府穿戴的光环底座色
+      const shortName = formatTokenShortName(p.name);
       const color = LINEAGE_COLORS[p.lineageId];
       const isPriority = view.priorityPlayerId === p.id;
+      const isSelf = view.viewerId === p.id;
+      const selfAuraHex =
+        COSMETIC_TOKEN_AURAS[getProfileSync().equippedCosmetics.tokenAuraId]?.hex ?? 0xfef08a;
 
       if (!token) {
         token = new Container();
@@ -514,24 +593,26 @@ export class PixiStarBoard {
       token.visible = true;
       token.removeChildren();
 
-      // 棋子三重状态光环：优先权玩家衬暖金底晕（r=19），元婴护道期修士套紫雷警示环（r=21），核心圆章绘流派专属色与首字
+      // 棋子多重状态光环：优先权玩家衬高亮底晕（r=20），本人穿戴非默认道果底座时绘柔和个性外环，护道期修士套紫雷警示环（r=22）
       const g = new Graphics();
       if (isPriority) {
-        g.circle(0, 0, 19).fill({ color: 0xfef08a, alpha: 0.34 });
+        g.circle(0, 0, 20).fill({ color: isSelf ? selfAuraHex : 0xfef08a, alpha: 0.36 });
+      } else if (isSelf && selfAuraHex !== 0xfef08a) {
+        g.circle(0, 0, 18.5).stroke({ width: 1.8, color: selfAuraHex, alpha: 0.72 });
       }
       if (p.tribulationPending) {
-        g.circle(0, 0, 21).stroke({ width: 2.4, color: 0xc084fc, alpha: 0.96 });
+        g.circle(0, 0, 22).stroke({ width: 2.4, color: 0xc084fc, alpha: 0.96 });
       }
-      g.circle(0, 0, 15).fill({ color: 0x0f172a, alpha: 0.96 });
-      g.circle(0, 0, 15).stroke({ width: isPriority ? 3 : 2.2, color });
+      g.circle(0, 0, 16).fill({ color: 0x165568, alpha: 0.96 });
+      g.circle(0, 0, 16).stroke({ width: isPriority ? 3 : 2.2, color });
 
       const txt = new Text({
-        text: linChar,
+        text: shortName,
         style: {
-          fontFamily: '"Microsoft YaHei", serif',
-          fontSize: 13.5,
+          fontFamily: '"Microsoft YaHei", sans-serif',
+          fontSize: shortName.length >= 2 ? 11.2 : 13.5,
           fontWeight: 'bold',
-          fill: color,
+          fill: 0xf8fafc,
         },
       });
       txt.anchor.set(0.5);

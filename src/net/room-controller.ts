@@ -1,9 +1,43 @@
-// 权威房间对局控制器（RoomController）。
+// 权威房间对局控制器（src/net/room-controller.ts，L4 联机与房间层）。
 // 核心职责：
-// 1. 唯一持有完整 FullGameState，严格核验客机发来的 Action 归属与合法性；
-// 2. 每次状态跃迁后按席位调用 projectPlayerView + projectEventsForViewer 定向下发防透视数据包，杜绝抓包看手牌；
-// 3. 驱动单机 AI 对手与联机掉线满 30 秒玩家的自动托管出牌，并支持掉线玩家重连后无缝收回控制权；
-// 4. 每步随帧附带最新 MigrationCheckpoint 供顺位客机在房主意外掉线时零丢失接管房间。
+// 1. 唯一持有完整 FullGameState，严格核验客机发来的 Action 归属与白名单合法性；
+// 2. 每次状态跃迁后按席位调用 projectPlayerView + projectEventsForViewer 定向下发防透视数据包（含暗藏纳戒掩码）；
+// 3. 驱动单机 AI 对手、联机掉线满 30 秒 AI 托管，以及联机【防烧绳回合计时器（75s 常规回合 / 15s 跨玩家中断）】超时保守自动让过；
+// 4. 托管每名玩家 3 秒冷却限流的仙侠快捷传音气泡（handleQuickChat），并随每帧附带最新 MigrationCheckpoint 供房主迁移零丢失恢复。
+//
+// 权威房间三大安全与高可用机制深度导读（供后续联机协议演进或新增观战席查阅）：
+// 1. 零信任动作校验双门禁（handlePlayerAction）：
+//    - 门禁一（优先权核验）：同时校验底层信道发包人 `senderPlayerId === getPriorityPlayerId(state)` 与报文负载 `action.playerId === senderPlayerId`，
+//      彻底杜绝恶意客机在他人回合抢发包，或在自己回合伪造其他玩家 ID 替别人乱交保命法宝；
+//    - 门禁二（白名单全等比对）：权威端绝不直接采信客机传来的数值参数，而是先调用 `getLegalActions(state, priorityId)` 实时枚举合法候选集，
+//      仅当序列化 JSON 与某条合法候选逐字节全等时才提交状态机，从根源消灭改内存免灵力买牌或跨格瞬移外挂。
+// 2. 联机防烧绳计时器窗口合并算法（refreshRopeDeadline & checkTurnTimeout）：
+//    - 为什么用 `currentRopeWindowKey` 区分主回合与中断：
+//      在 `TURN_MOVE -> TURN_ACTION` 常规回合中，玩家可能连续打出 5 张手牌、买 2 张牌再冲关；若每打一张牌都重置 75 秒倒计时，恶意玩家即可每 74 秒打一张牌无限拖延整局！
+//      因此主阶段采用 `MAIN_${round}_${prio}` 作为窗口键，整回合所有常规操作共享同一个 `75_000ms` 预算；
+//      而一旦进入场外夺宝（`INTERRUPT_SNATCH`）、遁令突围（`COMBAT_TOKEN_ESCAPE`）、决斗反应（`COMBAT_REACTION`）或坊市竞价（`AUCTION_BID`），
+//      窗口键切换为 `INT_${stateVersion}_${phase}_${prio}`，每次中断询问独立赋予响应者 `15_000ms` 快速决断时间；
+//    - 超时保守退让策略优先级（checkTurnTimeout）：
+//      优先寻找零亏损退让项：`不碎宗门遁令 -> 放弃杀人夺宝 -> 坊市 Pass 不加价 -> 决斗结印停手 -> 结束当前回合 -> 首条安全走位/选项`，绝不替玩家乱烧仙丹或盲目开抢。
+// 3. 掉线 30 秒宽限期与房主顺位迁移（Host Migration）协同：
+//    - 客机网络闪断时先调 `markPlayerDisconnected` 记录断线毫秒时间戳，30 秒内重连调 `markPlayerReconnected` 即可零损接回原手牌；
+//    - 满 30 秒未归则由 `checkDisconnectTimeouts` 将其标为 `aiTakeover = true` 交由 AI 评估器代打推进；
+//    - 若掉线者恰为房主本人，第一顺位存活客机通过上一帧缓存的 `MigrationCheckpoint` 调用 `RoomController.fromMigration` 原地重建本控制器，牌局零中断续航。
+// 4. 仙侠快捷传音防刷屏限流与无副作用广播契约（handleQuickChat）：
+//    - 使用 `lastQuickChatAtMs: Map<playerId, timestamp>` 记录每位入座席位最近一次成功发言的毫秒时钟；
+//    - 当同一玩家在 `< 3_000ms` 冷却期内连续狂点传音按钮时，直接返回 `false` 丢弃，既不递增 `stateVersion` 也不产生网络风暴；
+//    - 通过限流后复用 `broadcastAll([], { playerId, emoteId, sentAt })` 下发空事件同步帧，前端 `GameTable` 据此在对应席位头像下挂起 4.2s 传音气泡。
+// 5. 单机与联机同构复用优势：
+//    - 单机 `LocalTransport` 同样在内存挂载本 `RoomController`（设 `enableRopeTimer: false` 给单机玩家无限思考自由，并注入 `onStatePersisted` 每步自动双轨存档）；
+//    - 联机 `DevWsTransport` 与 `SteamSdrTransport` 挂载本 `RoomController`（设 `enableRopeTimer: true` 开启 75s/15s 防烧绳，每秒由宿主看门狗驱动超时检测）；
+//    - 两套环境共享 100% 相同的动作白名单校验、AI 托管调度与防透视视野裁剪逻辑，确保单机测通的规则在多人联机下零行为分叉！
+// 6. 状态版本号（stateVersion）单调性契约：
+//    - 新建房间从 `1` 起步，每次 `commitActionAndBroadcast` 严格 `+1`；
+//    - 顺位客机执行 `fromMigration(checkpoint)` 接管房主时，从 `checkpoint.stateVersion + 1` 起步广播首帧接管快照，
+//      确保所有其余客机能明确区分“原房主掉线前的旧帧”与“新房主登基后的权威新帧”；
+// 7. 终局安全冻结（GAME_OVER Guard）：
+//    - 一旦 `this.state.phase === 'GAME_OVER'` 成立，`handlePlayerAction`、`stepAiOnce`、`checkTurnTimeout` 与 `scheduleAiStepIfNeeded` 均在首行立即短路返回；
+//    - 同时 `refreshRopeDeadline` 将 `turnDeadlineMs` 置为 `undefined`，使前端顶栏的联机烧绳倒计时胶囊在决出魁首瞬间自动熄灭，安心欣赏终局仙榜。
 
 import { chooseAiActionForState } from '../ai';
 import {
@@ -29,26 +63,38 @@ export interface RoomControllerOptions {
   hostPlayerId: string;
   /** 真人客机断线后自动切换 AI 托管的超时阈值（单位：毫秒，默认 30_000ms = 30 秒） */
   disconnectTakeoverMs?: number;
-  /** 自动连续驱动 AI 席位出牌的间隔延迟（单位：毫秒；UI 对局建议 420ms 留出演出节拍，单测可设 null 手动步进或 0） */
+  /** 自动连续驱动 AI 席位出牌的间隔延迟（单位：毫秒；UI 对局建议 420ms，单测可设 null 手动步进） */
   autoStepAiDelayMs?: number | null;
-  /** 单向定向发送回调：由具体传输层（Local / DevWs / SteamSdr）将裁剪后的包投递至对应 recipientId */
+  /** 是否启用联机防烧绳回合限时保护（单机默认 false 零限时压力，联机默认 true） */
+  enableRopeTimer?: boolean;
+  /** 联机常规移动与行动主阶段总限时（单位：毫秒，默认 75_000ms = 75 秒） */
+  turnTimeoutMs?: number;
+  /** 联机跨玩家中断或二次点选窗口限时（单位：毫秒，默认 15_000ms = 15 秒） */
+  interruptTimeoutMs?: number;
+  /** 单向定向发送回调：将裁剪后的专属防透视包投递至对应 recipientId */
   onDeliverSync: (recipientPlayerId: string, envelope: StateSyncEnvelope) => void;
-  /** 单机存档持久化钩子：每次状态推进后触发，供本地磁盘与 Steam Cloud 自动保存进度 */
+  /** 单机存档持久化钩子 */
   onStatePersisted?: (fullState: FullGameState, stateVersion: number) => void;
 }
 
 export class RoomController {
   private state: FullGameState;
-  // 权威状态单调递增版本号（每次成功提交动作后 +1，重连与房主迁移均依赖此版本号校验快照新旧）
   private stateVersion: number;
   private hostPlayerId: string;
   private seats: RoomSeatInfo[];
-  // 记录断线但尚未满 30 秒触发 AI 托管的真人席位及其断线起始毫秒时间戳
   private disconnectedAtMs: Map<string, number> = new Map();
+  private lastQuickChatAtMs: Map<string, number> = new Map();
   private readonly takeoverTimeoutMs: number;
   private readonly autoStepAiDelayMs: number | null;
+  private readonly enableRopeTimer: boolean;
+  private readonly turnTimeoutMs: number;
+  private readonly interruptTimeoutMs: number;
   private readonly onDeliverSync: RoomControllerOptions['onDeliverSync'];
   private readonly onStatePersisted?: RoomControllerOptions['onStatePersisted'];
+
+  // 联机防烧绳计时锚点：记录当前优先权窗口标识（如 "p1_MAIN_1" 或 "p2_INTERRUPT_8"）与截止毫秒时间戳
+  private currentRopeWindowKey: string | null = null;
+  private turnDeadlineMs: number | undefined = undefined;
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
 
@@ -65,6 +111,9 @@ export class RoomController {
     this.takeoverTimeoutMs = options.disconnectTakeoverMs ?? 30_000;
     this.autoStepAiDelayMs =
       options.autoStepAiDelayMs === undefined ? 380 : options.autoStepAiDelayMs;
+    this.enableRopeTimer = options.enableRopeTimer ?? false;
+    this.turnTimeoutMs = options.turnTimeoutMs ?? 75_000;
+    this.interruptTimeoutMs = options.interruptTimeoutMs ?? 15_000;
     this.onDeliverSync = options.onDeliverSync;
     this.onStatePersisted = options.onStatePersisted;
   }
@@ -83,6 +132,7 @@ export class RoomController {
       aiTakeover: false,
     }));
     const room = new RoomController(fullState, seats, 1, roomOptions);
+    room.refreshRopeDeadline();
     room.broadcastAll([]);
     room.scheduleAiStepIfNeeded();
     return room;
@@ -105,6 +155,7 @@ export class RoomController {
       aiTakeover: false,
     }));
     const room = new RoomController(savedState, seats, stateVersion, roomOptions);
+    room.refreshRopeDeadline();
     room.broadcastAll([]);
     room.scheduleAiStepIfNeeded();
     return room;
@@ -124,6 +175,7 @@ export class RoomController {
       ...roomOptions,
       hostPlayerId: newHostId,
     });
+    room.refreshRopeDeadline();
     room.broadcastAll([]);
     room.scheduleAiStepIfNeeded();
     return room;
@@ -141,27 +193,24 @@ export class RoomController {
     return this.seats.map((s) => ({ ...s }));
   }
 
-  /** 仅供权威端存档或集成测试只读核验内部状态；严禁直接将此返回值发往客机网络 */
+  getTurnDeadlineMs(): number | undefined {
+    return this.turnDeadlineMs;
+  }
+
+  /** 仅供权威端存档或集成测试只读核验内部状态 */
   getAuthoritativeState(): FullGameState {
     return this.state;
   }
 
-  /**
-   * 接收并执行来自真人玩家（或内部 AI 托管）的一条动作。
-   * 边界安全校验：1) 发送者必须是当前唯一优先权玩家；2) 动作必须严格存在于引擎枚举的合法动作集中。
-   */
+  /** 接收并执行来自真人玩家的合法动作 */
   handlePlayerAction(senderPlayerId: string, action: GameAction): void {
     if (this.disposed || this.state.phase === 'GAME_OVER') return;
 
-    // 双重身份鉴权：既核验网络信令层的真实发包人 senderPlayerId 是否持有当前唯一输入优先权，
-    // 又核验动作负载内的 action.playerId 与发包人一致，彻底封堵“轮到自己时提交伪造他人 ID 动作”的协议越权漏洞。
     const priorityId = getPriorityPlayerId(this.state);
     if (priorityId !== senderPlayerId || action.playerId !== senderPlayerId) {
       throw new Error(`房间拒绝动作：当前优先权属于 ${priorityId}，拒绝 ${senderPlayerId} 越权提交`);
     }
 
-    // 白名单全等核验：拒绝相信客机传来的任何未经校验字段（如伪造减费后的 burnHerbs 或非法目标节点），
-    // 只有序列化后与引擎当前枚举出的某条合法候选动作逐字节完全一致的请求才允许落入状态机！
     const legalActions = getLegalActions(this.state, priorityId);
     const actionJson = JSON.stringify(action);
     const isLegal = legalActions.some((candidate) => JSON.stringify(candidate) === actionJson);
@@ -172,7 +221,57 @@ export class RoomController {
     this.commitActionAndBroadcast(action);
   }
 
-  /** 记录某名真人客机断线时间戳（尚未满 30 秒前暂不剥夺其操作权，给予闪断重连宽限期） */
+  /**
+   * 广播局内仙侠快捷传音气泡（每名玩家内置 3_000ms 防刷屏限流保护）。
+   * 返回是否成功通过限流并广播。
+   */
+  handleQuickChat(senderPlayerId: string, emoteId: string, nowMs = Date.now()): boolean {
+    if (this.disposed) return false;
+    const seat = this.seats.find((s) => s.playerId === senderPlayerId);
+    if (!seat) return false;
+    const prev = this.lastQuickChatAtMs.get(senderPlayerId) ?? 0;
+    if (nowMs - prev < 3_000) return false;
+
+    this.lastQuickChatAtMs.set(senderPlayerId, nowMs);
+    this.broadcastAll([], { playerId: senderPlayerId, emoteId, sentAt: nowMs });
+    return true;
+  }
+
+  /**
+   * 联机防烧绳超时检测：当真人席位超出当前窗口截止时间（75s 主回合 / 15s 中断）仍未响应时，
+   * 自动执行最保守的安全退让动作（不夺宝 / 不碎遁令 / 不加价 / 结印停手 / 结束回合），杜绝恶意挂机卡死整桌。
+   */
+  checkTurnTimeout(nowMs = Date.now()): boolean {
+    if (
+      this.disposed ||
+      !this.enableRopeTimer ||
+      !this.turnDeadlineMs ||
+      nowMs < this.turnDeadlineMs ||
+      this.state.phase === 'GAME_OVER'
+    ) {
+      return false;
+    }
+
+    const priorityId = getPriorityPlayerId(this.state);
+    if (!priorityId) return false;
+    const legal = getLegalActions(this.state, priorityId);
+    if (legal.length === 0) return false;
+
+    const safeDefault =
+      legal.find((a) => a.type === 'USE_ESCAPE_TOKEN' && !a.useToken) ??
+      legal.find((a) => a.type === 'DECLARE_SNATCH' && !a.snatch) ??
+      legal.find((a) => a.type === 'AUCTION_PLACE_BID' && a.bid === null) ??
+      legal.find((a) => a.type === 'COMBAT_REACT' && a.reactionType === 'pass') ??
+      legal.find((a) => a.type === 'END_TURN') ??
+      legal[0];
+
+    // 强制清空当前窗口标识，确保下一步重新计算新一轮倒计时
+    this.currentRopeWindowKey = null;
+    this.commitActionAndBroadcast(safeDefault);
+    return true;
+  }
+
+  /** 记录某名真人客机断线时间戳（30 秒宽限期内保留席位等待闪断重连） */
   markPlayerDisconnected(playerId: string, nowMs = Date.now()): void {
     const seat = this.seats.find((s) => s.playerId === playerId);
     if (!seat || seat.isBot || !seat.connected) return;
@@ -181,15 +280,9 @@ export class RoomController {
     this.broadcastAll([]);
   }
 
-  /**
-   * 轮询检查断线玩家是否已超过 30 秒宽限期；一旦超时立即置 aiTakeover=true 并触发 AI 代打推进牌局。
-   * 返回本次新转入 AI 托管的玩家 ID 列表。
-   */
+  /** 轮询检查断线玩家是否已超过 30 秒宽限期；超时置 aiTakeover=true 由 AI 代打 */
   checkDisconnectTimeouts(nowMs = Date.now()): string[] {
     const newlyTakenOver: string[] = [];
-    // 超时判定算式：`nowMs - since >= takeoverTimeoutMs`（默认 30,000ms = 30 秒）：
-    // 为什么保留 30 秒宽限期而非断线即刻托管：桌游思考节奏下，玩家偶发 Wi-Fi 闪断或切窗口重连通常在 5~15 秒内完成，
-    // 30 秒宽限期可防止短暂网络抖动导致 AI 乱打掉玩家珍藏的破境仙丹；满 30 秒后再由 AI 接管则能确保整桌绝不永久僵死。
     for (const seat of this.seats) {
       if (seat.isBot || seat.connected || seat.aiTakeover) continue;
       const since = this.disconnectedAtMs.get(seat.playerId) ?? nowMs;
@@ -199,27 +292,27 @@ export class RoomController {
       }
     }
     if (newlyTakenOver.length > 0) {
+      this.refreshRopeDeadline(nowMs);
       this.broadcastAll([]);
       this.scheduleAiStepIfNeeded();
     }
     return newlyTakenOver;
   }
 
-  /** 掉线真人玩家重连回归：立即解除 AI 托管标记并为其单独下发最新专属防透视视图 */
+  /** 掉线真人玩家重连回归：立即解除 AI 托管标记并为其下发最新防透视视图 */
   markPlayerReconnected(playerId: string): void {
     const seat = this.seats.find((s) => s.playerId === playerId);
     if (!seat || seat.isBot) return;
     seat.connected = true;
     seat.aiTakeover = false;
     this.disconnectedAtMs.delete(playerId);
+    this.refreshRopeDeadline();
     this.broadcastAll([]);
   }
 
-  /** 同步立即执行一步当前应由 AI（原生 Bot 或掉线托管席位）代打的动作；返回是否实际推进了一步 */
+  /** 同步立即执行一步当前应由 AI（原生 Bot 或掉线托管席位）代打的动作 */
   stepAiOnce(): boolean {
     if (this.disposed || this.state.phase === 'GAME_OVER') return false;
-    // 双重身份鉴权：既核验网络信令层的真实发包人 senderPlayerId 是否持有当前唯一输入优先权，
-    // 又核验动作负载内的 action.playerId 与发包人一致，彻底封堵“轮到自己时提交伪造他人 ID 动作”的协议越权漏洞。
     const priorityId = getPriorityPlayerId(this.state);
     if (!priorityId) return false;
 
@@ -233,10 +326,6 @@ export class RoomController {
     return true;
   }
 
-  /**
-   * 销毁当前房间实例并清理挂起的 AI 思考定时器。
-   * 幂等保证：设置 disposed=true 后，任何残余异步回调或迟到的网络报文进入 handlePlayerAction / stepAiOnce 均立即静默丢弃。
-   */
   dispose(): void {
     this.disposed = true;
     if (this.aiTimer) {
@@ -246,26 +335,49 @@ export class RoomController {
   }
 
   /**
-   * 内部状态提交与广播核心流水线：
-   * 1. 调用纯函数引擎 applyAction 推进状态并收获本步结构化视觉事件流 GameEvent[]；
-   * 2. 单调递增 stateVersion（供客机识别最新帧与验证检查点新旧）；
-   * 3. 触发单机存档落盘钩子（若配置），随后向全体在线真人席位定向广播各自裁剪后的视野包，并预约下一步 AI 思考。
+   * 维护联机防烧绳截止时间：
+   * - 同一名玩家在同轮 TURN_MOVE -> TURN_ACTION 主阶段内共享总计 75s 思考预算（防每 74s 打一张牌无限拖延）；
+   * - 任何跨玩家中断（夺宝询问、遁令询问、决斗反应、坊市叫价）或二次挂起选择独立享有 15s 响应时间；
+   * - 轮到 AI 或终局时置 turnDeadlineMs = undefined。
    */
+  private refreshRopeDeadline(nowMs = Date.now()): void {
+    if (!this.enableRopeTimer || this.state.phase === 'GAME_OVER') {
+      this.currentRopeWindowKey = null;
+      this.turnDeadlineMs = undefined;
+      return;
+    }
+    const prio = getPriorityPlayerId(this.state);
+    const seat = prio ? this.seats.find((s) => s.playerId === prio) : undefined;
+    if (!prio || !seat || seat.isBot || seat.aiTakeover) {
+      this.currentRopeWindowKey = null;
+      this.turnDeadlineMs = undefined;
+      return;
+    }
+
+    const isMainTurn =
+      (this.state.phase === 'TURN_MOVE' || this.state.phase === 'TURN_ACTION') &&
+      this.state.pendingChoices.length === 0;
+    const nextKey = isMainTurn
+      ? `MAIN_${this.state.round}_${prio}`
+      : `INT_${this.stateVersion}_${this.state.phase}_${prio}`;
+
+    if (this.currentRopeWindowKey !== nextKey) {
+      this.currentRopeWindowKey = nextKey;
+      this.turnDeadlineMs = nowMs + (isMainTurn ? this.turnTimeoutMs : this.interruptTimeoutMs);
+    }
+  }
+
   private commitActionAndBroadcast(action: GameAction): void {
     const { nextState, events } = applyAction(this.state, action);
     this.state = nextState;
     this.stateVersion += 1;
 
+    this.refreshRopeDeadline();
     this.onStatePersisted?.(this.state, this.stateVersion);
     this.broadcastAll(events);
     this.scheduleAiStepIfNeeded();
   }
 
-  /**
-   * AI 自动节拍调度器：
-   * 当检测到当前优先权席位属于原生 AI（isBot=true）或掉线超时托管席位（aiTakeover=true）时，
-   * 按 autoStepAiDelayMs（默认 ~380-420ms）设置单次定时器驱动 stepAiOnce，既避免同步递归栈过深，又给前端留出观战动画间隔。
-   */
   private scheduleAiStepIfNeeded(): void {
     if (this.disposed || this.autoStepAiDelayMs === null || this.state.phase === 'GAME_OVER') {
       return;
@@ -275,8 +387,6 @@ export class RoomController {
       this.aiTimer = null;
     }
 
-    // 双重身份鉴权：既核验网络信令层的真实发包人 senderPlayerId 是否持有当前唯一输入优先权，
-    // 又核验动作负载内的 action.playerId 与发包人一致，彻底封堵“轮到自己时提交伪造他人 ID 动作”的协议越权漏洞。
     const priorityId = getPriorityPlayerId(this.state);
     if (!priorityId) return;
     const seat = this.seats.find((s) => s.playerId === priorityId);
@@ -288,10 +398,10 @@ export class RoomController {
     }, this.autoStepAiDelayMs);
   }
 
-  /** 向每位在线真人席位分别构建并投递专属裁剪后的 PlayerView、脱敏事件流与房主迁移检查点 */
-  private broadcastAll(events: GameEvent[]): void {
-    // 预编码当前最新版本的房主迁移检查点（含完整状态与席位在线表）：
-    // 仅由各传输层在自身私有内存中缓存最近一帧用于防房主掉线容灾，绝不向前端 React 组件树暴露。
+  private broadcastAll(
+    events: GameEvent[],
+    quickChat?: StateSyncEnvelope['quickChat'],
+  ): void {
     const checkpoint: MigrationCheckpoint = {
       matchId: this.state.matchId,
       stateVersion: this.stateVersion,
@@ -299,10 +409,6 @@ export class RoomController {
       encodedState: encodeCheckpointState(this.state),
     };
 
-    // 逐席位独立投影防透视数据包（O(N) 裁剪，N <= 4 开销极微）：
-    // - 原生 AI（seat.isBot）与当前断线中的玩家（!seat.connected）无需浪费带宽投递网络包；
-    // - 每位在线真人收到的 envelope.view 与 envelope.events 均严格按其本人 seat.playerId 脱敏，物理阻断外挂透视他人暗手牌；
-    // - hostPlayerId 随每帧显式下发，使新房主接管后全体客机顶栏皇冠（👑）标识在下一帧立即同步切换。
     for (const seat of this.seats) {
       if (seat.isBot || !seat.connected) continue;
       const envelope: StateSyncEnvelope = {
@@ -312,6 +418,8 @@ export class RoomController {
         seats: this.getSeats(),
         hostPlayerId: this.hostPlayerId,
         checkpoint,
+        turnDeadlineMs: this.turnDeadlineMs,
+        quickChat,
       };
       this.onDeliverSync(seat.playerId, envelope);
     }

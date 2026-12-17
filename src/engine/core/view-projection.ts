@@ -3,6 +3,12 @@
 // 绝对禁止出现其他玩家的手牌具体 cardId/instanceId，以及任何未翻开牌库（含本人抽牌堆）的真实排序。
 // 联机防作弊闭环：客机即便通过调试工具篡改本地内存中的 PlayerView，因其仅向房主发送纯意图 GameAction，
 // 房主权威引擎仍会基于未裁剪的 FullGameState 重新调用 getLegalActions 校验合法性，从架构根源杜绝透视牌序与伪造出牌。
+//
+// v0.3.0 暗藏纳戒（Concealed Combat Treasures）双重反作弊掩码契约：
+// - 为什么必须同时掩码 `cardId` 与 `instanceId`：本工程运行时卡牌实例 ID 采用 `<cardId>#<copyIndex>` 命名（如 `out_zhuihunlei#1`）；
+//   若仅将 `cardId` 替换为 `'hidden_treasure'` 而保留原始 `instanceId`，抓包外挂仍可从 `instanceId` 前缀直接读出是子母追魂雷！
+// - 因此对于观察他人（`!isSelf`）且尚未公开亮剑（`t.revealed === false`）的常驻战斗法宝，投影层同时将 `cardId` 置为 `'hidden_treasure'`、
+//   `instanceId` 置为 `'concealed_<playerId>_<slotIdx>'`，并通过 `projectEventsForViewer` 同步脱敏装备事件流，实现零字节侧信道泄漏。
 
 import type { GameAction } from '../../shared/actions';
 import type { GameEvent } from '../../shared/events';
@@ -38,12 +44,22 @@ export function buildProjectedPlayerView(
     }
 
     // 解构剔除权威对象上的原始 hand 与 deck 数组，仅向本人开放 hand 副本，向所有其他观察者严格输出 hand: null；
-    // 公开区字段（当回合已打出法术、装备法宝、战利品、公开弃牌堆）则做防御性拷贝，避免 UI 层意外篡改底层状态。
+    // 暗藏纳戒防透视保护：对手尚未亮剑翻开（revealed === false）的战斗法宝在投影层彻底脱敏为 cardId='hidden_treasure' 且掩码 instanceId，
+    // 既让其他玩家看到“他纳戒里藏了 1 件护身法宝”，又杜绝网络抓包偷看具体是追魂雷还是护身玉牌！
     const { hand, deck, ...publicFields } = p;
     return {
       ...publicFields,
       playedCards: p.playedCards.slice(),
-      treasures: p.treasures.map((t) => ({ ...t })),
+      treasures: p.treasures.map((t, idx) =>
+        !isSelf && t.revealed === false
+          ? {
+              instanceId: `concealed_${p.id}_${idx}`,
+              cardId: 'hidden_treasure',
+              usedThisTurn: false,
+              revealed: false,
+            }
+          : { ...t },
+      ),
       trophies: p.trophies.map((tr) => ({ ...tr, materials: [...tr.materials] })),
       discard: p.discard.slice(),
       turnFlags: { ...p.turnFlags },
@@ -89,6 +105,7 @@ export function buildProjectedPlayerView(
     phase: state.phase,
     players: projectedPlayers,
     nodeHerbs: { ...state.nodeHerbs },
+    nodeEncounters: { ...(state.nodeEncounters ?? {}) },
     groundDrops: { ...state.groundDrops },
     auctionTokenNodeId: state.auctionTokenNodeId,
     innerDeckCount: state.innerDeck.length,
@@ -106,6 +123,14 @@ export function buildProjectedPlayerView(
     snatchWindow: state.snatchWindow
       ? { ...state.snatchWindow, candidatePlayerIds: state.snatchWindow.candidatePlayerIds.slice() }
       : null,
+    tokenEscapeWindow: state.tokenEscapeWindow
+      ? {
+          ...state.tokenEscapeWindow,
+          snatchCard: state.tokenEscapeWindow.snatchCard
+            ? { ...state.tokenEscapeWindow.snatchCard }
+            : null,
+        }
+      : null,
     combat: state.combat
       ? {
           ...state.combat,
@@ -117,6 +142,8 @@ export function buildProjectedPlayerView(
       ? { ...state.auction, activeBidderIds: state.auction.activeBidderIds.slice() }
       : null,
     tribulation: state.tribulation ? { ...state.tribulation } : null,
+    aiDifficulty: state.aiDifficulty,
+    challengeModifiers: state.challengeModifiers ? { ...state.challengeModifiers } : undefined,
     legalActions,
     winnerId: state.winnerId,
     victoryReason: state.victoryReason,

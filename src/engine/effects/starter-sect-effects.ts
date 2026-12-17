@@ -78,6 +78,15 @@ export function installStarterAndSectEffects(): void {
       player.qi += 2;
       drawCardsForPlayer(player, 1, rng, events);
     },
+    in_jinchan: ({ player }) => {
+      // 金蝉护身符：提供 +2 灵力并补满 1 枚宗门遁令；若玩家当前已持有 1 枚遁令则转化为 +1 永久灵石防溢出浪费
+      player.qi += 2;
+      if (player.escapeTokens < 1) {
+        player.escapeTokens = 1;
+      } else {
+        player.stones += 1;
+      }
+    },
     in_fenglu: ({ player }) => {
       player.qi += 1;
       player.stones += 1;

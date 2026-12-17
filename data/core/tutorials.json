@@ -1,0 +1,52 @@
+[
+  {
+    "id": "prologue",
+    "kind": "prologue",
+    "titleZh": "序章 · 初入仙门",
+    "titleEn": "Prologue · Entering the Immortal Sect",
+    "subtitleZh": "3 分钟亲历：出山采草 → 运功斩妖 → 装备至宝 → 渡过九天元婴雷劫！",
+    "subtitleEn": "3-min guided journey: Exit Sect Gate → Harvest Herb → Slay Monster → Pass Nascent Tribulation!",
+    "rewardDescZh": "通关奖励：成就【初入仙门】+ 称号【初问大道】+ 限定卡背【青锋剑韵】",
+    "rewardDescEn": "Reward: Achievement + Title [Dao Initiate] + Card Back [Azure Sword]"
+  },
+  {
+    "id": "trial_cleanse",
+    "kind": "trial",
+    "titleZh": "试炼一 · 洗髓与烧草破境",
+    "titleEn": "Trial I · Cleanse & Herb-Burn Breakthrough",
+    "subtitleZh": "残局目标：在单回合内放逐至少 2 张基础废牌，并利用“烧 1 草抵 3 灵力”跨入筑基初期！",
+    "subtitleEn": "Goal: Banish ≥ 2 basic cards and burn 1 extra Herb (= 3 Qi) to reach Foundation Early in 1 turn!",
+    "rewardDescZh": "四试炼全通奖励：称号【破阵真传】+ 头像框【温润青玉】",
+    "rewardDescEn": "All-Trials Reward: Title [Array Breaker] + Frame [Warm Jade]"
+  },
+  {
+    "id": "trial_auction",
+    "kind": "trial",
+    "titleZh": "试炼二 · 坊市东道主竞拍",
+    "titleEn": "Trial II · Market Host Auction Discount",
+    "subtitleZh": "残局目标：手握 3 枚灵石踏入东海云市，利用“东道主实付 -1 石”特权以 4 石报价绝杀同有 3 石的对手，拍得《筑基灵丹》！",
+    "subtitleEn": "Goal: Step onto East Sea Market for the -1 Stone Host discount, bid 4 Stones (paying 3) to win Foundation Pill!",
+    "rewardDescZh": "核心技巧：拍得至宝直接置于个人抽牌堆顶，下回合必抽上手！",
+    "rewardDescEn": "Key Tip: Auctioned relics go directly on top of your Draw Pile!"
+  },
+  {
+    "id": "trial_branch",
+    "kind": "trial",
+    "titleZh": "试炼三 · 猎妖夺材双途转职",
+    "titleEn": "Trial III · Monster Hunt & Dual-Branch Ascension",
+    "subtitleZh": "残局目标：打出法力牌斩杀外圈对应材料大妖，凑齐 4 经验与双核心材料，将《太白剑诀》晋升至 Lv3 终极分支！",
+    "subtitleEn": "Goal: Slay the matching Outer monster to gather 4 EXP + 2 materials and ascend to a Lv3 Sword branch!",
+    "rewardDescZh": "核心技巧：Lv3 转职威名将在全桌顶栏与战报公开播报，永久改变流派打法！",
+    "rewardDescEn": "Key Tip: Lv3 Dual-Branch titles broadcast to all players and unlock ultimate passives!"
+  },
+  {
+    "id": "trial_tribulation",
+    "kind": "trial",
+    "titleZh": "试炼四 · 千里截劫破护道",
+    "titleEn": "Trial IV · Interrupting Nascent Tribulation",
+    "subtitleZh": "残局目标：强敌玄骨上人已引动元婴雷劫！在其回合到来前发起主动决斗将其击败，迫使其破财逃脱中断元婴护道！",
+    "subtitleEn": "Goal: Challenge and defeat rival Xuangu during his Tribulation Pending turn, forcing Pay-Escape to interrupt his ascension!",
+    "rewardDescZh": "核心技巧：唯有【东皇残钟】原地免罚可保住护道，破财逃脱与遁令移位均会中断渡劫！",
+    "rewardDescEn": "Key Tip: Pay-Escape, Jade Token & Escape Token shift position and interrupt Nascent Tribulation!"
+  }
+]

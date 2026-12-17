@@ -46,25 +46,55 @@
 
 - [x] 任务 9（v0.2.0 全面升级）：L0–L6 清晰分级分模块重构、Windows 原生分辨率高清 UI、打牌特效/美术热插拔预留、空闲 `0% GPU` 性能调优与客户端瘦身 — 依赖「任务 8」，验收见[项目架构](architecture.md)与[功能模块](modules.md)
   - **涉及路径**：`docs/architecture.md`、`docs/modules.md`、`data/core/`、`data/expansions/manifest.json`、`public/assets/`、`vite.config.ts`、`src/data/asset-resolver.ts`、`src/engine/{core,rules,effects}/`、`src/presentation/{board,vfx,audio}/`、`src/ui/{screens,hud,cards,modals,state,styles}/`、`electron/main.ts`、`electron/preload.ts`、`package.json`
+  - **功能规格**：L0–L6 模块化拆分、零 404 美术插槽、原生全屏与 `2.2×` 高清悬浮检视、空闲 `0% GPU` 按需休眠与客户端体积瘦身（`-132.28 MB`）。
+  - **验收方式**：全工程 73 个 TS/TSX 文件 `>= 15%` 有效中文注释；`typecheck`、`export-csv`、`test`、`simulate`、`build:steam` 全绿。
+
+- [x] 任务 10（v0.3.0 核心玩法深度调优）：宗门进出与动态星盘刷新、宗门遁令系统、暗藏纳戒法宝博弈、原位补牌与天道追赶平衡 — 依赖「任务 9」，验收见[产品需求](product.md)与[数值与配表契约](game-data-spec.md)
+  - **涉及路径**：`data/core/{realms,map}.json`、`data/core/cards/{inner,outer}.json`、`locales/{zh-CN,en-US}.json`、`src/shared/`、`src/engine/`、`src/ai/`、`tests/`
   - **功能规格**：
-    1. **L0–L6 分层分模块重构与 DLC 扩展能力**：按牌堆拆分 `data/core/cards/{starter,inner,outer,auction}.json` 并预留 `data/expansions/manifest.json`；将单文件巨型卡牌效果重构为 `src/engine/effects/` 按 `cardId` O(1) 派发的插件注册表；将表现层与界面层彻底拆分为 `board/vfx/audio` 与 `screens/hud/cards/modals/state/styles` 子目录并清理全部旧平铺遗留文件。
-    2. **美术零代码热插拔插槽与打牌/选牌特效**：建立 `public/assets/{cards,frames,board,avatars,vfx,audio}` 目录与编译期 `__ASSET_FILES__` 零 404 索引器；实现 5 层 TCG 卡面、扇形邻牌推让、飞剑贝塞尔瞄准虚线、纯 GPU `translate3d` 飞牌流光与四维资源球落点脉冲、阶段聚光灯（`第1步·星图走位` / `第2步·运功博弈`）及未打牌结束回合防呆守卫。
-    3. **Windows 系统原生分辨率默认全屏与高清字号**：Electron 启动默认读取 `screen.getPrimaryDisplay()` 以无边框全屏（`fullscreen: true`）1:1 运行于宿主机原生分辨率（`F11` 或顶栏一键切回 `90%` 居中窗口）；引入 `--u` 视口高度等比矢量缩放、`100% / 115% / 130%` 三档字号放大、加大版 `760×760` 星盘（`13px` 粗体地名）及左下 **`2.2×` 零省略号高清悬浮检视器（`CardInspectOverlay`）**。
-    4. **性能流畅度与包体积瘦身**：PixiJS `autoStart: false` 引用计数按需唤醒（静态思考期 `0% GPU`）、4K `DPR <= 2.0` 护栏、56 节点预分配粒子对象池、全界面禁用高耗能 `backdrop-filter`、`useSyncExternalStore` 悬停零父树重绘；将前端已打包库移入 `devDependencies` 并配置 `electronLanguages: ["zh-CN", "en-US"]` 与最大压缩。
-  - **验收方式**：全工程 73 个 `.ts`/`.tsx` 文件严格满足 `>= 15%` 有效中文注释且 `0` JSX 泄漏；`typecheck`、`export-csv`、`test`、`simulate` 全绿；`1920×1080` 实机浏览器验证字号缩放、飞牌与 `2.2×` 高清大卡浮层 `0` 报错；重打包 `release/win-unpacked` 验证包体积显著下降。
+    1. 内圈 4 宗门独立闭关（可原地停留 `<=3` 回合、双向进出山门固定限 1 格、入宗补满 1 枚宗门遁令）；外圈 3 坊市按 `3-5-4` 不规则排布，其余 9 格每大轮随机刷 `4 奇遇 + 3 灵草`；内/外圈中央牌列原位补牌。
+    2. 新增【宗门遁令】机制（开战前掷 `1D6>=3` 免战突围）及《金蝉护身符》《虚空挪移令》新卡；战斗法宝入槽默认【暗藏纳戒 `❓`】（防客机抓包透视，开战/渡劫翻开）；破财逃脱与遁令逃离均中断元婴护道。
+    3. 控速拉长对局厚度至 `16~23 轮`，支持冲关主动选烧灵草抵 3 灵力，实装【前人余韵】大境落后减费与【道首悬赏】以弱胜强灵石奖励。
+  - **验收方式**：`npm run export-csv`、`npm test`（含新增遁令/暗藏防透视/原位补牌/动态刷新单测）与 `npm run simulate` 千局模拟全绿（0 死锁，6 流派胜率均衡）。
+
+- [x] 任务 11（v0.3.0 牌桌信息透明与交互升级）：弹窗暂收看桌面、富文本悬停战报、他人法宝/弃牌检视、2D6 滚骰演出与键盘热键 — 依赖「任务 10」
+  - **涉及路径**：`src/presentation/`、`src/ui/hud/`、`src/ui/modals/`、`src/ui/screens/GameTable.tsx`
+  - **功能规格**：所有博弈弹窗支持一键暂收观察桌面；战报完整记录奇遇选项收益且卡牌/奇遇名可悬停检视；棋盘棋子与头像改用玩家道号简称；顶栏公开展示转职称号并支持点开查看他人法宝（含暗藏纳戒 `❓`）/战利品/公开弃牌堆；右侧功法栏常驻显示升级进度缺口；决斗面板展示 2D6 滚骰动画、五维战力公式明细与精确买命灵石；支持 `1~6 / Space / Tab / ESC / ?` 热键。
+  - **验收方式**：`npm run typecheck` 0 错误，局内交互与悬停检视零报错。
+
+- [x] 任务 12（v0.3.0 商业级完整外围系统）：生涯双轨档案、统一设置/ESC 暂停、启动闪屏、太虚主殿、三阶新手引导、藏经阁/道果与天梯烧绳 — 依赖「任务 11」
+  - **涉及路径**：`data/core/{tutorials,achievements}.json`、`src/shared/profile.ts`、`src/data/profile-store.ts`、`src/engine/tutorial-controller.ts`、`src/net/`、`scripts/dev-ws-relay.ts`、`electron/`、`src/ui/screens/`、`src/ui/modals/`
+  - **功能规格**：实装 `profile_v1.json` + Steam Cloud 生涯档案；三轨音量/后台静音/震屏/跳过 AI 统一设置中心与局内 `ESC` 暂停菜单；水墨闪屏预载 +【太虚主殿 + 择道备战室】（退役 `MainMenu.tsx`）；单机 4 档难度 + 九天劫数词条 + 两段式赛后道果结算；三阶新手引导（4 回合《初入仙门》+ 4 关残局《问道试炼》+ 首遇微提示 +《仙门律典》）；《万象藏经阁》四卷图鉴 +《洞府道果》24 项纯外观成就 +《天机仙榜》20 局战绩；【论道天梯】20s 智能匹配、联机 75s/15s 烧绳保护、4 位私密房码与 6 句国风快捷气泡。
+  - **验收方式**：全工程 `.ts`/`.tsx` 文件 100% 满足 `>= 15%` 有效中文注释且 `0` JSX 泄漏；`typecheck / export-csv / test / simulate` 全绿；`1920×1080` 实机巡检 `0` 报错；`npm run build:steam` 确认打包就绪。
+
+- [x] 任务 13（v0.3.1 渐进式信息披露、全游大白话重写、四阶回合指引与窗口分辨率升级）：沉淀行业卡牌 UX 设计规范、彻底消灭公式黑话、构建四阶回合行动罗盘、默认居中窗口与多档分辨率 — 依赖「任务 12」，验收见[交互与白话设计法则](ux-design-laws.md)
+  - **涉及路径**：`docs/ux-design-laws.md`、`Memory.md`、`AGENTS.md`、`locales/{zh-CN,en-US}.json`、`src/data/i18n.ts`、`electron/{main,preload}.ts`、`src/ui/state/display-prefs.ts`、`src/ui/hud/{turn-advisor.ts,PhaseSpotlightBanner.tsx,HandFanBar.tsx,CultivationDock.tsx,MarketPanel.tsx,TopSeatsBar.tsx}`、`src/ui/screens/{ModePrepScreen.tsx,GameTable.tsx}`、`src/ui/modals/{SettingsModal.tsx,CleanseDiscardModal.tsx,AuctionModal.tsx,CombatDuelModal.tsx}`、`tests/v03-commercial-systems.test.ts`
+  - **功能规格**：
+    1. 沉淀《杀戮尖塔》《炉石》《Balatro》三层渐进披露、小学生 2 秒白话门禁、四阶回合感知与窗口人机规范入库。
+    2. 全游 6 大流派、56 种卡牌、16 张奇遇、9 阶境界与 16 星宿 100% 大白话重写（清除 `PVP / >= / <= / 战2移1` 缩写黑话）。
+    3. 择道备战室新增「30 秒看懂怎么赢」三步横幅、流派新手推荐星级标签，并默认折叠后期转职树与高级种子栏；局内空法宝槽与 0 战利品升级表智能折叠、获战利品后自动展开；首次单机第 1 回合提供 4 步实时指向微气泡。
+    4. 构建 `turn-advisor.ts` 四阶回合行动罗盘（切回合中央 1.35s 鎏金横幅 + 顶栏 `⚡ 你的回合` + 可干事项胶囊条 + 9 级差额直算 + 智能下一步建议 + 无事可做自动变翠绿的结束回合按钮）。
+    5. 客户端默认开启【居中窗口模式】（避让系统任务栏安全居中），设置中心新增【画面分辨率】切换（默认跟随系统分辨率，支持 `1280×720` ~ `3840×2160`）。
+  - **验收方式**：全工程 90 个 `.ts`/`.tsx` 文件 `>= 15%` 有效中文注释；`27/27` 单测（含零黑话门禁与参谋绿灯测试）与千局仿真全绿；实机巡检 `0` 报错；`WendingYuanying.exe` 重打包就绪。
+
+- [x] 任务 14（v0.3.2 全套国风音乐音效压制与七场景动态切歌集成）：7 首无损 WAV 母带无缝循环压制、12 项高保真立体声拟音音效及 `650ms` 跨场景动态交叉淡入淡出 — 依赖「任务 13」
+  - **涉及路径**：`public/assets/audio/bgm/*.ogg`、`public/assets/audio/sfx/*.ogg`、`public/assets/README.md`、`src/presentation/audio/audio-bus.ts`、`src/presentation/director.ts`、`src/ui/state/display-prefs.ts`、`src/ui/App.tsx`、`src/ui/screens/GameTable.tsx`、`tests/v03-commercial-systems.test.ts`
+  - **功能规格**：将 7 首 `48kHz` 无损修仙配乐（`179.35 MB`）切首尾静音、响度均衡与 `2.2s` 等功率正余弦无缝循环压制为 `10.55 MB` `OGG Vorbis`，配齐 12 项零前导空白高保真音效（含 `your_turn` 回合玉磬与 `auction_bell` 坊市铜锣）；升级 `audio-bus.ts` 实现太虚主殿、藏经阁/备战辅殿、牌桌日常算牌、夺宝对决/坊市竞拍、元婴护道雷劫及终局飞升胜利/道消惜败七大场景 `650ms` 自动平滑切歌，默认开启配乐。
+  - **验收方式**：全工程 90 个 `.ts`/`.tsx` 文件 `>= 15%` 有效中文注释；`npm run typecheck`、`npm test`、`npm run build:steam` 全绿。
+
+- [x] 任务 15（v0.3.2「仙山云海 · 天青碧玉」全局界面换肤与 80 张明亮国风卡通全立绘集成）：全量 80 张 `.webp` 高清美术满配落盘、天青碧玉通透面板与 16 张奇遇 `4:3` 情景插画全接入 — 依赖「任务 13」
+  - **涉及路径**：`public/assets/board/*.webp`（3 张）、`public/assets/avatars/*.webp`（6 张）、`public/assets/cards/*.webp`（71 张）、`public/assets/README.md`、`src/data/{asset-resolver,profile-store}.ts`、`src/presentation/board/{board-geometry,pixi-board,canvas2d-fallback}.ts`、`src/ui/styles/xianxia-theme.css`、`src/ui/{App.tsx,cards/CardInspectOverlay.tsx,screens/CompendiumScreen.tsx,modals/EncounterModal.tsx}`
+  - **功能规格**：告别早期暗黑底色，升级为「仙山云海 · 天青碧玉」通透面板配暖金描边；落盘 `compass_bg / hub_bg / table_bg` 三大全景星盘图、6 大流派明亮卡通头像、55 张不重复主牌及 16 张大荒奇遇 `4:3` 情景插画（总计 **80 张 `.webp`，仅 `3.74 MB`**，画内零文字零边框），WebGL 与 Canvas 2D 双渲染器同构适配。
+  - **验收方式**：80 张 `.webp` 与 19 项 `.ogg` 零 404 加载；`90/90` 模块中文注释率 `>= 15%`；`typecheck`、`27/27` 单测与 `npm run build:steam` 全绿。
 
 ## 最近一次交接
 
-- **做到哪里**：已完成 **v0.2.0（任务 1 ~ 任务 9）** 全量模块化重构、高分屏与打牌特效升级、性能优化及独立客户端瘦身重打包；全工程 **73 个** `.ts`/`.tsx` 源码文件严格满足有效简体中文注释行占比 **`>= 15%`**（`Below 15%: 0`、`JSX leaks: 0`）。
+- **做到哪里**：已完整合流并交付 **v0.3.2 全量易上手渐进引导 + 四阶回合行动罗盘 + 默认居中窗口/可调分辨率 +「仙山云海 · 天青碧玉」全局 UI 换肤与 80 张国风卡通全立绘 + 7 首多场景动态配乐与 12 项高保真音效（任务 1 ~ 任务 15）**；全工程 **90 个** `.ts`/`.tsx` 文件 100% 满足有效简体中文注释行占比 **`>= 15%`**（`Below 15%: 0`、`JSX // leaks: 0`）。
 - **实测结果**：
-  - `npm run typecheck`：0 错误（覆盖全部 73 个分层重构后的 TS/TSX 模块）；
-  - `npm run export-csv`：从分包配表 `data/core/` + `data/expansions/` 聚合导出 `158 + 4 = 162` 张印卡 CSV 零断链；
-  - `npm test`：6 个测试套件共 **22 项**核心规则、双语完整性、防透视裁剪、掉线托管与房主迁移测试全部通过（`43ms`）；
-  - `npm run simulate`：1,000 局 4 人蒙特卡洛模拟 **`3.74s`** 跑完，**0 死锁**，平均完局 **`15.45 轮`**，6 大流派胜率全部处于 `[15%, 36%]` 健康带；
-  - `1920×1080` 高分屏实机浏览器验收：**0 Console Error、0 资源 404**，顶栏无边框全屏/窗口切换、`100% -> 115% -> 130%` 字号循环放大、`第1步 -> 第2步` 阶段聚光灯、手牌飞牌特效及左下 **`2.2×` 高清零截断悬浮大卡检视器** 全部实测通过；
-  - 客户端体积瘦身实测（`npm run build:steam`）：
-    - 前端构建产物 `dist/`：**`1.09 MB`**（Gzip 后约 `343 KB`）；
-    - 游戏业务包 `resources/app.asar`：从 **`93.11 MB` 降至 `1.12 MB`**（**缩减 `98.8%`**）；
-    - 多语言包 `locales/`：从 **`41.26 MB` 降至 `0.96 MB`**（**缩减 `97.7%`**）；
-    - 独立桌面版总目录 `release/win-unpacked`：从 **`375.19 MB` 降至 `242.91 MB`**（**净减 `132.28 MB`，瘦身 `35.3%`**）。
-- **接手动作**：v0.2.0 架构、高分屏视觉、特效预留、性能与体积优化已全部就绪；后续替换正式美术立绘或实录 `.ogg` 音频可直接放入 `public/assets/` 对应子目录（零代码改动即刻生效），新增 DLC 卡包可按 `docs/architecture.md` 指引在 `data/expansions/` 与 `src/engine/effects/` 独立挂载。
+  - `npm run typecheck`：0 错误；
+  - `npm run export-csv`：`158 + 4 = 162` 张白话版印卡 CSV 零断链；
+  - `npm test`：7 个测试套件共 **27 项**自动化测试全部通过（`58ms`）；
+  - `npm run simulate`：1,000 局 4 人蒙特卡洛模拟 **`0` 死锁**，平均 **`17.65 轮`**，6 大流派胜率全部处于 `[15.0%, 36.0%]` 健康区间；
+  - 全量音画资源核验：**`80/80` 张 `.webp` 美术资源**（`3.74 MB`，100% 覆盖主殿/牌桌/星盘、6 流派头像、55 主牌与 16 奇遇）+ **`19/19` 项 `.ogg` 音频资源**（`10.67 MB`，7 首无缝循环/结算配乐 + 12 项零延迟立体声音效）全部落盘并零 404 挂载；
+  - Steam 独立桌面版最新构建（`2026-12-18 06:26:02`，`npm run build:steam`）：`release/win-unpacked/WendingYuanying.exe` 已集成全套美术、音乐与最新易上手引导重打包落盘（前端 `dist/` `15.74 MB`，核心包 `resources/app.asar` **`15.79 MB`**，解压总目录 **`257.58 MB`**）。
+- **接手动作**：v0.3.2 完整商业音画与易上手版本已构建就绪（遵循授权边界未执行 `git commit / git push`）。

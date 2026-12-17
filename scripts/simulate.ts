@@ -1,6 +1,6 @@
 // 1,000 局 4 人无头蒙特卡洛平衡验证模拟器（npm run simulate）。
 // 验收红线（见 docs/game-data-spec.md & docs/plan.md）：
-// 1) 1,000 局 0 死锁、0 异常报错；2) 平均完局轮数位于 11~18 轮区间；3) 6 大流派胜率均在 15%~36% 健康带内。
+// 1) 1,000 局 0 死锁、0 异常报错；2) 平均完局轮数位于 15~23 轮中策黄金区间；3) 6 大流派胜率均在 15%~36% 健康带内。
 
 import { chooseAiActionForState } from '../src/ai';
 import { applyAction, createGame, getPriorityPlayerId, SeededRng } from '../src/engine';
@@ -13,8 +13,8 @@ const MASTER_SIMULATION_SEED = 20261216;
 
 // 千局样本量可使单流派约 ~667 次出场的胜率标准误控制在 ~1.7% 以内，兼顾统计置信度与 <5s 极速回归
 const TOTAL_GAMES = 1000;
-// 单局安全熔断步数上限：正常 15 轮 4 人局约 350~650 步动作；若超过 2500 步视为状态机存在潜在活锁并报错拦截
-const MAX_STEPS_PER_GAME = 2500;
+// 单局安全熔断步数上限：v0.3.0 控速后正常 17~20 轮 4 人局约 500~950 步，拉锯残局约 2000~3200 步；若超过 4500 步视为潜在活锁并报错拦截
+const MAX_STEPS_PER_GAME = 4500;
 
 /**
  * 执行千局无头仿真并输出平衡性体检报表。
@@ -147,8 +147,8 @@ function runMonteCarloSimulation(): void {
   if (deadlocks > 0) {
     throw new Error(`模拟失败：出现 ${deadlocks} 局死锁或未在上限步数内完局`);
   }
-  if (avgRound < 11 || avgRound > 18) {
-    throw new Error(`模拟失败：平均完局轮数 ${avgRound.toFixed(2)} 超出 11~18 轮健康区间`);
+  if (avgRound < 15 || avgRound > 23) {
+    throw new Error(`模拟失败：平均完局轮数 ${avgRound.toFixed(2)} 超出 15~23 轮健康区间`);
   }
   if (balanceFailed) {
     throw new Error('模拟失败：存在流派胜率超出 15%~36% 平衡区间');

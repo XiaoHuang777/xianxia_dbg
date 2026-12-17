@@ -1,35 +1,72 @@
 // 实时天机战报滚动面板（src/ui/hud/ChronicleLog.tsx，L6 界面层）。
-// 职责：倒序保留最近 24 条关键结算记录（最新置顶免手动滚屏），采用加大号高对比四色排版，清晰呈现修仙因果链。
+// 职责：
+// 1. 倒序保留最近 28 条关键结算记录（最新置顶免滚屏），采用四色高对比分级（鎏金/赤红/紫霄/水墨白）；
+// 2. 支持战报词条悬停检视：鼠标移到战报中的任何《卡牌名》《奇遇名》或【星宿地名】上，
+//    即刻通过 inspect-context 微存储在左下展开 2.2× 高清完整效果说明，零整桌重渲染！
+//
+// 富交互战报片段（BattleLogSegment）渲染与性能契约：
+// - 结构转换样例：`PresentationDirector` 为奇遇事件产出的 `segments` 为：
+//   `[{ text: '【韩立】触发奇遇 ' }, { text: '《秘境藏宝密室》', encounterId: 'enc_05' }, { text: ' 择B【掷2D6>=7免费取外圈牌】→ 掷骰 4+5=9 (检定成功)' }]`；
+// - 本组件遍历 `entry.segments` 时，仅对携带 `cardId | encounterId | nodeId` 的实体词条包裹带金色下划线的 `<span>` 热区并绑定 `onMouseEnter -> handleHoverSegment`；
+// - 悬停检视直接写入 `inspect-context` 外部订阅源，仅触发左下 `<CardInspectOverlay />` 单点挂载，本战报列表与父级牌桌重渲染次数均为 0；
+// - 兼容回退：若历史日志或纯文本提示未携带 `segments` 数组，自动平稳回退渲染 `entry.text` 纯字符串；
+// - 内存窗口封顶：仅截取最近 28 条并倒序置顶（最新战果恒在第一行免滚屏），保证 30 轮持久大战 DOM 节点数恒定轻量；
+// - 四色语义分级对比度标准（在深色宣纸面板 `rgba(18, 66, 80,0.95)` 底色上均满足 WCAG AA 高可读对比度）：
+//   1. `gold (#fef08a)`     ：破境晋阶、功法双分支转职公告、祭出常驻法宝、万宝坊市落槌成交与终局证道获胜；
+//   2. `combat (#fda4af)`   ：外圈斩杀妖兽、跳过下回合杀人夺宝警报、战中爆发反应、决斗比分与道消淘汰；
+//   3. `highlight (#d8b4fe)`：洗髓永久放逐、对手暗藏秘宝入戒、宗门遁令化虹突围、天道每轮刷新与九天元婴雷劫；
+//   4. `normal (#e2e8f0)`   ：星盘常规走位/原地静修、施展法术、购入卡牌与大荒奇遇分支结算明细；
+// - 指针交互提示：所有可悬停实体词条均附加 `cursor: help` 与金色微下划线（`textUnderlineOffset: 2px`），玩家一眼即可分辨哪些词条支持悬浮放大检视；
+// - 离开清理保障：每个热区 `<span>` 均绑定 `onMouseLeave={() => setInspectedTarget(null)}`，鼠标移出战报区瞬间左下高清检视浮层自动收起不挡手牌。
 
-// 视觉可读性与性能取舍：
-// - 采用 `slice(-24).reverse()` 将最新发生的破境、夺宝、2D6 掷骰点数与坊市成交记录固定置顶，免去玩家频繁滚屏翻找最新战果；
-// - 所有字号与最小高度全部采用 `--u` 屏幕高度等比矢量单位，在 2K/4K 大屏下自动等比放大不缩成细线。
-
-// 四色语义分级规范：gold(#fef08a 鎏金破境/拍得至宝) | combat(#fda4af 赤红杀伐/夺宝) | highlight(#d8b4fe 紫霄洗髓/雷劫) | normal(#e2e8f0 常规行牌)
-// 双语支持：轮次前缀根据当前激活语言自动切换 `[第N轮]` 与 `[RN]`。
 import React from 'react';
 import { getBundle, getLocale } from '../../data/i18n';
-import type { BattleLogEntry } from '../../presentation/director';
+import type { BattleLogEntry, BattleLogSegment } from '../../presentation/director';
+import type { PlayerView } from '../../shared/types';
+import { setInspectedTarget } from '../state/inspect-context';
 
-/**
- * 天机战报面板入参：
- * 接收由 PresentationDirector 消费每步 GameEvent[] 生成的结构化战报数组，
- * 按四级语义色区分：鎏金（破境/祭法宝/坊市成交/飞升）、赤红（斩妖/夺宝/决斗/陨落）、紫霄（洗髓放逐/元婴雷劫）与素白（移动/买牌/奇遇）。
- */
 export interface ChronicleLogProps {
   logs: BattleLogEntry[];
+  view?: PlayerView;
 }
 
-export const ChronicleLog: React.FC<ChronicleLogProps> = ({ logs }) => {
+export const ChronicleLog: React.FC<ChronicleLogProps> = ({ logs, view }) => {
   const bundle = getBundle();
   const isEn = getLocale() === 'en-US';
-  // 截取最近 24 条并倒序置顶最新事件，避免千步长局 DOM 列表膨胀
-  const recent = logs.slice(-24).reverse();
+  // 截取最近 28 条并倒序置顶最新事件，避免千步长局 DOM 列表膨胀
+  const recent = logs.slice(-28).reverse();
+
+  // 将带实体引用的战报片段映射为高清检视目标
+  const handleHoverSegment = (seg: BattleLogSegment): void => {
+    if (seg.cardId) {
+      setInspectedTarget({
+        kind: 'card',
+        cardId: seg.cardId,
+        zoneLabel: isEn ? 'Battle Log' : '战报回溯',
+      });
+    } else if (seg.encounterId) {
+      setInspectedTarget({
+        kind: 'encounter',
+        encounterId: seg.encounterId,
+      });
+    } else if (seg.nodeId) {
+      setInspectedTarget({
+        kind: 'node',
+        nodeId: seg.nodeId,
+        herbCount: view?.nodeHerbs[seg.nodeId] ?? 0,
+        hasEncounter: Boolean(view?.nodeEncounters?.[seg.nodeId]),
+        hasBoat: view?.auctionTokenNodeId === seg.nodeId,
+      });
+    }
+  };
 
   return (
-    <div className="xx-panel-card" style={{ flex: 1, minHeight: 'calc(112 * var(--u))' }}>
+    <div className="xx-panel-card" style={{ flex: 1, minHeight: 'calc(114 * var(--u))' }}>
       <div className="xx-panel-header">
         <span>{bundle.ui.battleLogHeader}</span>
+        <span style={{ fontSize: '0.78em', color: '#94a3b8', fontWeight: 400 }}>
+          {isEn ? 'Hover card/event names to inspect' : '悬停《卡名/奇遇》可看详情'}
+        </span>
       </div>
       <div
         style={{
@@ -37,7 +74,7 @@ export const ChronicleLog: React.FC<ChronicleLogProps> = ({ logs }) => {
           flexDirection: 'column',
           gap: 5,
           overflowY: 'auto',
-          maxHeight: 'calc(180 * var(--u))',
+          maxHeight: 'calc(184 * var(--u))',
           fontSize: '0.9em',
         }}
       >
@@ -48,7 +85,6 @@ export const ChronicleLog: React.FC<ChronicleLogProps> = ({ logs }) => {
               : '大道争锋已启，静候仙缘演变…'}
           </span>
         ) : (
-          // 每条战报前缀附带浅灰轮次时间戳 `[第N轮]`，方便多人长局回溯某件坊市至宝或夺宝恩怨发生的具体轮次
           recent.map((entry) => (
             <div
               key={entry.id}
@@ -61,13 +97,36 @@ export const ChronicleLog: React.FC<ChronicleLogProps> = ({ logs }) => {
                       : entry.tone === 'highlight'
                         ? '#d8b4fe'
                         : '#e2e8f0',
-                lineHeight: 1.42,
+                lineHeight: 1.45,
               }}
             >
               <span style={{ color: '#94a3b8', marginRight: 6 }}>
                 [{isEn ? `R${entry.round}` : `第${entry.round}轮`}]
               </span>
-              {entry.text}
+              {entry.segments && entry.segments.length > 0
+                ? entry.segments.map((seg, idx) => {
+                    const interactive = Boolean(seg.cardId || seg.encounterId || seg.nodeId);
+                    if (!interactive) {
+                      return <React.Fragment key={idx}>{seg.text}</React.Fragment>;
+                    }
+                    return (
+                      <span
+                        key={idx}
+                        onMouseEnter={() => handleHoverSegment(seg)}
+                        onMouseLeave={() => setInspectedTarget(null)}
+                        style={{
+                          cursor: 'help',
+                          textDecoration: 'underline',
+                          textDecorationColor: 'rgba(250, 204, 21, 0.72)',
+                          textUnderlineOffset: '2px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {seg.text}
+                      </span>
+                    );
+                  })
+                : entry.text}
             </div>
           ))
         )}

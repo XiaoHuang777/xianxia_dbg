@@ -71,6 +71,8 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({ view, onAction }
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             {pickActs.map((act) => {
               const eText = bundle.encounters[act.encounterId];
+              // 构建期清单 O(1) 探测该奇遇专属 4:3 卡通秘境插画（如 enc_01.webp），未放图时返回 null 自动保持纯文本卷轴排版
+              const pickArt = resolveCardArtUrl(act.encounterId);
               return (
                 <div
                   key={act.encounterId}
@@ -78,6 +80,20 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({ view, onAction }
                   style={{ cursor: 'pointer', borderColor: '#facc15', gap: 8 }}
                   onClick={() => onAction(act)}
                 >
+                  {/* 阵符修暗翻二选一顶部秘境缩略画卷：帮助玩家一眼区分两张候选奇遇的吉凶氛围 */}
+                  {pickArt && (
+                    <img
+                      src={pickArt}
+                      alt={eText?.name}
+                      style={{
+                        width: '100%',
+                        height: 150,
+                        objectFit: 'cover',
+                        borderRadius: 8,
+                        border: '1px solid rgba(245,208,122,0.45)',
+                      }}
+                    />
+                  )}
                   <div style={{ fontSize: '1.15em', fontWeight: 700, color: '#fef08a' }}>
                     {eText?.name}
                   </div>
@@ -127,10 +143,10 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({ view, onAction }
               alt={eText?.name}
               style={{
                 width: '100%',
-                maxHeight: 160,
+                maxHeight: 220,
                 objectFit: 'cover',
                 borderRadius: 10,
-                border: '1px solid rgba(201,164,92,0.35)',
+                border: '1px solid rgba(245,208,122,0.5)',
               }}
             />
           )}

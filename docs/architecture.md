@@ -6,15 +6,15 @@
 - **渲染与视听表现层（精品 2D 国风动态牌桌）**：
   - **2D WebGL 动态舞台与特效**：`PixiJS v8`（双环 16 格星图罗盘、棋子与宝船飞行、对象池化剑虹/破境/雷劫粒子、全屏震屏演出；内置无 WebGL 环境高清 Canvas 2D 同构回退）。
   - **动画时间轴与飞牌管线**：`GSAP` + 纯 GPU 合成层（`transform: translate3d / scale` + `opacity`）飞牌与飞剑瞄准弧线层，零 Layout 重排。
-  - **HUD 与高密度交互 UI**：`React 19`（5 层商业 TCG 卡牌图层、侧边 `2.2×` 高清大卡与节点悬浮检视器、阶段视觉聚光灯、屏幕高度等比矢量缩放 + `100% / 115% / 130%` 字号档位）。
-  - **音频总线**：`Howler.js`（优先按 ID 热加载 `public/assets/audio/` 下的真实 `.ogg` 音频，缺失时自动无缝回退 `<10KB` 内存合成五声古琴、飞剑与九天紫雷）。
+  - **HUD 与高密度交互 UI**：`React 19`（「仙山云海 · 天青碧玉」通透国风界面主题、5 层商业 TCG `4:3` 大画幅卡牌图层、侧边 `2.2×` 高清大卡/奇遇/节点悬浮检视器、四阶回合行动罗盘、屏幕高度等比矢量缩放 + `100% / 115% / 130%` 字号档位）。
+  - **音频总线**：`Howler.js`（默认开启国风仙乐，支持 **7 大场景动态配乐 `650ms` 交叉淡入淡出无缝切歌** 与 **12 项高保真立体声短音效**，主音量/BGM/SFX 三轨独立控制 + 切后台自动静音，缺失外部 `.ogg` 时无缝回退内存合成音）。
 - **桌面打包与 Steam 平台集成**：
-  - **桌面宿主**：`Electron` + `electron-builder`（默认**无边框全屏 `Borderless Fullscreen` 1:1 跟随 Windows 系统当前原生分辨率**，支持 `F11` 或局内【显示模式】一键切窗口模式并记忆偏好）。
+  - **桌面宿主**：`Electron` + `electron-builder`（默认**居中窗口模式**并按系统当前分辨率安全适配可用工作区，设置中心支持切换多档分辨率或按 `F11` 一键切无边框全屏并记忆偏好）。
   - **Steamworks SDK**：`steamworks.js`（公开大厅 `Steam Lobby`、Valve 免费全球中继 `SDR`、Steam Cloud 云存档、Steam 成就与离线单机平滑降级）。
 - **性能流畅度与包体积硬性基线**：
   1. **空闲 `0% GPU` 按需休眠渲染**：回合制思考静态期自动挂起 WebGL `Ticker`，仅在指针悬停路径、棋子位移或粒子爆发期间唤醒高帧率渲染，渲染分辨率上限智能钳制 `DPR <= 2.0`（4K 屏防止超采样填充率过载）。
   2. **粒子对象池化与细粒度组件隔离**：棋盘粒子复用固定容量对象池（零高频 `new/destroy` GC 抖动）；手牌悬停推牌与侧边高清大卡检视采用局部状态与 `React.memo` 隔离，杜绝整桌重绘。
-  3. **安装包与资源瘦身契约**：已被 Vite 打包进 `dist/` 的前端依赖全部置于 `devDependencies`，`electron-builder` 仅打包 `zh-CN / en-US` 双语 Chromium 语言包并开启最高压缩（`app.asar` 体积控制在 `< 2 MB`）；外部美术资产统一约定 `WebP`（单卡插画 `512×640 <= 45 KB`）与 `OGG Vorbis` 轻量格式。
+  3. **安装包与音画资源瘦身契约**：已被 Vite 打包进 `dist/` 的前端依赖全部置于 `devDependencies`，`electron-builder` 仅打包 `zh-CN / en-US` 双语 Chromium 语言包并开启最高压缩（纯代码包 `< 1.5 MB`；集成全量 **80 张 `.webp` 高清卡通立绘 `3.74 MB`** 与 **19 项 `.ogg` 正式音乐音效 `10.67 MB`** 后，`app.asar` 总计仅 **`~15.8 MB`**，独立客户端总目录 **`~258 MB`**）。
 - **本地验证命令**：
   - 类型检查：`npm run typecheck`
   - 单元与联机集成测试：`npm test`
@@ -30,57 +30,59 @@
 ```text
 xianxia-dbg/
 ├── AGENTS.md / CLAUDE.md / Memory.md   # AI 协作规则与编码要求（供 AI 读）
-├── docs/                               # 产品、数值契约、架构、模块与计划（供 AI 读）
+├── docs/                               # 产品、数值契约、UX 法则、架构、模块与计划（供 AI 读）
 │   ├── product.md
 │   ├── game-data-spec.md
+│   ├── ux-design-laws.md
 │   ├── architecture.md
 │   ├── modules.md
 │   └── plan.md
 ├── output_to_human/                    # 面向开发者的简明说明与阶段交付（供人读）
 ├── .gitignore / package.json / tsconfig.json / vite.config.ts / index.html
-├── public/assets/                      # 【热插拔美术与音频资源仓】按配表 ID 放入文件即自动覆盖程序化占位图/音
-│   ├── README.md                       # 美术尺寸、WebP/OGG 格式预算与命名规范说明
-│   ├── cards/                          # 卡牌插画槽：<cardId>.webp（如 out_wanjian.webp，推荐 512×400）
-│   ├── frames/                         # 稀有度牌框与卡背槽：frame_starter/inner/outer/auction.webp
-│   ├── board/                          # 星图底图与节点图标槽：compass_bg.webp / node_<type>.webp
-│   ├── avatars/                        # 六大流派立绘槽：<lineageId>.webp（如 jian.webp）
-│   ├── vfx/                            # 序列帧或粒子纹理槽
-│   └── audio/                          # 真实音频槽：bgm/*.ogg 与 sfx/<sfxKey>.ogg
+├── public/assets/                      # 【热插拔美术与音频资源仓】（已 100% 实装 80 张 WebP + 19 项 OGG）
+│   ├── README.md                       # 美术尺寸、WebP/OGG 格式预算与实装清单说明
+│   ├── cards/                          # 71 张 4:3 卡牌与奇遇插画：<cardId>.webp (55张) + <encounterId>.webp (16张)
+│   ├── frames/                         # 可选稀有度牌框扩展槽
+│   ├── board/                          # 3 张全景与星盘底图：compass_bg.webp / hub_bg.webp / table_bg.webp
+│   ├── avatars/                        # 6 张流派明亮卡通立绘：<lineageId>.webp（jian/ti/dan/mo/zhen/qi）
+│   ├── vfx/                            # 序列帧或粒子纹理扩展槽
+│   └── audio/                          # 正式音频：bgm/*.ogg（7首多场景配乐与结算曲）与 sfx/<sfxKey>.ogg（12项立体声音效）
 ├── data/                               # 【纯数值配表层】（零硬编码显示文案）
-│   ├── core/                           # 基础包配表：realms.json / map.json / lineages.json / encounters.json
+│   ├── core/                           # 基础包配表：realms.json / map.json / lineages.json / encounters.json / tutorials.json / achievements.json
 │   │   └── cards/                      # 按牌堆分表：starter.json / inner.json / outer.json / auction.json
 │   ├── expansions/                     # ★ 扩展包插槽：manifest.json（后续新增 DLC 卡包直接在此登记挂载）
 │   └── csv/                            # 由 export-csv 自动导出的 UTF-8 BOM 印卡与策划复核表
 ├── locales/                            # 【多语言词条层】zh-CN.json / en-US.json
 ├── src/
-│   ├── shared/                         # 【L0 跨层契约层】types.ts / actions.ts / events.ts / transport.ts（零外部依赖）
-│   ├── data/                           # 【L1 数据与资源索引层】loader.ts（多包聚合校验）/ i18n.ts / asset-resolver.ts
+│   ├── shared/                         # 【L0 跨层契约层】types.ts / actions.ts / events.ts / transport.ts / profile.ts（零外部依赖）
+│   ├── data/                           # 【L1 数据与资源索引层】loader.ts / i18n.ts / asset-resolver.ts / profile-store.ts（生涯与设置双轨持久化）
 │   ├── engine/                         # 【L2 纯逻辑规则引擎层】（零 DOM/UI/网络依赖）
 │   │   ├── index.ts                    # 引擎唯一对外窄门面（createGame / getLegalActions / applyAction / projectPlayerView）
+│   │   ├── tutorial-controller.ts      # 序章 4 回合脚本局《初入仙门》与 4 关残局试炼状态编排控制器
 │   │   ├── core/                       # rng.ts / state-utils.ts / view-projection.ts / pending-choices.ts
 │   │   ├── rules/                      # map-logic.ts / breakthrough.ts / monster-lineage.ts / combat-snatch.ts / auction.ts
 │   │   └── effects/                    # ★ 插件化卡牌与奇遇效果注册表（告别巨型 switch，新卡包独立建文件注册）
 │   │       ├── registry.ts             # 效果处理器类型与注册表分发核心
-│   │       ├── starter-sect-effects.ts # 基础牌、六流派本命卡与内圈宗门法术效果集
+│   │       ├── starter-sect-effects.ts # 基础牌、六流派本命卡与内圈宗门法术（含金蝉护身符）效果集
 │   │       ├── wild-auction-effects.ts # 外圈大荒法术与万宝坊市稀有法术/上古秘术效果集
-│   │       ├── treasure-effects.ts     # 常驻资源法宝与破境仙丹主动激发效果集
+│   │       ├── treasure-effects.ts     # 常驻资源法宝（含虚空挪移令）与破境仙丹主动激发效果集
 │   │       └── encounter-effects.ts    # 大荒奇遇翻牌与 A/B 检定原子结算器
-│   ├── ai/                             # 【L3 AI 决策层】index.ts / evaluator.ts（4 策略零透视估值器）
-│   ├── net/                            # 【L4 联机与房间层】room-controller.ts / host-migration.ts / local|dev-ws|steam-sdr-transport.ts
+│   ├── ai/                             # 【L3 AI 决策层】index.ts / evaluator.ts（4 策略 × 4 档难度零透视估值器）
+│   ├── net/                            # 【L4 联机与房间层】room-controller.ts（含烧绳超时保护 & 快捷气泡） / host-migration.ts / local|dev-ws|steam-sdr-transport.ts
 │   ├── presentation/                   # 【L5 视听与特效引擎层】（专供美术、舞台与打牌打击感演进）
-│   │   ├── director.ts                 # GameEvent[] 事件序列演出总导演
-│   │   ├── board/                      # pixi-board.ts（按需休眠 WebGL 舞台）+ canvas2d-fallback.ts（同构 2D 渲染器）
-│   │   ├── vfx/                        # stage-vfx.ts（对象池化粒子/剑虹/雷劫）+ card-flight.ts（DOM 飞牌轨迹与飞剑瞄准线总线）
-│   │   └── audio/                      # audio-bus.ts（外部 .ogg 优先 + 程序化古琴 PCM 回退合成）
-│   └── ui/                             # 【L6 React 19 界面交互层】（按职责域拆分为高内聚小组件）
+│   │   ├── director.ts                 # GameEvent[] 事件序列演出总导演（产出可悬停富文本战报 Token）
+│   │   ├── board/                      # pixi-board.ts（按需休眠 WebGL 舞台 + 道号棋子 + 底座光环）+ canvas2d-fallback.ts
+│   │   ├── vfx/                        # stage-vfx.ts（对象池化粒子/剑虹/雷劫/可开关震屏）+ card-flight.ts（飞牌轨迹与飞剑瞄准线）
+│   │   └── audio/                      # audio-bus.ts（7场景 650ms 交叉淡入淡出切歌 + 12项SFX + 三轨混音 + 后台静音）
+│   └── ui/                             # 【L6 React 19 商业级界面交互层】（按职责域拆分为高内聚小组件）
 │       ├── main.tsx / App.tsx
-│       ├── state/                      # display-prefs.ts（全屏/窗口显示模式与 UI 字号缩放偏好持久化）+ inspect-context.tsx（局部悬停检视总线）
-│       ├── screens/                    # MainMenu.tsx / LobbyBrowser.tsx / GameTable.tsx
-│       ├── hud/                        # TopSeatsBar.tsx / PhaseSpotlightBanner.tsx / MarketPanel.tsx / HandFanBar.tsx / CultivationDock.tsx / ChronicleLog.tsx
-│       ├── cards/                      # CardView.tsx（5 层 TCG 牌面 + 美术立绘槽）+ CardInspectOverlay.tsx（2.2× 高清大卡与节点悬浮检视器）
-│       ├── modals/                     # ModalRouter.tsx / EncounterModal.tsx / CleanseDiscardModal.tsx / CombatDuelModal.tsx / AuctionModal.tsx / TribulationVictoryModal.tsx / DeckPileModal.tsx
+│       ├── state/                      # display-prefs.ts（显示/音频/震屏/跳过AI设置持久化）+ inspect-context.tsx（局部悬停检视总线）
+│       ├── screens/                    # BootSplashScreen.tsx / MainHubScreen.tsx / ModePrepScreen.tsx / TutorialTrialScreen.tsx / CompendiumScreen.tsx / ProfileDaoScreen.tsx / MatchHistoryScreen.tsx / RankedMatchScreen.tsx / LobbyBrowser.tsx / GameTable.tsx
+│       ├── hud/                        # TopSeatsBar.tsx / PhaseSpotlightBanner.tsx / turn-advisor.ts（四阶回合参谋）/ MarketPanel.tsx / HandFanBar.tsx / CultivationDock.tsx / ChronicleLog.tsx / TutorialSpotlightOverlay.tsx
+│       ├── cards/                      # CardView.tsx（5 层 TCG 牌面 + 可穿戴卡背纹样）+ CardInspectOverlay.tsx（2.2× 高清大卡与节点悬浮检视器）
+│       ├── modals/                     # ModalRouter.tsx / EncounterModal.tsx / CleanseDiscardModal.tsx / CombatDuelModal.tsx（含滚骰演出与暂收看桌面） / AuctionModal.tsx / TribulationVictoryModal.tsx / DeckPileModal.tsx / PlayerInspectModal.tsx / SettingsModal.tsx / PauseMenuModal.tsx / RulebookModal.tsx / CreditsModal.tsx
 │       └── styles/                     # xianxia-theme.css（基于屏幕高度等比矢量缩放 + 阶段聚光灯 + GPU 合成层动效）
-├── electron/                           # 【桌面宿主与 Steam 原生层】main.ts（默认跟随系统分辨率无边框全屏）/ preload.ts / steam-bridge.ts / build-electron.ts
+├── electron/                           # 【桌面宿主与 Steam 原生层】main.ts（默认居中窗口 + 系统/多档分辨率切换）/ preload.ts / steam-bridge.ts / build-electron.ts
 ├── scripts/                            # export-csv.ts / simulate.ts / dev-ws-relay.ts
 └── tests/                              # Vitest 公共接缝、多语言、防透视、掉线托管与房主迁移测试集
 ```
@@ -108,8 +110,8 @@ electron/  <── 受控窄白名单 IPC ──>  src/ui (L6) + src/presentatio
 2. 点击出牌/买牌/装法宝 → `card-flight` 立即从源 DOM 矩形发射一张残影飞牌飞向舞台/资源球/法宝槽（`0.30s` 纯 `transform3d` 补间，支持连续点击并发飞行不锁死输入），同时 `GameTransport` 将 `GameAction` 送达权威 `RoomController`。
 3. 引擎纯函数 `applyAction` 返回 `{ nextState, events }` → `PresentationDirector` 唤醒休眠中的 `PixiStarBoard` WebGL `Ticker`，从固定容量粒子池取出节点播放剑虹/破境金莲/雷劫震屏与 `Howler` 音效，动画落定后自动重新休眠 `Ticker` 回归 `0% GPU` 待机。
 
-### 流程 2：Windows 原生分辨率无边框全屏与高 DPI 等比矢量缩放
-1. `electron/main.ts` 启动时读取 Windows 主显示器原生物理分辨率，默认以无边框全屏（`fullscreen: true`）铺满屏幕，按 `F11` 或点击游戏顶栏【全屏/窗口】按钮可随时切换至居中高清窗口模式。
-2. `xianxia-theme.css` 以 `1920×1080` 为基准，利用 `clamp()` 与视口高度比例变量 `--ui-scale`（叠加用户自选 `100% / 115% / 130%` 字号倍率）驱动全局卡牌、面板与字体等比缩放，确保 `1080p`、`2K`、`4K` 及高 DPI 笔记本上文字均清晰锐利、零省略号丢失关键信息。
+### 流程 2：默认居中窗口模式、系统/多档分辨率切换与高 DPI 等比矢量缩放
+1. `electron/main.ts` 启动时读取 Windows 主显示器分辨率与扣除任务栏后的 `workAreaSize`，默认以**居中窗口模式（`fullscreen: false`）**按系统工作区安全居中展开；玩家可在系统设置中自由切换「跟随系统默认」或 `1280×720 ~ 3840×2160` 分辨率档位，也可按 `F11` 一键切换无边框全屏并自动记忆。
+2. `xianxia-theme.css` 以当前窗口/画幅高度为基准动态计算等比矢量单位 `--u`（叠加用户自选 `100% / 115% / 130%` 字号倍率），驱动全局卡牌、面板与字体等比缩放，确保任意窗口分辨率与高 DPI 屏幕上文字清晰锐利、零省略号丢失关键信息。
 
 模块详细职责与扩展接缝见 [功能模块](modules.md)，业务规则见 [产品需求](product.md)。

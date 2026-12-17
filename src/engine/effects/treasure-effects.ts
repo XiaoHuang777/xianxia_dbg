@@ -38,6 +38,15 @@ export function installTreasureActiveEffects(): void {
     out_feizhou: ({ player }) => {
       player.qi += 3;
     },
+    out_xukong: ({ player, rng, events }) => {
+      // 虚空挪移令主动放逐：补满 1 枚宗门遁令（已有遁令则改为 +1 灵石）并过 1 张牌
+      if (player.escapeTokens < 1) {
+        player.escapeTokens = 1;
+      } else {
+        player.stones += 1;
+      }
+      drawCardsForPlayer(player, 1, rng, events);
+    },
     auc_lingyaoxia: ({ player }) => {
       player.herbs += 1;
       player.qi += 2;

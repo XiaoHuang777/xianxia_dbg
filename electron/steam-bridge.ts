@@ -41,6 +41,7 @@ interface RawSteamClient {
 // - 本地必写路径：%APPDATA%/WendingYuanying/saves/xianxia_dbg_autosave_v1.json
 // - Steam Cloud 镜像键名：steamClient.cloud.writeFile('xianxia_dbg_autosave_v1.json', jsonPayload)
 const CLOUD_SAVE_FILENAME = 'xianxia_dbg_autosave_v1.json';
+const CLOUD_PROFILE_FILENAME = 'xianxia_dbg_profile_v1.json';
 
 /**
  * Steam 平台服务门面类（仅运行在 Electron 主进程，不直接暴露给渲染进程）。
@@ -117,6 +118,39 @@ export class SteamPlatformBridge {
       }
     }
     return true;
+  }
+
+  /** 双轨写入玩家生涯道果档案（本地 userData/saves/profile_v1.json + Steam Cloud 云端同步） */
+  saveProfile(jsonPayload: string): boolean {
+    const filePath = path.join(this.localSaveDir, CLOUD_PROFILE_FILENAME);
+    fs.writeFileSync(filePath, jsonPayload, 'utf8');
+    if (this.available && this.client?.cloud?.isEnabledForAccount?.()) {
+      try {
+        this.client.cloud.writeFile?.(CLOUD_PROFILE_FILENAME, jsonPayload);
+      } catch {
+        // 云端同步暂不可用时保留本地落盘成果
+      }
+    }
+    return true;
+  }
+
+  /** 读取玩家生涯道果档案：优先读取 Steam Cloud，缺失时回退本地 userData 文件 */
+  loadProfile(): string | null {
+    if (this.available && this.client?.cloud?.isEnabledForAccount?.()) {
+      try {
+        const cloudText = this.client.cloud.readFile?.(CLOUD_PROFILE_FILENAME);
+        if (cloudText && cloudText.length > 10) {
+          return cloudText;
+        }
+      } catch {
+        // 云端尚未建档时回退读取本地
+      }
+    }
+    const filePath = path.join(this.localSaveDir, CLOUD_PROFILE_FILENAME);
+    if (fs.existsSync(filePath)) {
+      return fs.readFileSync(filePath, 'utf8');
+    }
+    return null;
   }
 
   /** 读取进度：优先从 Steam Cloud 拉取跨设备最新存档，若无则读取本地磁盘存档 */

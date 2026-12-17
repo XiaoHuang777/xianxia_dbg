@@ -4,13 +4,20 @@
 // 顺时针选拍与竞价规则：
 // - 由当前回合刚结束的玩家（若其在外圈存活，否则顺时针顺延至首位外圈存活修士）从本轮翻开的 2 张坊市牌（2 人局为翻 2 弃 1 后的唯一牌）中任选 1 张起拍；
 // - 起拍价最低为 1 灵石（按扣除本人东道主/器修折扣后的实付承受力校验），随后沿外圈存活名单顺时针轮询加价或放弃（PASS），直至仅剩最高出价者成交并直置其个人抽牌堆顶。
+//
+// v0.3.0 不规则 3-5-4 坊市节拍与原位汰旧契约：
+// - 三座固定仙城坊市改设于 `O-3`（order=2 东海云市）、`O-8`（order=7 南疆鬼市）、`O-12`（order=11 北冥仙城）；
+//   万宝楼船自 `O-12` 顺时针巡航，每回合末前移 1 格，依次间隔 **3 步 -> 5 步 -> 4 步** 触发万宝盛会，打破固定 4 回合机械蹲点算路，强化抢占东道主之争；
+// - 外圈牌列原位汰旧：楼船进港时不再左移整个 `outerRow` 数组，而是检索 `outerRow` 中 `enteredSeq` 最小（驻场最久）的那 1 个槽位下标，
+//   将该旧牌移入 `outerDiscard` 并调用 `replaceCentralRowSlot` 在同一槽位下标翻入新牌，其余 5 格卡牌位置保持绝对稳定；
+// - 挑战词条叠加：若开启了九天劫数二阶以上词条（`challengeModifiers.auctionBasePriceBonus`），起拍底价与 2 人局修正叠加计算。
 
 import { loadGameDatabase } from '../../data/loader';
 import type { GameAction } from '../../shared/actions';
 import type { GameEvent } from '../../shared/events';
 import type { FullGameState, PlayerFullState } from '../../shared/types';
 import { SeededRng } from '../core/rng';
-import { refillCentralRow } from '../core/state-utils';
+import { refillCentralRow, replaceCentralRowSlot } from '../core/state-utils';
 
 /**
  * 计算指定玩家若以 bid 价格拍得当前拍品时，扣除坊市东道主与流派优惠后的实付灵石（最低 1）。
@@ -101,18 +108,39 @@ export function advanceAuctionClockAtTurnEnd(
     return false;
   }
 
-  // 坊市事件 ①：所有空灵草格补至 1 株
-  for (const node of db.outerNodesByOrder) {
-    if (node.type === 'herb' && (state.nodeHerbs[node.id] ?? 0) === 0) {
-      state.nodeHerbs[node.id] = 1;
+  // 坊市事件 ①：若外圈当前剩余野生灵草总数不足 3 株，在无草且无奇遇迷雾的动态历练格上随机补足至 3 株
+  const currentHerbs = Object.values(state.nodeHerbs).reduce((sum, n) => sum + n, 0);
+  if (currentHerbs < 3) {
+    const emptyCandidates = rng.shuffle(
+      db.outerNodesByOrder
+        .filter(
+          (n) =>
+            n.type !== 'market' &&
+            (state.nodeHerbs[n.id] ?? 0) === 0 &&
+            !state.nodeEncounters?.[n.id],
+        )
+        .map((n) => n.id),
+    );
+    const need = Math.min(3 - currentHerbs, emptyCandidates.length);
+    for (let i = 0; i < need; i++) {
+      state.nodeHerbs[emptyCandidates[i]] = 1;
     }
   }
 
-  // 坊市事件 ②：外圈 6 格最旧 1 牌淘汰入外圈弃牌堆并补新
+  // 坊市事件 ②：外圈 6 格中【入场时间最旧（enteredSeq 最小）】的 1 张牌在原槽位淘汰入外圈弃牌堆并原地补新，其余 5 张牌不发生移位
   if (state.outerRow.length > 0) {
-    const oldest = state.outerRow.shift()!;
+    let oldestIdx = 0;
+    let oldestSeq = state.outerRow[0].enteredSeq ?? 0;
+    for (let i = 1; i < state.outerRow.length; i++) {
+      const seq = state.outerRow[i].enteredSeq ?? 0;
+      if (seq < oldestSeq) {
+        oldestSeq = seq;
+        oldestIdx = i;
+      }
+    }
+    const oldest = state.outerRow[oldestIdx];
     state.outerDiscard.push(oldest);
-    refillCentralRow(state.outerDeck, state.outerDiscard, state.outerRow, 6, rng);
+    replaceCentralRowSlot(state, state.outerDeck, state.outerDiscard, state.outerRow, oldestIdx, rng);
   }
 
   // 坊市事件 ③：若外圈有存活玩家且拍卖行有牌，启动起拍选牌
@@ -148,7 +176,10 @@ export function selectAuctionCard(state: FullGameState, instanceId: string): voi
   if (idx < 0) throw new Error('所选拍卖牌不在展示槽中');
 
   const [picked] = state.auctionRow.splice(idx, 1);
-  const baseCost = db.cardById[picked.cardId].cost + (state.playerCount === 2 ? 1 : 0);
+  const baseCost =
+    db.cardById[picked.cardId].cost +
+    (state.playerCount === 2 ? 1 : 0) +
+    (state.challengeModifiers?.auctionBasePriceBonus ?? 0);
 
   auction.selectedCard = picked;
   auction.minNextBid = baseCost;

@@ -17,6 +17,14 @@
 // - 外圈大荒神通（src-outer）    ：紫晶玄妙框（#c084fc），象征大荒高倍率法力与瞬移精简；
 // - 万宝坊市仙珍（src-auction）  ：帝王鎏金框（#fbbf24），突出拍得置牌库顶的镇派核心地位；
 // - 大荒凶兽牌（cat-monster）    ：赤煞血纹框（#fb7185），配合可斩杀时的飞剑瞄准弧线一眼锁定讨伐目标。
+// - 对手暗藏纳戒（hidden_treasure）：玄紫秘纹框（#c084fc），当对手装备尚未公开的纯战斗攻防法宝时，在 `PlayerInspectModal` 中以此神秘牌面呈现，
+//   既忠实反映对手在场法宝占槽数量，又严格保守其底牌秘密直至 2D6 决斗开战或元婴渡劫时揭晓，悬停同样联动左下 2.2× 高清检视层。
+//
+// React.memo 渲染隔离保证：
+// - 牌桌每秒更新联机倒计时（turnRemainingSec）或顶部快捷传音气泡时，由于传入单张手牌与市场牌的标量 props 未变，
+//   `CardView` 100% 命中 memo 缓存短路跳过重绘，确保同屏 20+ 张实体卡牌始终维持 60~144Hz 满帧流畅度；
+// - 飞牌坐标捕获时机：必须在调用 `onClick()` 导致父树重排或移除该手牌节点【之前】，先同步读取 `cardRef.current.getBoundingClientRect()`，
+//   否则卡牌从手牌数组移除后矩形将退化为 `{ left: 0, top: 0 }` 导致飞牌流光从屏幕左上角异常射出。
 import React, { useRef } from 'react';
 import {
   getProceduralCardVisual,
@@ -68,6 +76,49 @@ const CardViewInner: React.FC<CardViewProps> = ({
   const cardRef = useRef<HTMLDivElement | null>(null);
   const db = loadGameDatabase();
   const bundle = getBundle();
+
+  // 特判对手尚未亮剑翻开的【暗藏纳戒】战斗法宝（revealed === false 时由投影层脱敏为 cardId='hidden_treasure'）：
+  // 渲染神秘玄紫金纹卡背式样，悬停同样联动左下 2.2× 高清检视器说明“开战或渡劫时揭晓”，严防剧透具体法宝种类。
+  if (cardId === 'hidden_treasure') {
+    const isEnHidden = bundle.ui.unitQi === 'Qi';
+    return (
+      <div
+        className={`xx-card ${compact ? 'compact' : ''} cat-treasure`}
+        style={{
+          borderColor: '#c084fc',
+          background: 'linear-gradient(160deg, #58358a 0%, #34225c 100%)',
+        }}
+        onMouseEnter={() =>
+          setInspectedTarget({
+            kind: 'card',
+            cardId: 'hidden_treasure',
+            zoneLabel,
+          })
+        }
+        onMouseLeave={() => setInspectedTarget(null)}
+      >
+        <div className="xx-card-top">
+          <span className="xx-card-name" style={{ color: '#e9d5ff' }}>
+            {isEnHidden ? 'Concealed Relic' : '❓ 暗藏纳戒'}
+          </span>
+        </div>
+        <div
+          className="xx-card-art-window"
+          style={{
+            background: 'radial-gradient(circle, rgba(168,85,247,0.34), rgba(16, 62, 76,0.9))',
+          }}
+        >
+          <span style={{ fontSize: compact ? '1.4em' : '1.85em' }}>💍</span>
+        </div>
+        <div className="xx-card-desc" style={{ color: '#d8b4fe' }}>
+          {isEnHidden
+            ? 'Unrevealed combat treasure. Flips face-up when duel or tribulation starts.'
+            : '对手纳戒中暗藏的战斗法宝，发起决斗或引雷渡劫时当场揭晓。'}
+        </div>
+      </div>
+    );
+  }
+
   const cfg = db.cardById[cardId];
   const text = bundle.cards[cardId] ?? { name: cardId, typeLabel: '', desc: '' };
 
@@ -184,7 +235,7 @@ const CardViewInner: React.FC<CardViewProps> = ({
       {/* 中部：42% 立绘插画窗（有外部 WebP 显立绘，无图显国风流派/品阶纹章与品阶副标） */}
       <div
         className="xx-card-art-window"
-        style={{ background: artUrl ? '#090d16' : procVisual.artBgGradient }}
+        style={{ background: artUrl ? '#185466' : procVisual.artBgGradient }}
       >
         {artUrl ? (
           <img className="xx-card-art-img" src={artUrl} alt={text.name} loading="lazy" />

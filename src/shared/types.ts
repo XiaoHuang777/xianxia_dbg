@@ -6,9 +6,23 @@ import type { GameAction } from './actions';
 // 全局语言代码：默认简体中文（zh-CN），桌面 Steam 国际版支持一键热切换英文（en-US）
 export type LocaleCode = 'zh-CN' | 'en-US';
 
-// 棋盘双环分区与外圈三类功能节点（奇遇格 / 灵草格 / 北冥仙城万宝坊市）
+// 棋盘双环分区与外圈功能节点类型（山门历练格 / 大荒历练格 / 固定坊市格，兼容扩展包静态奇遇/灵草格）
 export type RingType = 'inner' | 'outer';
-export type OuterNodeType = 'encounter' | 'herb' | 'market';
+export type OuterNodeType = 'gate' | 'wild' | 'market' | 'encounter' | 'herb';
+// 单机与天梯 AI 四档循序渐进难度及九天劫数进阶挑战词条
+export type AiDifficulty = 'easy' | 'normal' | 'hard' | 'tribulation';
+export interface ChallengeModifiers {
+  /** 元婴雷劫目标点数额外提升（默认 0，五阶劫数设为 +1 即需 >= 10） */
+  tribulationTargetBonus?: number;
+  /** 外圈大荒妖兽讨伐法力额外提升（默认 0，一阶劫数设为 +1） */
+  monsterCostBonus?: number;
+  /** 万宝坊市起拍底价额外提升（默认 0，二阶劫数设为 +1） */
+  auctionBasePriceBonus?: number;
+  /** AI 对手开局额外灵石（三阶劫数设为 +1） */
+  aiBonusStartingStones?: number;
+  /** AI 对手开局额外灵草（四阶劫数设为 +1） */
+  aiBonusStartingHerbs?: number;
+}
 // 六大修仙流派 ID（剑修/体修/丹修/魔修/阵符修/器修）及 Lv3 双分支代号（A/B）
 export type LineageId = 'jian' | 'ti' | 'dan' | 'mo' | 'zhen' | 'qi';
 export type LineageBranch = 'A' | 'B';
@@ -156,13 +170,16 @@ export interface EncounterConfig {
 export interface CardInstance {
   instanceId: string;
   cardId: string;
+  /** 卡牌进入中央展示列的单调递增序号（用于原位补牌模式下由坊市精准淘汰在场最久的旧牌） */
+  enteredSeq?: number;
 }
 
-/** 玩家面前已装备的常驻法宝状态 */
+/** 玩家面前已装备的常驻法宝状态（战斗法宝入槽默认 revealed=false 暗藏纳戒，开战或渡劫时翻开） */
 export interface EquippedTreasure {
   instanceId: string;
   cardId: string;
   usedThisTurn: boolean;
+  revealed?: boolean;
 }
 
 /** 战利品项（sourceInstanceId 为 null 表示奇遇获得的虚拟战利品，升级消耗时直接销毁不归入外圈弃牌堆） */
@@ -179,12 +196,21 @@ export type GamePhase =
   | 'TURN_ACTION'
   | 'PENDING_CHOICE'
   | 'INTERRUPT_SNATCH'
+  | 'COMBAT_TOKEN_ESCAPE'
   | 'COMBAT_REACTION'
   | 'COMBAT_DEFEAT_CHOICE'
   | 'AUCTION_SELECT'
   | 'AUCTION_BID'
   | 'TRIBULATION_DECISION'
   | 'GAME_OVER';
+
+/** 被主动攻击或被杀人夺宝开战前的【宗门遁令】突围询问窗口 */
+export interface TokenEscapeWindowState {
+  kind: 'active_attack' | 'snatch';
+  attackerId: string;
+  defenderId: string;
+  snatchCard: CardInstance | null;
+}
 
 /**
  * 挂起二次交互子状态：解决“先抽牌看到新牌后再选弃哪张”或“洗髓多选放逐”的防呆流程。
@@ -311,6 +337,8 @@ export interface PlayerFullState {
   mana: number;
   stones: number;
   herbs: number;
+  /** 宗门遁令持有数（上限 1 枚：开局 1 枚，进入内圈宗门补满至 1 枚，被攻/夺宝开战前可掷 1D6>=3 突围免战） */
+  escapeTokens: number;
   skipNextTurn: boolean;
   /** 蛮荒霸体夺宝胜替代惩罚：下回合少抽 2 张牌 */
   drawPenaltyNextTurn: number;
@@ -347,6 +375,8 @@ export interface PlayerFullState {
     jiuqiaoQiDiscount: number;
     /** 奇遇选项惩罚：本回合禁止主动对其他修士发起 PVP 进攻 */
     disablePvpAttack: boolean;
+    /** 本回合已主动激发过的法宝实例 ID 列表（防极薄牌库同回合反复重抽重装双过牌法宝构成无限刷灵石永动机） */
+    activatedTreasureIds?: string[];
   };
 }
 
@@ -364,8 +394,15 @@ export interface FullGameState {
   activePlayerIndex: number;
   phase: GamePhase;
   players: PlayerFullState[];
-  /** 地图各节点当前剩余可采集灵草株数（如 O-2/O-5/O-9/O-11 初始为 1，每 4 人次宝船入坊市时补空至 1） */
+  /** 地图各节点当前剩余可采集灵草株数（每大轮初在外圈 9 个非坊市动态格中随机刷新 3 株明置灵草） */
   nodeHerbs: Record<string, number>;
+  /** 外圈各节点当前是否刷有未触发的大荒奇遇迷雾（每大轮初在外圈无草动态格随机刷新 4 处，停留触发后清除） */
+  nodeEncounters: Record<string, boolean>;
+  /** 中央牌列原位补牌单调递增序号（用于精准识别在场最久的旧牌） */
+  nextRowSeq: number;
+  /** 当前对局 AI 难度档位与可选九天劫数挑战词条 */
+  aiDifficulty?: AiDifficulty;
+  challengeModifiers?: ChallengeModifiers;
   /** 地面掉落资源（死于天劫或奇遇淘汰时灵石/灵草掉落在原地格，后续任意停留或瞬移至该格者自动拾取） */
   groundDrops: Record<string, { stones: number; herbs: number }>;
   /** 万宝拍卖宝船当前所在外圈节点 ID（开局置于北冥仙城 O-12，每回合末含被跳过回合顺时针走 1 格） */
@@ -392,6 +429,7 @@ export interface FullGameState {
   /** 后进先出（LIFO）挂起二次选择栈：非空时优先阻塞主阶段，直至栈顶交互完成弹出 */
   pendingChoices: PendingChoice[];
   snatchWindow: SnatchWindowState | null;
+  tokenEscapeWindow: TokenEscapeWindowState | null;
   combat: CombatState | null;
   auction: AuctionState | null;
   tribulation: TribulationState | null;
@@ -424,6 +462,7 @@ export interface PlayerView {
   phase: GamePhase;
   players: PlayerProjectedState[];
   nodeHerbs: Record<string, number>;
+  nodeEncounters: Record<string, boolean>;
   groundDrops: Record<string, { stones: number; herbs: number }>;
   auctionTokenNodeId: string;
   innerDeckCount: number;
@@ -440,9 +479,12 @@ export interface PlayerView {
   /** 若挂起选择含阵符修暗翻 2 张奇遇，非本人视角下隐藏具体 encounterIds */
   pendingChoice: PendingChoice | null;
   snatchWindow: SnatchWindowState | null;
+  tokenEscapeWindow: TokenEscapeWindowState | null;
   combat: CombatState | null;
   auction: AuctionState | null;
   tribulation: TribulationState | null;
+  aiDifficulty?: AiDifficulty;
+  challengeModifiers?: ChallengeModifiers;
   /** 仅当 viewerId === priorityPlayerId 时填充本人当前可执行的所有合法动作，供前端 UI 零规则重复计算直接高亮渲染 */
   legalActions: GameAction[];
   winnerId: string | null;

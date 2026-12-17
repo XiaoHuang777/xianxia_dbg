@@ -8,21 +8,34 @@ import { contextBridge, ipcRenderer } from 'electron';
 // contextBridge 会对跨隔离域参数执行结构化克隆，确保仅纯 JSON 值与受控闭包穿过安全边界
 contextBridge.exposeInMainWorld('xianxiaBridge', {
   isElectron: true,
-  // 切换宿主窗口无边框全屏（true=跟随 Windows 系统当前原生分辨率，false=回落至 90% 居中可拖拽窗口）并回传实际状态
+  // 切换宿主窗口无边框全屏（true=全屏铺满，false=回落至居中窗口）并回传实际状态
   setFullscreen: (enable: boolean): Promise<boolean> =>
     ipcRenderer.invoke('window:set-fullscreen', enable),
-  // 查询 Windows 主显示器原生物理尺寸与系统 DPI 缩放系数（如 1.25 / 1.5 / 2.0）
+  // 联动应用居中窗口/全屏模式与指定分辨率档位（'system' 默认跟随系统工作区，或 '1280x720'~'3840x2160' 精准居中）
+  applyDisplayMode: (opts: {
+    fullscreen: boolean;
+    resolution: string;
+  }): Promise<{ fullscreen: boolean; width: number; height: number }> =>
+    ipcRenderer.invoke('window:apply-display-mode', opts),
+  // 查询 Windows 主显示器分辨率、可用工作区尺寸与系统 DPI 缩放系数（供设置界面展示“跟随系统默认 W×H”）
   getDisplayInfo: (): Promise<{
     width: number;
     height: number;
+    workAreaWidth?: number;
+    workAreaHeight?: number;
     scaleFactor: number;
     fullscreen: boolean;
   }> => ipcRenderer.invoke('window:display-info'),
+  // 查询 Steam 客户端连接状态与当前登录玩家昵称/SteamID（未开 Steam 时返回离线可用态）
   getSteamStatus: (): Promise<{ available: boolean; playerName: string; steamId: string }> =>
     ipcRenderer.invoke('steam:status'),
+  // 单局中途自动存档与生涯道果档案的本地文件 + Steam Cloud 双轨读写通道
   saveGame: (json: string): Promise<boolean> => ipcRenderer.invoke('steam:save', json),
   loadGame: (): Promise<string | null> => ipcRenderer.invoke('steam:load'),
   clearSave: (): Promise<boolean> => ipcRenderer.invoke('steam:clear-save'),
+  saveProfile: (json: string): Promise<boolean> => ipcRenderer.invoke('steam:save-profile', json),
+  loadProfile: (): Promise<string | null> => ipcRenderer.invoke('steam:load-profile'),
+  quitApp: (): Promise<boolean> => ipcRenderer.invoke('app:quit'),
   unlockAchievement: (achievementId: string): Promise<boolean> =>
     ipcRenderer.invoke('steam:unlock-ach', achievementId),
   lobbyCreate: (maxPlayers: number): Promise<{ lobbyId: string }> =>

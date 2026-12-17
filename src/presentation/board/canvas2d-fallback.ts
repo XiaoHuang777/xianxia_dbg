@@ -34,8 +34,16 @@
 // - 每次重绘前通过 `ctx.setTransform(1, 0, 0, 1, 0, 0)` 归位物理像素矩阵执行 `clearRect`，随后再叠加 `dpr * scale` 复合仿射变换；
 // - 所有圆弧、箭头与文字阴影均在独立 `ctx.save() / ctx.restore()` 作用域内完成，杜绝 `shadowBlur` 或 `globalAlpha` 跨图层污染；
 // - 销毁阶段（destroy）主动断开 `ResizeObserver` 并解绑全部指针监听器，确保主菜单与牌桌往返切换零内存泄漏。
+//
+// v0.3.0 2D 降级画布与 WebGL 主舞台同步升级对照：
+// 1. 独立四宗与双向 1 步山门桥：内圈仅绘 `alpha=0.16` 极淡定位细环并标示“四宗独立 · 入山补令”，四道山门桥两端均绘制对称箭头表达双向 1 步通行；
+// 2. 外圈动态双光珠：右上角 `(r-4, -r+5)` 绘制半径 10.5px 翡翠灵草珠（`草1`），右下角 `(r-4, r-6)` 绘制紫晶奇遇迷雾珠（`奇`），与 WebGL 舞台像素级一致；
+// 3. 真实道号棋子与洞府底座：棋子圆心统一调用 `formatTokenShortName(p.name)` 绘制 1~2 字修士姓名（绝不用流派字替代），外圈描边使用流派代表色，
+//    本机玩家处于优先权时额外渲染《洞府道果》已穿戴的专属底座光环色（COSMETIC_TOKEN_AURAS），在无独立显卡环境亦能完整呈现荣誉装扮。
+import { resolveBoardAssetUrl } from '../../data/asset-resolver';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
+import { COSMETIC_TOKEN_AURAS, getProfileSync } from '../../data/profile-store';
 import type { GameAction } from '../../shared/actions';
 import type { PlayerView } from '../../shared/types';
 import type { Point2D } from '../vfx/stage-vfx';
@@ -44,6 +52,7 @@ import {
   collectClickableNodeActions,
   DESIGN_SIZE,
   EXIT_GATES,
+  formatTokenShortName,
   getStarNodeStyle,
   hexToCss,
   INNER_RADIUS,
@@ -72,6 +81,18 @@ export function mountStarBoardCanvas2D(
 
   let hoveredNodeId: string | null = null;
   let hoveredPath: string[] | undefined;
+
+  // 若外部资源仓已放入 compass_bg.webp，预加载 Image 实例并在解码完成后触发单帧补绘，保证 2D 降级画布与 WebGL 视觉同构
+  const bgUrl = resolveBoardAssetUrl('compass_bg');
+  let compassImg: HTMLImageElement | null = null;
+  if (bgUrl && typeof Image !== 'undefined') {
+    compassImg = new Image();
+    compassImg.onload = () => {
+      const cur = getCurrentView();
+      if (cur) render(cur);
+    };
+    compassImg.src = bgUrl;
+  }
 
   const getPos = (id: string): Point2D => nodePositions.get(id) ?? { x: CENTER, y: CENTER };
 
@@ -120,44 +141,72 @@ export function mountStarBoardCanvas2D(
     const isEn = getLocale() === 'en-US';
     const clickable = collectClickableNodeActions(view);
 
-    // 1. 绘制太虚星轨双环底盘：
+    // 1. 绘制太虚星轨双环底盘（若存在外部 compass_bg.webp 罗盘底图则在圆形裁剪区内以 0.52 半透明叠底）：
     // 外层装饰护圈（半径 286+54=340px）承载万宝楼船外海航道与节点左上外缘棋子，内圈（半径 126px）以天青色描边标示“宗门禁武”安全区。
+    const diskR = OUTER_RADIUS + 54;
     ctx.beginPath();
-    ctx.arc(CENTER, CENTER, OUTER_RADIUS + 54, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(8, 12, 21, 0.82)';
+    ctx.arc(CENTER, CENTER, diskR, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(36, 102, 117, 0.78)';
     ctx.fill();
-    ctx.lineWidth = 1.6;
-    ctx.strokeStyle = 'rgba(201, 164, 92, 0.38)';
+
+    // 仅当浏览器已完成位图解码（complete && naturalWidth > 0）时才进入圆盘裁剪绘制，避免未就绪 Image 引发 Canvas InvalidStateError
+    const hasBgImg = Boolean(compassImg && compassImg.complete && compassImg.naturalWidth > 0);
+    if (hasBgImg && compassImg) {
+      // 使用 save/clip/restore 独立作用域将 1:1 方形底图严格限制在半径 340px 的罗盘圆周内，防止四角溢出污染外层云海背景
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(CENTER, CENTER, diskR, 0, Math.PI * 2);
+      ctx.clip();
+      // 设定 0.96 原色混合权重：完整呈现青玉祥云卡通星盘的明快色彩，零黑色压暗
+      ctx.globalAlpha = 0.96;
+      ctx.drawImage(compassImg, CENTER - diskR, CENTER - diskR, diskR * 2, diskR * 2);
+      ctx.restore();
+    }
+
+    ctx.beginPath();
+    ctx.arc(CENTER, CENTER, diskR, 0, Math.PI * 2);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.78)';
     ctx.stroke();
 
     ctx.beginPath();
     ctx.arc(CENTER, CENTER, OUTER_RADIUS, 0, Math.PI * 2);
     ctx.lineWidth = 2.8;
-    ctx.strokeStyle = 'rgba(201, 164, 92, 0.52)';
+    ctx.strokeStyle = 'rgba(217, 155, 38, 0.62)';
     ctx.stroke();
 
+    // 当底层已有 compass_bg 星盘底图时，将内圈遮罩降至极淡 0.08 并采用青玉色圆章底托，兼顾明亮底图色彩与文字清晰度
     ctx.beginPath();
     ctx.arc(CENTER, CENTER, INNER_RADIUS, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.fillStyle = hasBgImg ? 'rgba(24, 85, 102, 0.08)' : 'rgba(24, 85, 102, 0.55)';
     ctx.fill();
-    ctx.lineWidth = 2.2;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(94, 234, 212, 0.24)';
     ctx.stroke();
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 13.5px "Microsoft YaHei", sans-serif';
+    // 阵心青玉圆章底托（半径 42px）：衬托亮金色的“四宗独立·入山补令”核心空间法则提示，彻底告别黑底圆块
+    ctx.beginPath();
+    ctx.arc(CENTER, CENTER, 42, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(20, 80, 94, 0.88)';
+    ctx.fill();
+    // 阵心金丝细框描边：与外海 340px 鎏金护圈遥相呼应，锚定周天星盘几何圆心
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.78)';
+    ctx.stroke();
+
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 12.5px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(isEn ? 'SECT SAFE' : '宗门禁武', CENTER, CENTER);
+    ctx.fillText(isEn ? '4 SECTS · +1 TOKEN' : '四宗独立 · 入山补令', CENTER, CENTER);
 
-    // 2. 绘制四道单向出山金虹箭头（I-1->O-1, I-2->O-4, I-3->O-7, I-4->O-10）：
-    // 从内圈节点外缘 35px 起笔至外圈山门前 40px 收笔，以箭头朝向直观传达“内圈单向出山不可逆行回内圈”的空间铁律。
+    // 2. 绘制四道双向 1 步进出山门金虹桥（I-1<->O-1, I-2<->O-4, I-3<->O-7, I-4<->O-10）
     for (const [inId, outId] of EXIT_GATES) {
       const pIn = getPos(inId);
       const pOut = getPos(outId);
       const ang = Math.atan2(pOut.y - pIn.y, pOut.x - pIn.x);
-      const sx = pIn.x + Math.cos(ang) * 35;
-      const sy = pIn.y + Math.sin(ang) * 35;
+      const sx = pIn.x + Math.cos(ang) * 36;
+      const sy = pIn.y + Math.sin(ang) * 36;
       const ex = pOut.x - Math.cos(ang) * 40;
       const ey = pOut.y - Math.sin(ang) * 40;
 
@@ -170,9 +219,13 @@ export function mountStarBoardCanvas2D(
 
       ctx.beginPath();
       ctx.moveTo(ex, ey);
-      ctx.lineTo(ex - 10 * Math.cos(ang - 0.45), ey - 10 * Math.sin(ang - 0.45));
+      ctx.lineTo(ex - 9 * Math.cos(ang - 0.48), ey - 9 * Math.sin(ang - 0.48));
       ctx.moveTo(ex, ey);
-      ctx.lineTo(ex - 10 * Math.cos(ang + 0.45), ey - 10 * Math.sin(ang + 0.45));
+      ctx.lineTo(ex - 9 * Math.cos(ang + 0.48), ey - 9 * Math.sin(ang + 0.48));
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + 9 * Math.cos(ang - 0.48), sy + 9 * Math.sin(ang - 0.48));
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + 9 * Math.cos(ang + 0.48), sy + 9 * Math.sin(ang + 0.48));
       ctx.strokeStyle = 'rgba(251, 191, 36, 0.95)';
       ctx.stroke();
     }
@@ -235,7 +288,7 @@ export function mountStarBoardCanvas2D(
         const hx = pos.x + r - 4;
         const hy = pos.y - r + 5;
         ctx.beginPath();
-        ctx.arc(hx, hy, 10, 0, Math.PI * 2);
+        ctx.arc(hx, hy, 10.5, 0, Math.PI * 2);
         ctx.fillStyle = '#10b981';
         ctx.fill();
         ctx.lineWidth = 1.6;
@@ -244,6 +297,22 @@ export function mountStarBoardCanvas2D(
         ctx.fillStyle = '#022c22';
         ctx.font = 'bold 10.5px sans-serif';
         ctx.fillText(isEn ? `H${herbs}` : `草${herbs}`, hx, hy);
+      }
+
+      const hasEnc = Boolean(view.nodeEncounters?.[node.id]);
+      if (hasEnc) {
+        const ex = pos.x + r - 4;
+        const ey = pos.y + r - 6;
+        ctx.beginPath();
+        ctx.arc(ex, ey, 10.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#9333ea';
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = '#f3e8ff';
+        ctx.stroke();
+        ctx.fillStyle = '#faf5ff';
+        ctx.font = 'bold 10.5px sans-serif';
+        ctx.fillText(isEn ? '?' : '奇', ex, ey);
       }
     }
 
@@ -285,24 +354,27 @@ export function mountStarBoardCanvas2D(
 
       const colorHex = LINEAGE_COLORS[p.lineageId];
       const isPrio = view.priorityPlayerId === p.id;
+      const isSelf = view.viewerId === p.id;
+      const selfAuraCss =
+        COSMETIC_TOKEN_AURAS[getProfileSync().equippedCosmetics.tokenAuraId]?.css ?? '#fef08a';
       if (isPrio) {
         ctx.beginPath();
-        ctx.arc(tx, ty, 19, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(254, 240, 138, 0.34)';
+        ctx.arc(tx, ty, 20, 0, Math.PI * 2);
+        ctx.fillStyle = isSelf ? `${selfAuraCss}55` : 'rgba(254, 240, 138, 0.34)';
         ctx.fill();
       }
       ctx.beginPath();
-      ctx.arc(tx, ty, 15, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.96)';
+      ctx.arc(tx, ty, 16, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(22, 85, 104, 0.96)';
       ctx.fill();
       ctx.lineWidth = isPrio ? 3 : 2.2;
       ctx.strokeStyle = hexToCss(colorHex);
       ctx.stroke();
 
-      const linChar = (bundle.lineages[p.lineageId]?.name ?? p.name).slice(0, 1);
-      ctx.fillStyle = hexToCss(colorHex);
-      ctx.font = 'bold 13.5px "Microsoft YaHei", serif';
-      ctx.fillText(linChar, tx, ty);
+      const shortName = formatTokenShortName(p.name);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `bold ${shortName.length >= 2 ? 11.2 : 13.5}px "Microsoft YaHei", sans-serif`;
+      ctx.fillText(shortName, tx, ty);
     }
 
     ctx.restore();

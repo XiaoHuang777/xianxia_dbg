@@ -7,6 +7,24 @@
 // 2. 终端 2 运行 `npm run dev`，同时打开 2~4 个浏览器标签页进入【万界仙盟（联机大厅）】；
 // 3. 1 号窗口创建房间或点快速匹配，其余窗口加入房间，房主开局后即可跨窗口实时交互夺宝、决斗与拍卖；
 // 4. 任意时刻直接关掉 1 号房主标签页，观察 2 号顺位窗口自动接管王冠（👑）并将原 1 号房主切为 (AI托管) 继续完局。
+//
+// v0.3.0 中继服密令隔离、天梯分池与快捷传音转发规范：
+// 1. 4 位房间密令零明文下行（ServerLobbyRecord -> toPublicDetail）：
+//    服务端在内存 `ServerLobbyRecord` 中保存房主设定的 4 位数字 `passcode`，但在执行 `LOBBY_UPDATED` 与 `LOBBY_LIST_RESULT` 广播前，
+//    一律通过 `toPublicDetail` 剥离 `passcode` 原文，仅下发布尔摘要 `hasPasscode: true`，从网络协议层杜绝打开浏览器 F12 偷看他人密令房密码；
+// 2. 凭密令直连（Direct Passcode Join）：
+//    当客机提交 `{ type: 'JOIN_LOBBY', passcode: '8866' }`（未传 `lobbyId`）时，中继自动匹配当前处于 `waiting` 招募态且密令吻合的好友房入座；
+//    若密令不符或房间已开局，单独向该请求套接字回推 `{ type: 'LOBBY_ERROR', message: '...' }` 友好中文提示；
+// 3. 论道天梯与休闲仙盟物理分池（isRanked）：
+//    `QUICK_MATCH` 严格按 `Boolean(l.isRanked) === Boolean(msg.isRanked)` 且 `!l.passcode` 检索等待房，防止休闲匹配排进天梯记星房或误闯私密好友房；
+// 4. 独立修仙人物 AI 道号池（BOT_DAO_NAMES）：
+//    房主在大厅点击补入 AI 时，自动从 `['韩立', '厉飞雨', '南宫婉', '玄骨上人', '紫灵仙子', '天机子']` 中挑选未重名人物入座，配合棋盘道号短名渲染直观好认；
+// 5. 快捷传音上行转发（CLIENT_QUICK_CHAT）：
+//    中继服收到客机的 `CLIENT_QUICK_CHAT` 后与 `CLIENT_ACTION` 同构，仅单向投递给房间当前 `hostId` 套接字，
+//    由房主进程内的 `RoomController.handleQuickChat` 执行每玩家 3 秒冷却限流后再随 `HOST_SYNC_ENVELOPE` 分发，保持中继服零业务计时状态；
+// 6. 房间自动垃圾回收：
+//    每当任一 WebSocket 触发 `close` 事件，中继立即检查该 `lobbyId` 是否还剩至少 1 条活跃真人连接（`stillAlive`）；
+//    若全员均已关闭页面，当场 `lobbies.delete(lobby.lobbyId)` 释放房间内存并向大厅广播最新空表，长时间运行零僵尸房间堆积。
 
 import { WebSocketServer, WebSocket } from 'ws';
 import type { DevLobbyDetail, RelayWireMessage } from '../src/net/dev-ws-transport';
@@ -28,10 +46,15 @@ interface ClientSession {
   lobbyId: string | null;
 }
 
+interface ServerLobbyRecord extends DevLobbyDetail {
+  passcode?: string;
+}
+
 // 内存态房间注册表与活跃连接集合（本进程遵循“零权威逻辑”原则，不持有也不解析 FullGameState）
-const lobbies = new Map<string, DevLobbyDetail>();
+const lobbies = new Map<string, ServerLobbyRecord>();
 const sessions = new Set<ClientSession>();
 let nextLobbySeq = 1001;
+const BOT_DAO_NAMES = ['韩立', '厉飞雨', '南宫婉', '玄骨上人', '紫灵仙子', '天机子'];
 
 /** 安全写入单条 JSON 报文：仅当底层 WebSocket 处于 OPEN (readyState === 1) 时投递，忽略半关闭套接字 */
 function sendToSocket(ws: WebSocket, msg: RelayWireMessage): void {
@@ -45,6 +68,14 @@ function sendToSocket(ws: WebSocket, msg: RelayWireMessage): void {
  * 数据转换示例：DevLobbyDetail(hostId='p1', seats=[{playerId:'p1',name:'韩立'}, ...])
  *   -> PublicLobbySummary({ lobbyId:'仙盟_1001', hostName:'韩立', playerCount:2, maxPlayers:4, status:'waiting' })
  */
+function toPublicDetail(rec: ServerLobbyRecord): DevLobbyDetail {
+  const { passcode, ...rest } = rec;
+  return {
+    ...rest,
+    hasPasscode: Boolean(passcode),
+  };
+}
+
 function buildLobbySummaries(): PublicLobbySummary[] {
   return Array.from(lobbies.values()).map((l) => {
     const hostSeat = l.seats.find((s) => s.playerId === l.hostId);
@@ -54,6 +85,8 @@ function buildLobbySummaries(): PublicLobbySummary[] {
       playerCount: l.seats.length,
       maxPlayers: l.maxPlayers,
       status: l.status,
+      hasPasscode: Boolean(l.passcode),
+      isRanked: Boolean(l.isRanked),
     };
   });
 }
@@ -96,37 +129,47 @@ wss.on('connection', (ws) => {
         break;
 
       case 'CREATE_LOBBY': {
-        // 分配自增中文房间号（如 "仙盟_1001"），并将建房者登记为 0 号房主席位
-        const lobbyId = `仙盟_${nextLobbySeq++}`;
-        const detail: DevLobbyDetail = {
+        // 分配自增中文房间号（如 "仙盟_1001" 或 "天梯_1002"），支持可选 4 位数字房间密令保护私密好友对局
+        const prefix = msg.isRanked ? '天梯' : '仙盟';
+        const lobbyId = `${prefix}_${nextLobbySeq++}`;
+        const cleanCode = msg.passcode?.trim() || undefined;
+        const detail: ServerLobbyRecord = {
           lobbyId,
           hostId: msg.playerId,
           maxPlayers: msg.maxPlayers,
           status: 'waiting',
+          passcode: cleanCode,
+          isRanked: Boolean(msg.isRanked),
+          hasPasscode: Boolean(cleanCode),
           seats: [{ playerId: msg.playerId, name: msg.name, lineageId: msg.lineageId, isBot: false }],
         };
         lobbies.set(lobbyId, detail);
         session.playerId = msg.playerId;
         session.lobbyId = lobbyId;
-        broadcastToLobby(lobbyId, { type: 'LOBBY_UPDATED', lobby: detail });
+        broadcastToLobby(lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(detail) });
         broadcastLobbyList();
         break;
       }
 
       case 'QUICK_MATCH': {
-        // 快速匹配寻房规则：优先排入已创建但尚未开局（status==='waiting'）且仍有空余席位的公开房间；
-        // 若当前大厅无可用房间，则原地将呼叫者升格为新房间房主（maxPlayers=4），实现一键单排秒进。
+        // 快速匹配寻房规则：严格跳过设有 4 位密令的私密房，并按普通大厅与论道天梯分池匹配
         const openLobby = Array.from(lobbies.values()).find(
-          (l) => l.status === 'waiting' && l.seats.length < l.maxPlayers,
+          (l) =>
+            l.status === 'waiting' &&
+            !l.passcode &&
+            Boolean(l.isRanked) === Boolean(msg.isRanked) &&
+            l.seats.length < l.maxPlayers,
         );
         if (!openLobby) {
-          // 当前无空闲等待房间时自动新建公开房间（复刻 Steam 快速匹配标准体验）
-          const lobbyId = `仙盟_${nextLobbySeq++}`;
-          const detail: DevLobbyDetail = {
+          const prefix = msg.isRanked ? '天梯' : '仙盟';
+          const lobbyId = `${prefix}_${nextLobbySeq++}`;
+          const detail: ServerLobbyRecord = {
             lobbyId,
             hostId: msg.playerId,
             maxPlayers: 4,
             status: 'waiting',
+            isRanked: Boolean(msg.isRanked),
+            hasPasscode: false,
             seats: [
               { playerId: msg.playerId, name: msg.name, lineageId: msg.lineageId, isBot: false },
             ],
@@ -134,7 +177,7 @@ wss.on('connection', (ws) => {
           lobbies.set(lobbyId, detail);
           session.playerId = msg.playerId;
           session.lobbyId = lobbyId;
-          broadcastToLobby(lobbyId, { type: 'LOBBY_UPDATED', lobby: detail });
+          broadcastToLobby(lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(detail) });
           broadcastLobbyList();
         } else {
           session.playerId = msg.playerId;
@@ -147,23 +190,43 @@ wss.on('connection', (ws) => {
               isBot: false,
             });
           }
-          broadcastToLobby(openLobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: openLobby });
+          broadcastToLobby(openLobby.lobbyId, {
+            type: 'LOBBY_UPDATED',
+            lobby: toPublicDetail(openLobby),
+          });
           broadcastLobbyList();
         }
         break;
       }
 
       case 'JOIN_LOBBY': {
-        // 按房间号显式加入包含两类业务分支：
-        // 1. 房间处于 waiting 招募态：将新玩家追加至 seats 列表并向全房同步最新席位视图；
-        // 2. 房间已处于 playing 对局态：识别为掉线玩家按原 playerId 重连归位，触发 PEER_RECONNECTED 解除 AI 托管并下发最新快照。
-        const lobby = lobbies.get(msg.lobbyId);
-        if (!lobby) break;
+        // 支持按房间号加入，或直接输入 4 位密令匹配对应的私密等待房
+        const lobby = msg.lobbyId
+          ? lobbies.get(msg.lobbyId)
+          : msg.passcode
+            ? Array.from(lobbies.values()).find(
+                (l) => l.status === 'waiting' && l.passcode === msg.passcode?.trim(),
+              )
+            : undefined;
+        if (!lobby) {
+          sendToSocket(ws, {
+            type: 'LOBBY_ERROR',
+            message: '未找到对应仙盟房间或 4 位密令无匹配等待房！',
+          });
+          break;
+        }
+        if (lobby.status === 'waiting' && lobby.passcode && lobby.passcode !== msg.passcode?.trim()) {
+          sendToSocket(ws, {
+            type: 'LOBBY_ERROR',
+            message: '仙盟 4 位房间密令不符，请向房主核对密令！',
+          });
+          break;
+        }
+
         session.playerId = msg.playerId;
         session.lobbyId = lobby.lobbyId;
 
         if (lobby.status === 'playing') {
-          // 对局中重连回归原席位
           broadcastToLobby(lobby.lobbyId, {
             type: 'PEER_RECONNECTED',
             lobbyId: lobby.lobbyId,
@@ -179,7 +242,7 @@ wss.on('connection', (ws) => {
             lineageId: msg.lineageId,
             isBot: false,
           });
-          broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby });
+          broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
           broadcastLobbyList();
         }
         break;
@@ -191,23 +254,25 @@ wss.on('connection', (ws) => {
         const seat = lobby?.seats.find((s) => s.playerId === msg.playerId);
         if (lobby && seat && lobby.status === 'waiting') {
           seat.lineageId = msg.lineageId;
-          broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby });
+          broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
         }
         break;
       }
 
       case 'ADD_BOT_SEAT': {
-        // 仅允许在开局前且席位未满时由房主塞入 AI 傀儡道童，其生成的 bot_seat_* ID 在整局生命周期内保持稳定
         const lobby = lobbies.get(msg.lobbyId);
         if (lobby && lobby.status === 'waiting' && lobby.seats.length < lobby.maxPlayers) {
+          const usedNames = new Set(lobby.seats.map((s) => s.name));
+          const botName =
+            BOT_DAO_NAMES.find((n) => !usedNames.has(n)) ?? `道友${lobby.seats.length + 1}`;
           const botIdx = lobby.seats.length + 1;
           lobby.seats.push({
             playerId: `bot_seat_${botIdx}_${Date.now() % 1000}`,
-            name: `傀儡道童${botIdx}`,
+            name: botName,
             lineageId: msg.lineageId,
             isBot: true,
           });
-          broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby });
+          broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
           broadcastLobbyList();
         }
         break;
@@ -217,7 +282,7 @@ wss.on('connection', (ws) => {
         const lobby = lobbies.get(msg.lobbyId);
         if (lobby) {
           lobby.status = 'playing';
-          broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby });
+          broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
           broadcastLobbyList();
         }
         break;
@@ -228,7 +293,8 @@ wss.on('connection', (ws) => {
       // - CLIENT_ACTION 仅单向路由给当前房主（lobby.hostId），客机之间互不可见彼此未校验的原始意图；
       // - HOST_SYNC_ENVELOPE 仅单向路由给 targetPlayerId 指定客机，因为其中包含该客机专属脱敏视图（maskedView）
       //   或仅发给顺位继承人的灾备状态备份（backupFullState），严禁改为房间广播！
-      case 'CLIENT_ACTION': {
+      case 'CLIENT_ACTION':
+      case 'CLIENT_QUICK_CHAT': {
         const lobby = lobbies.get(msg.lobbyId);
         if (!lobby) break;
         for (const s of sessions) {
@@ -254,7 +320,7 @@ wss.on('connection', (ws) => {
         const lobby = lobbies.get(msg.lobbyId);
         if (lobby) {
           lobby.hostId = msg.newHostId;
-          broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby });
+          broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
           broadcastLobbyList();
         }
         break;
@@ -289,7 +355,7 @@ wss.on('connection', (ws) => {
         const nextHuman = lobby.seats.find((s) => !s.isBot);
         if (nextHuman) lobby.hostId = nextHuman.playerId;
       }
-      broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby });
+      broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
       broadcastLobbyList();
     } else {
       broadcastToLobby(lobby.lobbyId, {

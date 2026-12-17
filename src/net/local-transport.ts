@@ -9,6 +9,11 @@
 // 3. 异常免疫：若存档 JSON 被外部意外截断损坏，catch 分支安全返回 null，防止主菜单启动白屏崩溃。
 // 确定性续玩保证：快照内完整记录当前回合席位、全部牌堆序列及 Mulberry32 PRNG 的 32 位内部整数种子状态，
 // 使得中途关闭客户端再点【继续未完道途】时，不仅场面资源分毫不差，后续摸牌与雷劫掷骰分布也与不关机连打严格一致。
+//
+// Electron 预加载桥接扩展契约（v0.3.0 新增生涯档案与安全退出通道）：
+// - saveProfile / loadProfile：将玩家生涯道果、24 项成就、穿戴外观与天梯段位双轨写入 `userData/saves/xianxia_dbg_profile_v1.json` 与 Steam Cloud；
+// - quitApp：通过主进程 `app:quit` IPC 优雅销毁窗口并同步落盘后再退出至桌面，严禁在渲染层强杀进程导致云存档写半截损坏；
+// - 网页开发环境下 `window.xianxiaBridge` 为 undefined，本模块所有存档读写均无感回退至浏览器 `localStorage`，保证开发联调与桌面生产同构。
 
 import type { CreateGameOptions } from '../engine';
 import { deserializeState, serializeState } from '../engine';
@@ -31,9 +36,15 @@ declare global {
     xianxiaBridge?: {
       isElectron: boolean;
       setFullscreen?: (enable: boolean) => Promise<boolean>;
+      applyDisplayMode?: (opts: {
+        fullscreen: boolean;
+        resolution: string;
+      }) => Promise<{ fullscreen: boolean; width: number; height: number }>;
       getDisplayInfo?: () => Promise<{
         width: number;
         height: number;
+        workAreaWidth?: number;
+        workAreaHeight?: number;
         scaleFactor: number;
         fullscreen: boolean;
       }>;
@@ -41,6 +52,9 @@ declare global {
       saveGame: (json: string) => Promise<boolean>;
       loadGame: () => Promise<string | null>;
       clearSave: () => Promise<boolean>;
+      saveProfile?: (json: string) => Promise<boolean>;
+      loadProfile?: () => Promise<string | null>;
+      quitApp?: () => Promise<boolean>;
       unlockAchievement: (achievementId: string) => Promise<boolean>;
       lobbyCreate: (maxPlayers: number) => Promise<{ lobbyId: string }>;
       lobbyList: () => Promise<

@@ -4,11 +4,12 @@
 // 会导致整张牌桌、中央市场与法宝坞连续重渲染 5 次。
 // 本模块采用轻量外部订阅源 + React 19 原生 useSyncExternalStore，只有 <CardInspectOverlay /> 唯一订阅该源，
 // 使得悬停检视切换耗时 < 0.5ms，牌桌其余组件重渲染次数严格为 0！
+// v0.3.0 扩展：支持从天机战报（ChronicleLog）、对手检视窗（PlayerInspectModal）与万象藏经阁悬停卡牌、暗藏纳戒及大荒奇遇词条直接唤醒同一套高清检视器。
 
 import { useSyncExternalStore } from 'react';
 import type { LineageId } from '../../shared/types';
 
-/** 可在 2.2× 高清检视器中完整展开的三类游戏实体目标 */
+/** 可在 2.2× 高清检视器中完整展开的四类游戏实体目标（卡牌/暗藏纳戒、地图星宿节点、流派转职树、大荒奇遇事件） */
 export type InspectedTarget =
   | {
       kind: 'card';
@@ -20,6 +21,7 @@ export type InspectedTarget =
       kind: 'node';
       nodeId: string;
       herbCount: number;
+      hasEncounter?: boolean;
       hasBoat: boolean;
     }
   | {
@@ -27,6 +29,10 @@ export type InspectedTarget =
       lineageId: LineageId;
       level: 1 | 2 | 3;
       branch: 'A' | 'B' | null;
+    }
+  | {
+      kind: 'encounter';
+      encounterId: string;
     }
   | null;
 

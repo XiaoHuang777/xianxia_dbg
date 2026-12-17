@@ -11,15 +11,18 @@
 // - 六大流派从 Lv1 升 Lv2 需消耗匹配战利品材料，从 Lv2 升 Lv3 时必须在 A/B 两条终极道途分支中不可逆择一成型；
 // - 战利品极小组合裁剪验证：若玩家拥有 1 件高经验双材大妖战利品即可单独满足转职门槛，引擎绝不强制连带吞掉其背包中多余的第二件战利品；
 // - 升级回收闭环：消耗掉的实体大荒妖兽卡立即归还至中央 `outerDiscard` 参与外圈牌库大循环，防止四人长局后期外圈妖兽枯竭。
+//
+// v0.3.0 破境节奏与追赶机制回归断言补充：
+// - 九阶冲关曲线已调优为 `5/6/6, 8/9/9, 10/11/12`，使四人标准局完局均值稳定落在 ~17.6 轮的黄金策略博弈区间；
+// - 主动烧草置换：即使玩家当前灵力已足够直接冲关（如拥有 6 灵力 + 2 灵草冲筑基），`getLegalBreakthroughActions` 仍会同时枚举
+//   `burnHerbs: 0`（耗 6 灵 + 1 草）与 `burnHerbs: 1`（耗 3 灵 + 2 草）两个合法分支，允许玩家主动烧草留出 3 点灵力在当回合买牌；
+// - 前人余韵追赶：场上每有 1 名存活修士的大境界高于当前冲关者，突破灵力自动减免 1 点（封顶 -2 灵），防止先手破境者单向碾压。
 
 import { describe, expect, it } from 'vitest';
-import { applyAction, createGame, getLegalActions } from '../src/engine';
+import { applyAction, createGame, getLegalActions, getPriorityPlayerId } from '../src/engine';
 
-describe('规则 3：四期九阶突破、烧草抵灵、洗髓删牌与元婴雷劫飞升', () => {
-  it('练气后期提交 5 灵 + 1 草破筑基时触发洗髓，仅允许放逐至多 2 张基础牌并扩法宝槽至 3', () => {
-    // 验证破筑基洗髓的两项核心约束（规则 3 & 原子关键词 Basic）：
-    // 1. 行动阶段多销毁 1 株灵草可抵扣 3 点突破灵力（2 灵 + 烧 1 草 = 等效 5 灵，再交 1 草破境，合计耗 2 灵 2 草）；
-    // 2. 基础牌（Basic）严格只包含吐纳诀与御气术，流派本命卡（如养剑术 sig_jian）绝不可在破筑基洗髓中被放逐。
+describe('规则 3：四期九阶突破、烧草抵灵、前人余韵追赶与元婴雷劫飞升', () => {
+  it('练气后期支持主动烧草抵 3 灵（节省灵力买牌）与前人余韵追赶减费，破筑基洗髓仅限放逐基础牌', () => {
     let state = createGame({
       matchId: 'test-realm',
       seed: 42,
@@ -29,11 +32,12 @@ describe('规则 3：四期九阶突破、烧草抵灵、洗髓删牌与元婴�
       ],
     });
 
-    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-2')!;
+    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-1')!;
     state = applyAction(state, m1).nextState;
 
-    // 构造 p1 处于练气后期（realmIndex=2），持有 2 灵力 + 2 灵草（烧 1 草抵 3 灵 + 交 1 草破境 = 恰好满足 5灵+1草）
-    // 手牌含 2 张基础牌（吐纳诀/御气术）与 1 张本命卡 sig_jian
+    // 构造 p1 处于练气后期（realmIndex=2，基础破筑基需 6 灵 + 1 草），且对手 p2 已在筑基初期（realmIndex=3）：
+    // 触发【前人余韵】大境落后减 1 灵力 -> 仅需 5 灵 + 1 草！
+    // 同时给 p1 6 灵 + 2 草，验证即使灵力已够 5 灵，引擎仍同时开放 burnHerbs=0（花5灵留1灵）与 burnHerbs=1（烧1草仅花2灵，留4灵买牌）！
     state = {
       ...state,
       players: state.players.map((p, idx) =>
@@ -41,7 +45,7 @@ describe('规则 3：四期九阶突破、烧草抵灵、洗髓删牌与元婴�
           ? {
               ...p,
               realmIndex: 2,
-              qi: 2,
+              qi: 6,
               herbs: 2,
               hand: [
                 { instanceId: 'b1', cardId: 'starter_tuna' },
@@ -50,17 +54,23 @@ describe('规则 3：四期九阶突破、烧草抵灵、洗髓删牌与元婴�
               ],
               discard: [],
             }
-          : p,
+          : { ...p, realmIndex: 3 },
       ),
     };
 
-    const btAction = getLegalActions(state, 'p1').find(
+    const noBurn = getLegalActions(state, 'p1').find(
+      (a) => a.type === 'BREAKTHROUGH' && a.burnHerbs === 0,
+    );
+    const burnOne = getLegalActions(state, 'p1').find(
       (a) => a.type === 'BREAKTHROUGH' && a.burnHerbs === 1,
     );
-    expect(btAction).toBeDefined();
+    expect(noBurn).toBeDefined();
+    expect(burnOne).toBeDefined();
 
-    state = applyAction(state, btAction!).nextState;
+    // 主动选烧 1 草冲关：原本需 5 灵 + 1 草 -> 扣 2 灵 + 2 草，成功省下 4 点灵力！
+    state = applyAction(state, burnOne!).nextState;
     expect(state.players[0].realmIndex).toBe(3);
+    expect(state.players[0].qi).toBe(4);
     expect(state.players[0].herbs).toBe(0);
     expect(state.phase).toBe('PENDING_CHOICE');
 
@@ -84,7 +94,7 @@ describe('规则 3：四期九阶突破、烧草抵灵、洗髓删牌与元婴�
     expect(state.phase).toBe('TURN_ACTION');
   });
 
-  it('结丹后期在外圈提交 10 灵 + 3 草立即结束本回合进入护道期，回到下回合初渡劫 >=9 大道飞升获胜', () => {
+  it('结丹后期在外圈提交 12 灵 + 3 草立即结束本回合进入护道期，回到下回合初渡劫 >=9 大道飞升获胜', () => {
     let state = createGame({
       matchId: 'test-tribulation',
       seed: 888,
@@ -94,18 +104,14 @@ describe('规则 3：四期九阶突破、烧草抵灵、洗髓删牌与元婴�
       ],
     });
 
-    // p1 先出山到 O-1，设为结丹后期（realmIndex=8）、Lv3-A 不灭武神（渡劫+2），持 10 灵 + 3 草 + 2 件法宝可献祭
+    // p1 先出山到 O-1，设为结丹后期（realmIndex=8）、Lv3-A 不灭武神（渡劫+2），持 12 灵 + 3 草 + 2 件法宝可献祭
     const outMove = getLegalActions(state, 'p1').find(
       (a) => a.type === 'MOVE' && a.targetNodeId === 'O-1',
     )!;
     state = applyAction(state, outMove).nextState;
-    // O-1 是奇遇格，先选选项 A 结算完奇遇进入 TURN_ACTION
-    if (state.phase === 'PENDING_CHOICE') {
-      state = applyAction(state, {
-        type: 'RESOLVE_ENCOUNTER_OPTION',
-        playerId: 'p1',
-        choice: 'A',
-      }).nextState;
+    while (state.phase === 'PENDING_CHOICE') {
+      const act = getLegalActions(state, getPriorityPlayerId(state)!)[0];
+      state = applyAction(state, act).nextState;
     }
 
     state = {
@@ -117,7 +123,7 @@ describe('规则 3：四期九阶突破、烧草抵灵、洗髓删牌与元婴�
               realmIndex: 8,
               lineageLevel: 3,
               lineageBranch: 'A',
-              qi: 10,
+              qi: 12,
               herbs: 3,
               treasures: [
                 { instanceId: 'tr1', cardId: 'in_putuan', usedThisTurn: false },
@@ -165,10 +171,10 @@ describe('规则 3：四期九阶突破、烧草抵灵、洗髓删牌与元婴�
         { id: 'p2', name: '剑修', lineageId: 'jian' },
       ],
     });
-    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-2')!;
+    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-1')!;
     state = applyAction(state, m1).nextState;
 
-    // 筑基后期(5)破结丹基础需 7灵+2草；装 1 件蒲团(-1灵) + 1 颗九转结金丹(放逐免2草-3灵) -> 净需 3灵+0草
+    // 筑基后期(5)破结丹基础需 9灵+2草；装 1 件蒲团(-1灵) + 1 颗九转结金丹(放逐免2草-3灵) -> 净需 5灵+0草
     state = {
       ...state,
       players: state.players.map((p, idx) =>
@@ -178,7 +184,7 @@ describe('规则 3：四期九阶突破、烧草抵灵、洗髓删牌与元婴�
               realmIndex: 5,
               lineageLevel: 3,
               lineageBranch: 'A',
-              qi: 3,
+              qi: 5,
               herbs: 0,
               treasures: [
                 { instanceId: 'keep_t1', cardId: 'in_putuan', usedThisTurn: false },

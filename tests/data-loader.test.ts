@@ -29,30 +29,27 @@ describe('配表与多语言契约校验 (src/data)', () => {
     expect(db.stats.totalPlayableAndRefCopies).toBe(158);
   });
 
-  it('双环 16 格地图严格满足内圈单向出山且外圈零反向回流路径', () => {
+  it('双环 16 格地图严格满足内圈 4 宗门独立闭关、双向山门单线连通与 3-5-4 不规则坊市分布', () => {
     const db = loadGameDatabase();
-    // 校验四座宗门格（I-1..I-4）一一映射至四座大荒山门（O-1/O-4/O-7/O-10），且外圈任意邻接边均不落入 inner 环
+    // 校验四座独立宗门格（I-1..I-4）互不相连且一一双向对应四座山门（O-1/O-4/O-7/O-10），3 座坊市位于 O-3/O-8/O-12（间隔 3-5-4）
     expect(db.mapNodes).toHaveLength(16);
     expect(db.outerNodesByOrder).toHaveLength(12);
-    expect(db.mapById['I-1'].exitGate).toBe('O-1');
-    expect(db.mapById['I-2'].exitGate).toBe('O-4');
-    expect(db.mapById['I-3'].exitGate).toBe('O-7');
-    expect(db.mapById['I-4'].exitGate).toBe('O-10');
+    expect(db.mapById['I-1'].neighbors).toEqual(['O-1']);
+    expect(db.mapById['I-2'].neighbors).toEqual(['O-4']);
+    expect(db.mapById['I-3'].neighbors).toEqual(['O-7']);
+    expect(db.mapById['I-4'].neighbors).toEqual(['O-10']);
 
-    for (const outer of db.outerNodesByOrder) {
-      for (const neighborId of outer.neighbors) {
-        expect(db.mapById[neighborId].ring).toBe('outer');
-      }
-    }
+    const marketIds = db.outerNodesByOrder.filter((n) => n.type === 'market').map((n) => n.id);
+    expect(marketIds).toEqual(['O-3', 'O-8', 'O-12']);
   });
 
-  it('四期九阶关键瓶颈突破消耗与 6 大流派本命卡外键无误', () => {
+  it('四期九阶控速瓶颈突破消耗与 6 大流派本命卡外键无误', () => {
     const db = loadGameDatabase();
-    // 重点核验三大跨阶瓶颈：练气后期->筑基(5灵力+1草)、筑基后期->结丹(7灵力+2草)、结丹后期->引元婴劫(10灵力+3草)
-    expect(db.realms[2]).toMatchObject({ nextCostQi: 5, nextCostHerbs: 1, isBottleneck: true });
-    expect(db.realms[5]).toMatchObject({ nextCostQi: 7, nextCostHerbs: 2, isBottleneck: true });
+    // 重点核验三大跨阶瓶颈：练气后期->筑基(6灵力+1草)、筑基后期->结丹(9灵力+2草)、结丹后期->引元婴劫(12灵力+3草)
+    expect(db.realms[2]).toMatchObject({ nextCostQi: 6, nextCostHerbs: 1, isBottleneck: true });
+    expect(db.realms[5]).toMatchObject({ nextCostQi: 9, nextCostHerbs: 2, isBottleneck: true });
     expect(db.realms[8]).toMatchObject({
-      nextCostQi: 10,
+      nextCostQi: 12,
       nextCostHerbs: 3,
       triggersTribulation: true,
     });

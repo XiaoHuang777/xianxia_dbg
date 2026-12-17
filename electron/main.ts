@@ -1,9 +1,11 @@
 // Electron 桌面宿主主进程（electron/main.ts）。
-// 分辨率、安全与沉浸体验契约（对标 Steam 主流商业卡牌游戏标准）：
-// 1. 默认采用无边框全屏（Borderless Fullscreen, fullscreen: true）直接 1:1 运行在当前 Windows 系统主显示器的原生分辨率上，
-//    零黑屏切显卡信号闪烁，Alt+Tab 秒切桌面；当玩家切换至窗口模式时，自动按系统可用工作区的 90% 高清居中展开；
-// 2. 强制 contextIsolation: true 且 nodeIntegration: false，仅通过 preload 窄白名单暴露受控 IPC；
-// 3. 屏蔽浏览器原生右键菜单、Ctrl+R 误刷新及 Ctrl+/- 网页乱缩放，保留 F11 与界面按钮双向同步切换全屏/窗口。
+// 窗口模式、分辨率、安全与沉浸体验契约（遵循 docs/ux-design-laws.md 法则 5）：
+// 1. 游戏打开默认采用【居中窗口模式】（fullscreen: false, center: true），默认分辨率与当前 Windows 系统主显示器保持一致，
+//    并自动依据 workAreaSize 避让系统底部任务栏安全居中展开，不抢占全屏焦点、方便多任务切换；
+// 2. 支持在游戏【系统设置】中自由切换「跟随系统默认」或 1280×720 ~ 3840×2160 多档窗口分辨率（超出当前屏幕工作区时自动安全钳制防越界），
+//    亦可通过 F11 或界面按钮随时一键切换无边框全屏并自动记忆；
+// 3. 强制 contextIsolation: true 且 nodeIntegration: false，仅通过 preload 窄白名单暴露受控 IPC；
+// 4. 屏蔽浏览器原生右键菜单、Ctrl+R 误刷新及 Ctrl+/- 网页乱缩放。
 
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain, screen } from 'electron';
@@ -15,27 +17,56 @@ app.commandLine.appendSwitch('enable-gpu-rasterization');
 let mainWindow: BrowserWindow | null = null;
 let steamBridge: SteamPlatformBridge | null = null;
 
-function createGameWindow(): void {
-  const preloadPath = path.join(__dirname, 'preload.cjs');
-  // 读取当前 Windows 系统主显示器的原生分辨率与工作区尺寸（支持 1080p / 2K / 4K / 带鱼屏 / Steam Deck）。
-  // Electron screen.getPrimaryDisplay() 说明：
-  // - bounds / size 返回显示器逻辑像素分辨率（已自动折算 Windows 系统 DPI 缩放比例，如 4K 150% 缩放对应 2560×1440 逻辑像素）；
-  // - workAreaSize 扣除底部任务栏占用，用作切回窗口模式时的 90% 居中尺寸计算基准（如 1920×1040 -> 1728×936）。
+/**
+ * 根据目标分辨率档位字符串（如 `'system'` 或 `'1600x900'`）与当前显示器扣除任务栏后的 `workAreaSize`，
+ * 计算不遮挡系统任务栏且容纳窗口标题栏的安全客户区宽高（单位：逻辑像素 DIP）。
+ * 数据样例：1080p 屏幕 `workAreaSize = 1920×1040`：
+ * - 输入 `'system'` -> 输出 `{ width: 1766, height: 956 }`（约 92% 工作区高清居中）；
+ * - 输入 `'1600x900'` -> 输出 `{ width: 1600, height: 900 }`；
+ * - 输入 `'2560x1440'`（大于 1080p 屏幕） -> 安全钳制为 `{ width: 1900, height: 1004 }` 防窗口卡出屏幕外。
+ */
+function computeSafeWindowContentSize(resolution: string): { width: number; height: number } {
   const primaryDisplay = screen.getPrimaryDisplay();
   const { width: workW, height: workH } = primaryDisplay.workAreaSize;
-  const windowedWidth = Math.max(1152, Math.round(workW * 0.9));
-  const windowedHeight = Math.max(720, Math.round(workH * 0.9));
+  const maxSafeW = Math.max(1024, workW - 16);
+  const maxSafeH = Math.max(680, workH - 34);
 
-  // BrowserWindow 安全与高清全屏配置说明：
-  // - fullscreen: true 启动默认进入无边框全屏贴合 Windows 原生桌面分辨率，退出全屏后回落至 90% 居中窗口；
+  const match = /^(\d+)x(\d+)$/.exec(resolution);
+  if (match) {
+    // 解析显式选择的宽高档位（如 '1600x900'），并在上下边界之间与当前屏幕可用工作区取安全交集
+    const reqW = Number(match[1]);
+    const reqH = Number(match[2]);
+    return {
+      width: Math.max(1024, Math.min(reqW, maxSafeW)),
+      height: Math.max(680, Math.min(reqH, maxSafeH)),
+    };
+  }
+
+  // 默认 'system' 档位：贴合当前系统屏幕比例，按扣除系统任务栏后的可用工作区 92% 居中展开，不遮挡系统栏且留有舒适窗口边框
+  return {
+    width: Math.max(1152, Math.min(maxSafeW, Math.round(workW * 0.92))),
+    height: Math.max(720, Math.min(maxSafeH, Math.round(workH * 0.92))),
+  };
+}
+
+function createGameWindow(): void {
+  const preloadPath = path.join(__dirname, 'preload.cjs');
+  // 读取当前 Windows 系统主显示器的工作区尺寸，按“默认跟随系统分辨率的居中窗口模式”计算初始宽高
+  const initialSize = computeSafeWindowContentSize('system');
+
+  // BrowserWindow 安全与默认居中窗口配置说明：
+  // - fullscreen: false + center: true 启动默认进入居中窗口模式，不遮挡任务栏且支持拖拽调整大小；
+  // - useContentSize: true 确保设定分辨率精确对应游戏画面客户区尺寸（不含 Windows 标题栏边框厚度误差）；
   // - contextIsolation: true + nodeIntegration: false 彻底隔离渲染层与 Node 系统权限。
   mainWindow = new BrowserWindow({
-    width: windowedWidth,
-    height: windowedHeight,
+    width: initialSize.width,
+    height: initialSize.height,
+    useContentSize: true,
     minWidth: 1024,
     minHeight: 680,
     center: true,
-    fullscreen: true,
+    resizable: true,
+    fullscreen: false,
     autoHideMenuBar: true,
     backgroundColor: '#070a11',
     title: '问鼎元婴 (Ascend to Nascent Soul)',
@@ -95,24 +126,68 @@ function registerIpcHandlers(bridge: SteamPlatformBridge): void {
   ipcMain.handle('window:set-fullscreen', (_ev, enable: boolean) => {
     if (mainWindow) {
       mainWindow.setFullScreen(Boolean(enable));
+      if (!enable) {
+        mainWindow.center();
+      }
       return mainWindow.isFullScreen();
     }
     return Boolean(enable);
   });
+  // 统一应用窗口模式（居中窗口 / 无边框全屏）与目标分辨率档位，并在窗口模式下自动将视窗居中于主屏幕工作区
+  ipcMain.handle(
+    'window:apply-display-mode',
+    (_ev, opts: { fullscreen?: boolean; resolution?: string }) => {
+      const wantFull = Boolean(opts?.fullscreen);
+      const resPreset = typeof opts?.resolution === 'string' ? opts.resolution : 'system';
+      const targetSize = computeSafeWindowContentSize(resPreset);
+      if (mainWindow) {
+        if (wantFull) {
+          mainWindow.setFullScreen(true);
+        } else {
+          if (mainWindow.isFullScreen()) {
+            mainWindow.setFullScreen(false);
+          }
+          mainWindow.setContentSize(targetSize.width, targetSize.height);
+          mainWindow.center();
+        }
+        const [curW, curH] = mainWindow.getContentSize();
+        return {
+          fullscreen: mainWindow.isFullScreen(),
+          width: curW,
+          height: curH,
+        };
+      }
+      return {
+        fullscreen: wantFull,
+        width: targetSize.width,
+        height: targetSize.height,
+      };
+    },
+  );
+  // 查询主显示器原生尺寸与可用工作区尺寸，供前端设置面板动态显示“跟随系统默认 (W×H)”并校验超界档位
   ipcMain.handle('window:display-info', () => {
     const disp = screen.getPrimaryDisplay();
     return {
       width: disp.size.width,
       height: disp.size.height,
+      workAreaWidth: disp.workAreaSize.width,
+      workAreaHeight: disp.workAreaSize.height,
       scaleFactor: disp.scaleFactor,
-      fullscreen: mainWindow?.isFullScreen() ?? true,
+      fullscreen: mainWindow?.isFullScreen() ?? false,
     };
   });
   ipcMain.handle('steam:status', () => bridge.getStatus());
   ipcMain.handle('steam:save', (_ev, json: string) => bridge.saveGame(json));
   ipcMain.handle('steam:load', () => bridge.loadGame());
   ipcMain.handle('steam:clear-save', () => bridge.clearSave());
+  ipcMain.handle('steam:save-profile', (_ev, json: string) => bridge.saveProfile(json));
+  ipcMain.handle('steam:load-profile', () => bridge.loadProfile());
   ipcMain.handle('steam:unlock-ach', (_ev, id: string) => bridge.unlockAchievement(id));
+  // 安全退出桌面进程（解决无边框原生全屏下无标题栏关闭按钮的商业客户端刚需）
+  ipcMain.handle('app:quit', () => {
+    app.quit();
+    return true;
+  });
   ipcMain.handle('steam:lobby-create', (_ev, maxPlayers: number) =>
     bridge.createLobby(maxPlayers),
   );

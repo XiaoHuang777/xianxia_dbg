@@ -33,6 +33,14 @@ export interface Point2D {
 // 算账依据：单次破境（22 颗）+ 剑虹命中（16 颗）并发峰值约 38 颗，56 颗容量既充裕覆盖高潮连发，又将粒子总显存锁死在极低常数级。
 const MAX_PARTICLE_POOL = 56;
 
+// 全局震屏偏好开关（由统一设置中心实时驱动，照顾晕屏玩家）
+let globalScreenShakeEnabled = true;
+
+/** 开启或关闭受击与九天雷劫震屏动效 */
+export function setGlobalScreenShakeEnabled(enabled: boolean): void {
+  globalScreenShakeEnabled = enabled;
+}
+
 export class StageVfxLayer {
   // 顶层无交互特效容器（覆盖在星图节点与棋子之上）
   public readonly container = new Container();
@@ -79,6 +87,7 @@ export class StageVfxLayer {
 
   /** 触发舞台受击或雷劫震屏（对纯数值代理对象补间并按 1-t 线性阻尼收敛，结束后严格归零防止画布中心漂移） */
   shakeScreen(intensity = 7, durationSec = 0.26): void {
+    if (!globalScreenShakeEnabled) return;
     const origX = this.shakeTarget.x;
     const origY = this.shakeTarget.y;
     const proxy = { t: 0 };

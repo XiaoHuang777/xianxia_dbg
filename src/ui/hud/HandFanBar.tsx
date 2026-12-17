@@ -42,6 +42,7 @@ import type { CardFlightKind } from '../../presentation/vfx/card-flight';
 import type { GameAction } from '../../shared/actions';
 import type { PlayerView } from '../../shared/types';
 import { CardView } from '../cards/CardView';
+import { deriveTurnGuidance } from './turn-advisor';
 
 /**
  * 底部手牌扇区与四维资源主控台入参契约：
@@ -83,6 +84,16 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
   const bundle = getBundle();
   const self = view.players.find((p) => p.id === view.viewerId);
   const [confirmEndWithPlayable, setConfirmEndWithPlayable] = useState(false);
+  // 实时计算四阶回合态势：当 `hasMeaningfulActionLeft === false` 时驱动右下角【结束回合】按钮亮起炉石式翠绿完成态：
+  // - 仅当处于本人优先权、`TURN_ACTION` 常规行动期且无挂起二级选择弹窗时才允许点亮绿灯；
+  // - 一旦玩家打完所有免费手牌且剩余蓝灵力/紫法力不足以买牌、打怪、突破或升功法，`isTurnAllDone` 即刻变为 `true`，
+  //   按钮切换为翡翠绿呼吸边框与 `✅ 结束回合（本回做完 · 点此过牌）`，彻底消除新手“我这回合还能不能干点啥”的迷茫感！
+  const turnGuidance = deriveTurnGuidance(view, isEn ? 'en-US' : 'zh-CN');
+  const isTurnAllDone =
+    view.priorityPlayerId === view.viewerId &&
+    view.phase === 'TURN_ACTION' &&
+    !view.pendingChoice &&
+    !turnGuidance.hasMeaningfulActionLeft;
 
   // 状态推进后自动收起未打完牌的二次确认提示
   useEffect(() => {
@@ -134,47 +145,84 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
 
   return (
     <div className="xx-bottom-hand-bar">
-      {/* 左侧：本人核心四维资源晶石球（绑定飞牌落点锚点）与牌堆查看入口 */}
+      {/* 左侧：本人核心四维资源晶石球（自带 3 字大白话用途副标 + 悬停详注）与牌堆查看入口 */}
       <div
         style={{
           display: 'flex',
           flexDirection: 'column',
-          gap: 8,
-          minWidth: 'calc(198 * var(--u))',
+          gap: 7,
+          minWidth: 'calc(216 * var(--u))',
           borderRight: '1px solid rgba(201,164,92,0.25)',
           paddingRight: 12,
         }}
       >
+        {/* 四维资源双列矩阵：每个资源胶囊同时展示当前数值、3 字直白用途副标与悬停完整来源/花法提示（遵循资源自解释法则） */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+          {/* 1. 天青蓝灵力球：当回合购买仙市卡牌与突破升境界的核心能量（回合末清零） */}
           <div
             data-vfx-anchor="res-qi"
             className="xx-tag"
-            style={{ background: 'rgba(56,189,248,0.18)', color: '#7dd3fc', justifyContent: 'space-between' }}
+            title={
+              isEn
+                ? 'Blue Qi: Gained by playing hand cards. Spend to BUY new cards or LEVEL UP Realm (resets at turn end).'
+                : '蓝色灵力：打出手牌获得，用来在右上【买新牌】或在右侧【突破升境界】（回合结束未花完会清零）'
+            }
+            style={{ background: 'rgba(56,189,248,0.18)', color: '#7dd3fc', justifyContent: 'space-between', padding: '5px 8px' }}
           >
-            <span>{bundle.ui.labelQi}</span>
-            <strong style={{ fontSize: '1.2em' }}>{self.qi}</strong>
+            <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
+              <strong>{bundle.ui.labelQi}</strong>
+              <small style={{ fontSize: '0.74em', opacity: 0.86 }}>{isEn ? 'Buy/LvUp' : '买牌/升级'}</small>
+            </span>
+            <strong style={{ fontSize: '1.25em' }}>{self.qi}</strong>
           </div>
+          {/* 2. 紫电法力球：当回合在外圈讨伐红框妖兽与主动挑战邻格玩家的战斗能量（回合末清零） */}
           <div
             data-vfx-anchor="res-mana"
             className="xx-tag"
-            style={{ background: 'rgba(192,132,252,0.18)', color: '#e9d5ff', justifyContent: 'space-between' }}
+            title={
+              isEn
+                ? 'Purple Mana: Gained by playing combat spells. Spend to FIGHT red Monsters or CHALLENGE nearby players (resets at turn end).'
+                : '紫色法力：打出手牌获得，用来在外圈【打红框妖兽】或【挑战邻格对手】（回合结束未花完会清零）'
+            }
+            style={{ background: 'rgba(192,132,252,0.18)', color: '#e9d5ff', justifyContent: 'space-between', padding: '5px 8px' }}
           >
-            <span>{bundle.ui.labelMana}</span>
-            <strong style={{ fontSize: '1.2em' }}>{self.mana}</strong>
+            <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
+              <strong>{bundle.ui.labelMana}</strong>
+              <small style={{ fontSize: '0.74em', opacity: 0.86 }}>{isEn ? 'Slay/Duel' : '打怪/对决'}</small>
+            </span>
+            <strong style={{ fontSize: '1.25em' }}>{self.mana}</strong>
           </div>
+          {/* 3. 鎏金灵石球：跨回合永久留存的硬通货，用于万宝坊市竞拍神装、奇遇买宝与战败破财免伤 */}
           <div
             className="xx-tag"
-            style={{ background: 'rgba(251,191,36,0.18)', color: '#fde68a', justifyContent: 'space-between' }}
+            title={
+              isEn
+                ? 'Gold Stones: Permanent currency! Kept across turns for Market Auctions, Events, and paying ransom on Duel defeat.'
+                : '金色灵石：跨回合永久保留的金币！用来参加【坊市神装拍卖】、奇遇买宝，或对决打输时花钱免伤逃跑'
+            }
+            style={{ background: 'rgba(251,191,36,0.18)', color: '#fde68a', justifyContent: 'space-between', padding: '5px 8px' }}
           >
-            <span>{bundle.ui.labelStone}</span>
-            <strong style={{ fontSize: '1.15em' }}>{self.stones}</strong>
+            <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
+              <strong>{bundle.ui.labelStone}</strong>
+              <small style={{ fontSize: '0.74em', opacity: 0.86 }}>{isEn ? 'Auction' : '拍卖/免伤'}</small>
+            </span>
+            <strong style={{ fontSize: '1.2em' }}>{self.stones}</strong>
           </div>
+          {/* 4. 翡翠灵草球：跨回合留存（上限 4 株），突破筑基/结丹/元婴大境界刚需，亦可随时按“1草抵3灵力”主动助推突破 */}
           <div
             className="xx-tag"
-            style={{ background: 'rgba(52,211,153,0.18)', color: '#6ee7b7', justifyContent: 'space-between' }}
+            title={
+              isEn
+                ? 'Green Herbs (Max 4): Kept across turns! Needed for major Realm breakthroughs, and 1 Herb can substitute 3 Qi anytime!'
+                : '绿色灵草（最多存4株）：跨回合保留！升大境界必用，而且平时突破也能每多烧 1 株灵草直接代替 3 点蓝灵力'
+            }
+            style={{ background: 'rgba(52,211,153,0.18)', color: '#6ee7b7', justifyContent: 'space-between', padding: '5px 8px' }}
           >
-            <span>{bundle.ui.labelHerb}</span>
-            <strong style={{ fontSize: '1.15em' }}>{self.herbs}</strong>
+            <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
+              <strong>{bundle.ui.labelHerb}</strong>
+              <small style={{ fontSize: '0.74em', opacity: 0.86 }}>{isEn ? 'Big LvUp' : '破大境界'}</small>
+            </span>
+            <strong style={{ fontSize: '1.2em' }}>{self.herbs}</strong>
           </div>
         </div>
 
@@ -282,6 +330,7 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
           </button>
         )}
 
+        {/* 结束回合主印章（集成新手未打牌二次防呆与炉石式“本回做完自动变绿”双态视觉反馈） */}
         {confirmEndWithPlayable ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
             <span style={{ fontSize: '0.82em', color: '#fde68a', textAlign: 'center' }}>
@@ -306,12 +355,31 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
           </div>
         ) : (
           <button
-            className="xx-btn xx-btn-gold"
-            style={{ padding: '12px 14px', fontSize: '1.05em' }}
+            className={`xx-btn ${isTurnAllDone ? 'xx-btn-jade xx-endturn-ready' : 'xx-btn-gold'}`}
+            style={{
+              padding: '10px 12px',
+              fontSize: '1.02em',
+              flexDirection: 'column',
+              gap: 2,
+            }}
             disabled={!endTurnAction}
             onClick={handleClickEndTurn}
           >
-            {bundle.ui.endTurn}
+            <span>
+              {isTurnAllDone ? '✅ ' : ''}
+              {bundle.ui.endTurn}
+            </span>
+            {endTurnAction && (
+              <small style={{ fontSize: '0.74em', fontWeight: 500, opacity: 0.92 }}>
+                {isTurnAllDone
+                  ? isEn
+                    ? 'All Done! Click Here'
+                    : '本回做完 · 点此过牌'
+                  : isEn
+                    ? 'Actions Available'
+                    : '还有可做的事'}
+              </small>
+            )}
           </button>
         )}
       </div>

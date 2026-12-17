@@ -44,8 +44,20 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({ view, onAction }) =>
       <div className="xx-modal-backdrop">
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
-            <span>🏮 万宝盛会开启 · 请从 3 件稀有至宝中选定 1 件起拍（成交直接置于牌库顶！）</span>
-            <span style={{ color: '#fbbf24' }}>你的灵石: {self.stones}</span>
+            <span>🏮 万宝盛会开启 · 请从 3 件稀有神装中挑 1 件出来拍卖！</span>
+            <span style={{ color: '#fbbf24' }}>你的金灵石: {self.stones}</span>
+          </div>
+          <div
+            style={{
+              fontSize: '0.9em',
+              color: '#fde68a',
+              background: 'rgba(120, 83, 20, 0.32)',
+              border: '1px solid rgba(250, 204, 21, 0.36)',
+              borderRadius: 8,
+              padding: '7px 11px',
+            }}
+          >
+            💡 拍卖福利：拍下来的神装不用等洗牌，会直接放到得主【抽牌堆最上面】，下一回合 100% 抽到手！
           </div>
           <div style={{ display: 'flex', justifyContent: 'center', gap: 16, flexWrap: 'wrap' }}>
             {view.legalActions.map((act) => {
@@ -87,9 +99,9 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({ view, onAction }) =>
       <div className="xx-modal-backdrop">
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
-            <span>🏮 万宝坊市明拍竞价</span>
+            <span>🏮 万宝坊市轮流出价竞拍（成交直接放到抽牌堆最上面，下回合必抽到！）</span>
             <span style={{ color: '#fbbf24' }}>
-              你的灵石: {self.stones} {atMarket ? '(享东道主实付 -1 石优惠！)' : ''}
+              你的金灵石: {self.stones} {atMarket ? '(站在坊市格，成交少付 1 灵石！)' : ''}
             </span>
           </div>
 

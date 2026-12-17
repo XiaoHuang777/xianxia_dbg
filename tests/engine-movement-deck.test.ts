@@ -14,9 +14,16 @@
 // - 原地踏步（0 步）恒不出现在 legalActions 中；
 // - 单次移动路径中折返重复踩同一节点（如 I-1 -> I-2 -> I-1 刷步数）被简单路径搜索直接剪枝剔除；
 // - 外圈修士无论移动力叠到多高（如结丹期 + 御风靴 + 凌虚飞舟达 4 步），其合法落点集合与内圈 I-1..I-4 交集恒为空集。
+//
+// v0.3.0 独立四宗、1 步山门进出、宗门 0 步闭关与双法宝防永动机回归断言：
+// - 内圈四座宗门（I-1..I-4）互不连通：身处 `I-1` 时合法移动落点仅包含 `I-1`（0 步原地闭关）与 `O-1`（1 步出山门），绝不可横移去 `I-2`；
+// - 外圈退入宗门补令：仅当玩家起点正处于 `O-1/O-4/O-7/O-10` 山门格时，可走 1 步进入对应独立宗门并将 `escapeTokens` 补满至上限 1；
+// - 原位补牌不移位：购买 `innerRow[1]` 或 `outerRow[3]` 后，其余槽位卡牌的下标与 `instanceId` 保持 100% 原封不动；
+// - 3-5-4 不规则坊市节拍：万宝楼船从 `O-12` 出发，第 3 步踏入 `O-3` 东海云市即首次触发 `AUCTION_SELECT`；
+// - 双循环过牌法宝防刷：每张物理法宝实例每回合仅限主动激发 1 次（`activatedTreasureIds`），彻底封堵空牌库下纸鹤+山河图交替无限刷灵石。
 
 import { describe, expect, it } from 'vitest';
-import { applyAction, createGame, getLegalActions } from '../src/engine';
+import { applyAction, createGame, getLegalActions, getPriorityPlayerId } from '../src/engine';
 import { loadGameDatabase } from '../src/data/loader';
 
 function makeTwoPlayerGame(seed = 2026) {
@@ -42,83 +49,93 @@ describe('规则 1：双环空间权限与内圈 2 回合强制出山', () => {
 
     const moveActions = getLegalActions(state, 'p1').filter((a) => a.type === 'MOVE');
     const moveTargets = moveActions.map((a) => (a.type === 'MOVE' ? a.targetNodeId : ''));
-    // I-1 基础移动 1 步可达内圈邻格 I-2 / I-4 及单向山门 O-1，不可原地停留 I-1
-    expect(moveTargets.sort()).toEqual(['I-2', 'I-4', 'O-1']);
+    // 独立宗门规则：I-1 不再连通 I-2/I-4，仅允许【原地闭关 I-1 (0步)】或【走 1 格出山至 O-1】；且开局动态刷出 4 奇遇 + 3 灵草
+    expect(moveTargets.sort()).toEqual(['I-1', 'O-1']);
+    expect(Object.values(state.nodeHerbs).reduce((s, v) => s + v, 0)).toBe(3);
+    expect(Object.values(state.nodeEncounters).filter(Boolean)).toHaveLength(4);
 
-    // 第 1 步先留在内圈 I-2，给足灵力与法力检查购买权限
-    const stayInnerMove = moveActions.find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-2')!;
+    // 第 1 步先在 I-1 原地闭关，给足灵力与法力检查内圈购买权限及【原位槽位补牌】
+    const stayInnerMove = moveActions.find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-1')!;
     state = applyAction(state, stayInnerMove).nextState;
     state = {
       ...state,
       players: state.players.map((p, idx) => (idx === 0 ? { ...p, qi: 10, mana: 10 } : p)),
     };
 
-    // 校验内圈购买边界：合法 BUY_CARD 仅允许指向 innerRow 的 3 张宗门牌，且 SLAY_MONSTER 动作必须为 0 条
     const innerLegal = getLegalActions(state, 'p1');
     const innerBuys = innerLegal.filter((a) => a.type === 'BUY_CARD');
-    const innerRowIds = new Set(state.innerRow.map((c) => c.instanceId));
+    const slot0Id = state.innerRow[0].instanceId;
+    const slot2Id = state.innerRow[2].instanceId;
+    const buyMiddleSlotId = state.innerRow[1].instanceId;
     expect(innerBuys.length).toBeGreaterThan(0);
-    for (const buy of innerBuys) {
-      if (buy.type === 'BUY_CARD') {
-        expect(innerRowIds.has(buy.instanceId)).toBe(true);
-      }
-    }
     expect(innerLegal.some((a) => a.type === 'SLAY_MONSTER')).toBe(false);
 
-    // 结束 p1 与 p2 回合，回到 p1 第 2 回合跨入外圈山门 O-4（I-2 出口）
+    // 买走中间槽（index=1）卡牌后，校验原位补牌：槽位 0 与槽位 2 的卡牌位置纹丝不动！
+    state = applyAction(state, { type: 'BUY_CARD', playerId: 'p1', instanceId: buyMiddleSlotId }).nextState;
+    expect(state.innerRow[0].instanceId).toBe(slot0Id);
+    expect(state.innerRow[2].instanceId).toBe(slot2Id);
+    expect(state.innerRow[1].instanceId).not.toBe(buyMiddleSlotId);
+
+    // 结束 p1 与 p2 回合，回到 p1 第 2 回合（此时新大轮重新刷出 4 奇遇 + 3 灵草），令 p1 即使拥有 +2 移动法宝出山也只能走 1 格停在 O-1！
     state = applyAction(state, { type: 'END_TURN', playerId: 'p1' }).nextState;
-    const p2Move = getLegalActions(state, 'p2').find((a) => a.type === 'MOVE')!;
+    const p2Move = getLegalActions(state, 'p2').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-2')!;
     state = applyAction(state, p2Move).nextState;
     state = applyAction(state, { type: 'END_TURN', playerId: 'p2' }).nextState;
 
-    const exitMove = getLegalActions(state, 'p1').find(
-      (a) => a.type === 'MOVE' && a.targetNodeId === 'O-4',
-    )!;
-    state = applyAction(state, exitMove).nextState;
     state = {
       ...state,
-      players: state.players.map((p, idx) => (idx === 0 ? { ...p, qi: 10, mana: 10 } : p)),
+      nodeEncounters: {}, // 清空测试噪声以便直接测出山后的行动与回宗补遁令
+      players: state.players.map((p, idx) =>
+        idx === 0
+          ? {
+              ...p,
+              escapeTokens: 0,
+              treasures: [{ instanceId: 'crane_1', cardId: 'in_zhihe', usedThisTurn: false, revealed: true }],
+            }
+          : p,
+      ),
     };
+    const exitMoves = getLegalActions(state, 'p1').filter((a) => a.type === 'MOVE');
+    // 即便装有移动+1的神行纸鹤，从宗门 I-1 出山仍严格限走 1 格至 O-1（绝不可一步窜到 O-2/O-12）
+    expect(exitMoves.map((m) => (m.type === 'MOVE' ? m.targetNodeId : '')).sort()).toEqual(['I-1', 'O-1']);
 
-    const outerLegal = getLegalActions(state, 'p1');
-    const outerRowIds = new Set(state.outerRow.map((c) => c.instanceId));
-    for (const act of outerLegal) {
-      if (act.type === 'BUY_CARD') {
-        expect(outerRowIds.has(act.instanceId)).toBe(true);
+    const exitMove = exitMoves.find((a) => a.type === 'MOVE' && a.targetNodeId === 'O-1')!;
+    state = applyAction(state, exitMove).nextState;
+
+    // 下一轮 p1 正站在山门格 O-1（且当前 escapeTokens=0）：注意 O-12 出发第 3 步即踏入 O-3 东海云市触发首轮不规则坊市！
+    const drainAuction = (s: typeof state) => {
+      let cur = s;
+      if (cur.phase === 'AUCTION_SELECT') {
+        const pick = getLegalActions(cur, getPriorityPlayerId(cur)!)[0];
+        cur = applyAction(cur, pick).nextState;
+        while (cur.phase === 'AUCTION_BID') {
+          const bidOwner = cur.auction!.currentTurnPlayerId;
+          cur = applyAction(cur, { type: 'AUCTION_PLACE_BID', playerId: bidOwner, bid: null }).nextState;
+        }
       }
-    }
-    // 外圈下一回合移动绝不能返回任何内圈节点（第 4 人次结束恰好踏入 O-4 触发坊市，流拍收尾后进入 p1 第 3 回合）
-    state = applyAction(state, { type: 'END_TURN', playerId: 'p1' }).nextState;
+      return cur;
+    };
+    state = drainAuction(applyAction(state, { type: 'END_TURN', playerId: 'p1' }).nextState);
     const p2Move2 = getLegalActions(state, 'p2').find((a) => a.type === 'MOVE')!;
     state = applyAction(state, p2Move2).nextState;
-    state = applyAction(state, { type: 'END_TURN', playerId: 'p2' }).nextState;
+    state = drainAuction(applyAction(state, { type: 'END_TURN', playerId: 'p2' }).nextState);
 
-    if (state.phase === 'AUCTION_SELECT') {
-      const pick = getLegalActions(state, 'p1')[0];
-      state = applyAction(state, pick).nextState;
-      while (state.phase === 'AUCTION_BID') {
-        const bidOwner = state.auction!.currentTurnPlayerId;
-        state = applyAction(state, { type: 'AUCTION_PLACE_BID', playerId: bidOwner, bid: null }).nextState;
-      }
-    }
-
-    const outerMoves = getLegalActions(state, 'p1').filter((a) => a.type === 'MOVE');
-    expect(outerMoves.length).toBeGreaterThan(0);
-    // 断言返回外圈后的移动合法集：外圈 12 格双向环路上任何合法落点的 ring 属性必须恒为 'outer'，零宗门回流
-    for (const m of outerMoves) {
-      if (m.type === 'MOVE') {
-        expect(db.mapById[m.targetNodeId].ring).toBe('outer');
-      }
-    }
+    const enterSectMove = getLegalActions(state, 'p1').find(
+      (a) => a.type === 'MOVE' && a.targetNodeId === 'I-1',
+    );
+    expect(enterSectMove).toBeDefined();
+    state = applyAction(state, enterSectMove!).nextState;
+    expect(state.players[0].nodeId).toBe('I-1');
+    expect(state.players[0].escapeTokens).toBe(1);
+    expect(db.mapById[state.players[0].nodeId].ring).toBe('inner');
   });
 
-  it('在内圈连续开始第 3 个回合时，移动阶段合法落点仅包含外圈格（强制单向出山）', () => {
-    // 连续两轮模拟玩家故意在内圈兜圈不出山（I-1 -> I-2 -> I-1），验证第 3 轮初引擎硬性封锁所有内圈落点
+  it('在宗门内允许连续原地闭关至多 3 回合，第 4 回合起强制出山防残局死蹲', () => {
     const db = loadGameDatabase();
     let state = makeTwoPlayerGame(77);
 
-    // 第 1 回合与第 2 回合均选择留在内圈
-    for (let turn = 1; turn <= 2; turn++) {
+    // 第 1、2、3 回合均可在宗门内原地闭关（0 步不动）
+    for (let turn = 1; turn <= 3; turn++) {
       const stayInner = getLegalActions(state, 'p1').find(
         (a) => a.type === 'MOVE' && db.mapById[a.targetNodeId].ring === 'inner',
       );
@@ -129,16 +146,21 @@ describe('规则 1：双环空间权限与内圈 2 回合强制出山', () => {
       const p2Out = getLegalActions(state, 'p2').find((a) => a.type === 'MOVE')!;
       state = applyAction(state, p2Out).nextState;
       state = applyAction(state, { type: 'END_TURN', playerId: 'p2' }).nextState;
+      if (state.phase === 'AUCTION_SELECT') {
+        const owner = state.auction!.initiatorId;
+        state = applyAction(state, getLegalActions(state, owner)[0]).nextState;
+        while (state.phase === 'AUCTION_BID') {
+          const bidOwner = state.auction!.currentTurnPlayerId;
+          state = applyAction(state, { type: 'AUCTION_PLACE_BID', playerId: bidOwner, bid: null }).nextState;
+        }
+      }
     }
 
-    // 推进至第 3 回合开始：p1 已在内圈连续待满 2 个完整回合（innerStayTurns 递增至 3），
-    // 此时引擎必须过滤掉所有内圈邻格落点，仅开放跨过山门进入外圈的单向出山路径。
-    const thirdTurnMoves = getLegalActions(state, 'p1').filter((a) => a.type === 'MOVE');
-    expect(thirdTurnMoves.length).toBeGreaterThan(0);
-    for (const m of thirdTurnMoves) {
-      if (m.type === 'MOVE') {
-        expect(db.mapById[m.targetNodeId].ring).toBe('outer');
-      }
+    // 第 4 回合开始：已连续闭关满 3 回合，仅开放 1 步出山至 O-1
+    const fourthTurnMoves = getLegalActions(state, 'p1').filter((a) => a.type === 'MOVE');
+    expect(fourthTurnMoves).toHaveLength(1);
+    if (fourthTurnMoves[0].type === 'MOVE') {
+      expect(fourthTurnMoves[0].targetNodeId).toBe('O-1');
     }
   });
 });
@@ -154,12 +176,12 @@ describe('规则 2：DBG 抽空洗牌与四象限常驻法宝槽', () => {
     expect(state.players[0].discard).toHaveLength(0);
 
     // 第 1 回合结束 -> 弃牌堆 5 张，抽牌堆仍剩 5 张
-    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-2')!;
+    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-1')!;
     state = applyAction(state, m1).nextState;
     state = applyAction(state, { type: 'END_TURN', playerId: 'p1' }).nextState;
     expect(state.players[0].discard).toHaveLength(5);
 
-    const m2 = getLegalActions(state, 'p2').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-3')!;
+    const m2 = getLegalActions(state, 'p2').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-2')!;
     state = applyAction(state, m2).nextState;
     state = applyAction(state, { type: 'END_TURN', playerId: 'p2' }).nextState;
 
@@ -191,7 +213,7 @@ describe('规则 2：DBG 抽空洗牌与四象限常驻法宝槽', () => {
     // 练气期非器修最多同时挂 2 件常驻法宝；满槽时第 3 件法宝手牌不出现在 getLegalActions 的 PLAY_CARD 列表中，
     // 只有先主动调用 UNEQUIP_CYCLE_TREASURE 将在场循环法宝卸入弃牌堆腾出空槽后，新法宝才恢复可装备态。
     let state = makeTwoPlayerGame(303);
-    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-2')!;
+    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-1')!;
     state = applyAction(state, m1).nextState;
 
     // 给剑修 p1（练气期法宝槽上限 2）构造 3 件手牌法宝：
@@ -239,7 +261,7 @@ describe('规则 2：DBG 抽空洗牌与四象限常驻法宝槽', () => {
 
   it('牌库与弃牌堆均为空时激发过牌循环法宝（山河社稷图/神行纸鹤），结算完毕才进弃牌堆，严防自抽无限循环', () => {
     let state = makeTwoPlayerGame(404);
-    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-2')!;
+    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-1')!;
     state = applyAction(state, m1).nextState;
 
     // 构造空牌库极限测试夹具：手牌、抽牌堆、弃牌堆均清空，仅场上挂 1 件循环过牌至宝【山河社稷图】（主动弃置：抽2牌+1石）。

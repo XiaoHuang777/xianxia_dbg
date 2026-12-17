@@ -19,7 +19,13 @@
 // - 引擎仅负责判合法，但前端渲染仙市卡牌时若玩家触发了阵符修 Lv2+“首购 -1 灵”、器修 Lv2+“买法宝 -1 灵”或剑修“首战大妖 -1 法”，
 //   玩家悬停与查看牌面时可结合自身当前灵力/法力球高亮绿色可买边框（`actionMode="buyable"`）或赤金可斩边框（`actionMode="slayable"`），
 //   不可交互牌统一退为沉稳暗框（`actionMode="disabled"`），视觉焦点一目了然。
-import React, { useState } from 'react';
+//
+// 原位补牌（In-Place Slot Refill）与快捷键交互契约（v0.3.0）：
+// - 内圈 3 格与外圈 6 格卡牌被购入、斩杀或坊市汰旧时，后端引擎通过 `replaceCentralRowSlot` 直接在原数组下标替换新卡并赋予递增 `enteredSeq`，
+//   左右邻居卡牌绝不发生平移跳位，避免玩家伸手点击第 3 张卡时因前序位移误触买错；
+// - 玩家在牌桌无模态遮罩期间按下键盘 `[Tab]` 键时，父容器递增 `tabCycleTick` 驱动本面板在【当前环 -> 跨环窥视 -> 万宝坊市】三页签间丝滑轮换；
+// - 万宝坊市（auctionRow）遵循 3-5-4 不规则巡航节拍（O-3 东海 -> O-8 南疆 -> O-12 北冥），成交拍品直置得主个人抽牌堆顶。
+import React, { useEffect, useState } from 'react';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import type { GameAction } from '../../shared/actions';
@@ -28,22 +34,37 @@ import { CardView } from '../cards/CardView';
 
 /**
  * 中央三组公开牌列组件入参：
- * - view      : 包含宗门 innerRow(3张)、大荒 outerRow(6张) 与万宝坊市 auctionRow(3张) 明牌快照及剩余牌堆张数；
- * - speedScale: 透传当前 1x/2x 演出倍速给飞牌特效引擎，使购入飞入弃牌堆与斩妖剑痕动画与全局节奏严丝合缝。
+ * - view        : 包含宗门 innerRow(3张原位补牌)、大荒 outerRow(6张原位补牌) 与万宝坊市 auctionRow(3张) 明牌快照；
+ * - speedScale  : 透传当前 1x/2x 演出倍速给飞牌特效引擎；
+ * - tabCycleTick: 响应键盘 Tab 快捷键轮换仙市三页签的递增信号。
  */
 export interface MarketPanelProps {
   view: PlayerView;
   speedScale: 1 | 2;
+  tabCycleTick?: number;
   onAction: (action: GameAction) => void;
 }
 
-export const MarketPanel: React.FC<MarketPanelProps> = ({ view, speedScale, onAction }) => {
+export const MarketPanel: React.FC<MarketPanelProps> = ({
+  view,
+  speedScale,
+  tabCycleTick = 0,
+  onAction,
+}) => {
   const db = loadGameDatabase();
   const isEn = getLocale() === 'en-US';
   const bundle = getBundle();
   const self = view.players.find((p) => p.id === view.viewerId);
   const inInner = self ? db.mapById[self.nodeId]?.ring === 'inner' : true;
   const [activeTab, setActiveTab] = useState<'current' | 'other' | 'auction'>('current');
+
+  // 键盘 Tab 快捷键触发时按 current -> other -> auction 循环切换展示页签
+  useEffect(() => {
+    if (tabCycleTick <= 0) return;
+    setActiveTab((prev) =>
+      prev === 'current' ? 'other' : prev === 'other' ? 'auction' : 'current',
+    );
+  }, [tabCycleTick]);
 
   // 从引擎 legalActions 构建 O(1) 可购/可斩索引，避免前端重复算费
   const buyActionByInstance = new Map<string, GameAction>();
@@ -94,10 +115,10 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({ view, speedScale, onAc
       {/* 分支 1：内圈宗门 3 格过渡牌列（24 张买完不重洗，仅限身处 I-1..I-4 的修士使用灵力购入） */}
       {showingInner && (
         <div>
-          <div style={{ fontSize: '0.9em', color: '#a8b5ca', marginBottom: 6 }}>
+          <div style={{ fontSize: '0.88em', color: '#a8b5ca', marginBottom: 6 }}>
             {isEn
-              ? `Inner Sect Deck (${view.innerDeckCount} left)${!inInner ? ' · Outer Ring cannot buy' : ''}`
-              : `内圈宗门牌库（余 ${view.innerDeckCount} 张）${!inInner ? ' · 当前身处外圈不可购' : ''}`}
+              ? `Inner Sect Shop (${view.innerDeckCount} left)${!inInner ? ' · You are in Outer Ring (switch to Wilds Shop)' : ' · Spend Blue Qi to buy'}`
+              : `宗门过渡商店（余 ${view.innerDeckCount} 张）${!inInner ? ' · 你现在在外圈，请切回【外圈买牌·打怪】页签' : ' · 用蓝色灵力点击发光卡牌买进牌库'}`}
           </div>
           <div className="xx-market-grid">
             {view.innerRow.map((item) => {
@@ -123,10 +144,10 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({ view, speedScale, onAc
       {/* 分支 2：外圈大荒 6 格混合牌列（法术/法宝响应灵力购买并留意邻格夺宝风险；妖兽卡响应法力斩杀直接落袋灵石与转职战利品） */}
       {showingOuter && (
         <div>
-          <div style={{ fontSize: '0.9em', color: '#a8b5ca', marginBottom: 6 }}>
+          <div style={{ fontSize: '0.88em', color: '#a8b5ca', marginBottom: 6 }}>
             {isEn
-              ? `Outer Wilds (${view.outerDeckCount} left / ${view.outerDiscardCount} disc.)${inInner ? ' · Exit Sect first' : ''}`
-              : `外圈大荒牌库（余 ${view.outerDeckCount} / 弃 ${view.outerDiscardCount}）${inInner ? ' · 须出山后方可交互' : ''}`}
+              ? `Outer Wilds Shop (${view.outerDeckCount} left)${inInner ? ' · Step out of your Sect first to buy or fight!' : ' · Blue Qi = Buy Card | Purple Mana = Fight Red Monster'}`
+              : `外圈强牌与妖兽（余 ${view.outerDeckCount} 张）${inInner ? ' · 你现在在宗门内圈，走出山门就能买大牌和打妖兽啦！' : ' · 蓝灵力买好牌 ｜ 紫法力打红框妖兽拿升级材料'}`}
           </div>
           <div className="xx-market-grid">
             {view.outerRow.map((item) => {
@@ -166,13 +187,13 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({ view, speedScale, onAc
         </div>
       )}
 
-      {/* 分支 3：万宝坊市稀有拍品 3 格预览区（平时只读悬停检视，每 4 回合末宝船进港触发 AUCTION_SELECT 竞拍卷轴时开放选牌竞价） */}
+      {/* 分支 3：万宝坊市稀有拍品 3 格预览区（万宝楼船按 3-5-4 不规则节拍抵 O-3/O-8/O-12 时开拍置牌库顶） */}
       {activeTab === 'auction' && (
         <div>
-          <div style={{ fontSize: '0.9em', color: '#a8b5ca', marginBottom: 6 }}>
+          <div style={{ fontSize: '0.88em', color: '#a8b5ca', marginBottom: 6 }}>
             {isEn
-              ? `Auction Relics (${view.auctionDeckCount} left · Triggered at O-4/O-8/O-12, placed on Deck Top)`
-              : `万宝坊市稀有库（余 ${view.auctionDeckCount} 张 · 宝船抵 O-4/O-8/O-12 时开拍置牌库顶）`}
+              ? `Auction Preview (${view.auctionDeckCount} left · Opens when Boat hits Market space; won card goes to Deck Top!)`
+              : `拍卖神装预告（余 ${view.auctionDeckCount} 张 · 宝船开到坊市格时用金灵石竞拍，拍到直接放抽牌堆最上面！）`}
           </div>
           <div className="xx-market-grid">
             {view.auctionRow.map((item) => (

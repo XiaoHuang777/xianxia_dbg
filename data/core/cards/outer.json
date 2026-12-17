@@ -4,7 +4,7 @@
     "deckSource": "outer",
     "category": "spell",
     "isBasic": false,
-    "copies": 3,
+    "copies": 2,
     "costType": "qi",
     "cost": 3
   },
@@ -13,9 +13,31 @@
     "deckSource": "outer",
     "category": "spell",
     "isBasic": false,
-    "copies": 3,
+    "copies": 2,
     "costType": "qi",
     "cost": 3
+  },
+  {
+    "id": "out_xukong",
+    "deckSource": "outer",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 4,
+    "treasure": {
+      "kind": "resource",
+      "lifecycle": "once",
+      "activeTiming": "action",
+      "passiveQi": 1,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
   },
   {
     "id": "out_wuqi",

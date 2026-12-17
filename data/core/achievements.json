@@ -1,0 +1,219 @@
+[
+  {
+    "id": "ACH_PROLOGUE_CLEAR",
+    "category": "onboarding",
+    "nameZh": "初问大道",
+    "nameEn": "First Step on the Dao",
+    "descZh": "完成序章引导《初入仙门》4 回合试炼",
+    "descEn": "Complete the 4-turn Prologue Tutorial",
+    "rewardTitleId": "title_initiate",
+    "rewardCardBackId": "back_qingfeng"
+  },
+  {
+    "id": "ACH_TRIALS_ALL",
+    "category": "onboarding",
+    "nameZh": "破阵真传",
+    "nameEn": "Trial Master",
+    "descZh": "通关【问道试炼】全部 4 关残局破阵挑战",
+    "descEn": "Clear all 4 Puzzle Trials",
+    "rewardTitleId": "title_tactician",
+    "rewardAvatarFrameId": "frame_jade"
+  },
+  {
+    "id": "ACH_FIRST_ZHUJI",
+    "category": "cultivation",
+    "nameZh": "道基初成",
+    "nameEn": "Foundation Established",
+    "descZh": "在正式对局中首次跨入筑基期",
+    "descEn": "Reach Foundation Realm in a match",
+    "rewardTitleId": "title_zhuji"
+  },
+  {
+    "id": "ACH_FIRST_JIEDAN",
+    "category": "cultivation",
+    "nameZh": "金丹入腹",
+    "nameEn": "Golden Core Formed",
+    "descZh": "在正式对局中首次凝结金丹（跨入结丹期）",
+    "descEn": "Reach Core Formation Realm in a match",
+    "rewardTokenAuraId": "aura_gold"
+  },
+  {
+    "id": "ACH_WIN_ASCENSION",
+    "category": "victory",
+    "nameZh": "渡劫元婴",
+    "nameEn": "Nascent Soul Ascension",
+    "descZh": "渡过九天元婴雷劫达成【大道飞升】获胜",
+    "descEn": "Win a match via Nascent Soul Ascension",
+    "rewardTitleId": "title_yuanying",
+    "rewardCardBackId": "back_zixiao"
+  },
+  {
+    "id": "ACH_WIN_SURVIVOR",
+    "category": "victory",
+    "nameZh": "唯我独尊",
+    "nameEn": "Supreme Overlord",
+    "descZh": "击碎其余全部修士道基达成【唯我独尊】获胜",
+    "descEn": "Win a match as the Last Immortal Standing",
+    "rewardTitleId": "title_overlord",
+    "rewardTokenAuraId": "aura_crimson"
+  },
+  {
+    "id": "ACH_WIN_JIAN",
+    "category": "lineage",
+    "nameZh": "剑啸九天",
+    "nameEn": "Sword Sovereign",
+    "descZh": "使用【剑修】夺得一场对局胜利",
+    "descEn": "Win a match as Sword Lineage",
+    "rewardTitleId": "title_jian"
+  },
+  {
+    "id": "ACH_WIN_TI",
+    "category": "lineage",
+    "nameZh": "金刚不坏",
+    "nameEn": "Undying Vajra",
+    "descZh": "使用【体修】夺得一场对局胜利",
+    "descEn": "Win a match as Body Lineage",
+    "rewardTitleId": "title_ti"
+  },
+  {
+    "id": "ACH_WIN_DAN",
+    "category": "lineage",
+    "nameZh": "百草丹尊",
+    "nameEn": "Elixir Saint",
+    "descZh": "使用【丹修】夺得一场对局胜利",
+    "descEn": "Win a match as Alchemy Lineage",
+    "rewardCardBackId": "back_danxia"
+  },
+  {
+    "id": "ACH_WIN_MO",
+    "category": "lineage",
+    "nameZh": "魔吞日月",
+    "nameEn": "Archfiend Eclipse",
+    "descZh": "使用【魔修】夺得一场对局胜利",
+    "descEn": "Win a match as Demonic Lineage",
+    "rewardTokenAuraId": "aura_abyss"
+  },
+  {
+    "id": "ACH_WIN_ZHEN",
+    "category": "lineage",
+    "nameZh": "奇门算尽",
+    "nameEn": "Grand Diviner",
+    "descZh": "使用【阵符修】夺得一场对局胜利",
+    "descEn": "Win a match as Array Lineage",
+    "rewardAvatarFrameId": "frame_starlight"
+  },
+  {
+    "id": "ACH_WIN_QI",
+    "category": "lineage",
+    "nameZh": "万宝天工",
+    "nameEn": "Master Artificer",
+    "descZh": "使用【器修】夺得一场对局胜利",
+    "descEn": "Win a match as Artifact Lineage",
+    "rewardCardBackId": "back_xuanjin"
+  },
+  {
+    "id": "ACH_ALL_SIX_LINEAGES",
+    "category": "lineage",
+    "nameZh": "六脉证道",
+    "nameEn": "Six Paths Perfected",
+    "descZh": "使用全部六大修仙流派各赢得至少 1 场胜利",
+    "descEn": "Win at least 1 match with all 6 Lineages",
+    "rewardTitleId": "title_sixpaths",
+    "rewardAvatarFrameId": "frame_emperor"
+  },
+  {
+    "id": "ACH_FIRST_SNATCH",
+    "category": "combat",
+    "nameZh": "虎口夺食",
+    "nameEn": "Snatch from the Jaws",
+    "descZh": "在场外“跳过下回合杀人夺宝”中获胜并截胡重宝",
+    "descEn": "Win a cross-turn Snatch duel and seize a card"
+  },
+  {
+    "id": "ACH_BANDIT_THREE",
+    "category": "combat",
+    "nameZh": "大荒悍匪",
+    "nameEn": "Wilds Marauder",
+    "descZh": "单局内累计成功截胡夺宝 3 次",
+    "descEn": "Win 3 Snatch duels in a single match",
+    "rewardTitleId": "title_marauder"
+  },
+  {
+    "id": "ACH_TOKEN_ESCAPE",
+    "category": "combat",
+    "nameZh": "金蝉脱壳",
+    "nameEn": "Cicada Shedding",
+    "descZh": "捏碎【宗门遁令】成功化解一场外圈袭击或夺宝",
+    "descEn": "Successfully escape combat using a Sect Escape Token"
+  },
+  {
+    "id": "ACH_SPEED_ASCEND",
+    "category": "challenge",
+    "nameZh": "极速证道",
+    "nameEn": "Lightning Ascension",
+    "descZh": "在 13 轮及以内渡过元婴雷劫获胜",
+    "descEn": "Win via Nascent Ascension within 13 rounds",
+    "rewardTitleId": "title_swift"
+  },
+  {
+    "id": "ACH_MINIMAL_DECK",
+    "category": "challenge",
+    "nameZh": "大道至简",
+    "nameEn": "Purest Essence",
+    "descZh": "获胜终局时个人总牌数（手牌+牌库+弃牌+法宝）不超过 7 张",
+    "descEn": "Win a match with 7 or fewer total cards owned",
+    "rewardCardBackId": "back_ink"
+  },
+  {
+    "id": "ACH_NAKED_TRIBULATION",
+    "category": "challenge",
+    "nameZh": "身外无物",
+    "nameEn": "Unburdened Soul",
+    "descZh": "面前 0 件留场法宝且未献祭任何法宝硬抗渡过元婴雷劫",
+    "descEn": "Pass Nascent Tribulation with 0 Treasures equipped or sacrificed",
+    "rewardTokenAuraId": "aura_jade"
+  },
+  {
+    "id": "ACH_WEALTHY_IMMORTAL",
+    "category": "economy",
+    "nameZh": "富甲仙城",
+    "nameEn": "Tycoon of the Skies",
+    "descZh": "获胜终局时手握至少 10 枚永久灵石",
+    "descEn": "Finish a winning match holding 10 or more Stones"
+  },
+  {
+    "id": "ACH_HARD_CLEAR",
+    "category": "difficulty",
+    "nameZh": "大荒魁首",
+    "nameEn": "Conqueror of the Wilds",
+    "descZh": "在【大荒争锋（困难）】或更高难度下赢得对局",
+    "descEn": "Win a match on Hard or Tribulation difficulty",
+    "rewardAvatarFrameId": "frame_thunder"
+  },
+  {
+    "id": "ACH_TRIBULATION_TIER_3",
+    "category": "difficulty",
+    "nameZh": "逆天改命",
+    "nameEn": "Defier of Heaven",
+    "descZh": "通关【九天劫数】第 3 阶或更高进阶挑战",
+    "descEn": "Clear Tribulation Tier 3 or higher",
+    "rewardTitleId": "title_defier"
+  },
+  {
+    "id": "ACH_COMPENDIUM_60",
+    "category": "collection",
+    "nameZh": "博览群经",
+    "nameEn": "Scripture Scholar",
+    "descZh": "在《万象藏经阁》中累计识破点亮 30 种不同卡牌",
+    "descEn": "Discover 30 distinct cards in the Compendium"
+  },
+  {
+    "id": "ACH_RANK_ZHUJI",
+    "category": "ranked",
+    "nameZh": "论道真人",
+    "nameEn": "Ranked True Immortal",
+    "descZh": "在【论道天梯】晋升至【筑基真人】或更高段位",
+    "descEn": "Reach Foundation True Immortal tier in Ranked Matchmaking",
+    "rewardAvatarFrameId": "frame_celestial"
+  }
+]

@@ -10,6 +10,27 @@
 // 4. 败者结算（COMBAT_DEFEAT_CHOICE）：夺宝战败仅交出刚买的那张卡；主动攻击战败则由败者二选一：
 //    -【破财免灾】：向胜者交出 2 灵石（或等值灵草）退避至外圈空安全格，道基无损；
 //    -【重伤跌境】：拒绝或无力破财时跌落 1 小阶（大境初阶保底不跌破大境，若已带重伤印记再遭重创则道基崩毁淘汰），并由胜者挑选战利品。
+//
+// v0.3.0 五大战斗与夺宝博弈深化契约（对应开发者拍板的全部战斗改动项）：
+// 1. 【宗门遁令】开战前突围拦截（initiateCombatOrTokenWindow -> resolveEscapeTokenDecision）：
+//    - 无论遭遇外圈邻格主动挑战（`active_attack`）还是买牌后被跳过下回合杀人夺宝（`snatch`），只要防守方 `escapeTokens >= 1`，
+//      必先挂起 `COMBAT_TOKEN_ESCAPE` 询问防守方是否捏碎 1 枚遁令突围；
+//    - 选择捏碎遁令时消耗 1 枚遁令并投掷 `1D6`：若点数 `>= 3`（66.7% 概率），或防守方场上装有《虚空挪移令》（`out_xukong`，100% 必成），
+//      当场化解本次战斗并将防守方挪移至相邻外圈无人安全格（若为夺宝战，原买家新购卡牌安然落入其个人弃牌堆，而抢夺者已付出的 `skipNextTurn` 惩罚不予退还！）；
+//    - 若投出 `1` 或 `2` 突围受阻，或防守方选择保留遁令迎战，则立即转入 `startPvpCombat` 翻开双方暗藏法宝并投出初始 2D6。
+// 2. 【暗藏纳戒】开战亮剑（Concealed Combat Treasures）：
+//    - 平时纯战斗攻防法宝装备入槽时 `revealed = false`（对手视角仅见 `'hidden_treasure'`），增加外圈敢不敢开抢的心理博弈；
+//    - 一旦正式进入 `startPvpCombat`，攻守双方所有在场法宝立刻翻转 `revealed = true` 明牌公示，确保后续战力明细核算公开透明。
+// 3. 【五维战力拆解同源接口】（computeCombatPowerBreakdown）：
+//    - 将单方总战力精确拆解为 `{ lineageBase, realmBonus, diceSum, treasurePassive, specialMod, reactionBonus, total }`，
+//      引擎胜负裁定与前端决斗卷轴 UI 共用此唯一纯函数，彻底消除体修防守+1、护道期防守-1、多宝天君法宝数加成或毒蛊+2 的漏算歧义。
+// 4. 【破财逃脱中断元婴护道铁律】：
+//    - 处于 `tribulationPending === true` 的结丹后期护道修士，只要因【宗门遁令突围】、【战败破财消灾（pay_escape）】、【宗门护身玉牌逃脱（in_yupai）】
+//      或【重伤跌境退回宗门（heavy_injury）】发生位移或跌境，其 `tribulationPending` 立即置为 `false` 并退还 `+1` 株保底灵草！
+//    - 全游戏唯独万宝镇教至宝【东皇残钟（auc_donghuang）】的原地无损免罚分支不产生位移、不中断元婴护道！
+// 5. 【道首悬赏】（天道落后追赶机制）：
+//    - 在 `concludePvpCombat` 中，当低境界修士战胜小阶高于自己的领先者（`loser.realmIndex > winner.realmIndex`）时，
+//      胜者额外获颁天道悬赏 `+Math.min(3, loser.realmIndex - winner.realmIndex)` 枚公共堆灵石，鼓励中游联合阻击领跑道首！
 
 import { loadGameDatabase } from '../../data/loader';
 import type { GameAction } from '../../shared/actions';
@@ -134,6 +155,120 @@ function applyBumieDiceFloor(player: PlayerFullState, dice: [number, number]): [
  *   使得攻守双方在反应窗口均能看着公开透明的桌面骰面理性计算是否需要交出爆发法宝，体现“高确定性博弈、低盲赌运气”；
  * - 反应顺序固定为攻方先行动（stage='attacker_react'），攻方点选 pass 后再轮到守方后手反制（stage='defender_react'）。
  */
+/**
+ * 发起主动决斗或夺宝决斗前的【宗门遁令】突围拦截器（v0.3.0 令牌机制）：
+ * - 若防守方当前持有 >=1 枚宗门遁令，先挂起 COMBAT_TOKEN_ESCAPE 询问防守方是否捏碎遁令突围；
+ * - 若防守方无遁令（escapeTokens === 0），直接调用 startPvpCombat 翻开暗藏法宝并投出双方 2D6 开战。
+ */
+export function initiateCombatOrTokenWindow(
+  state: FullGameState,
+  kind: 'active_attack' | 'snatch',
+  attacker: PlayerFullState,
+  defender: PlayerFullState,
+  snatchCard: CardInstance | null,
+  rng: SeededRng,
+  events: GameEvent[],
+): void {
+  if (defender.escapeTokens >= 1) {
+    state.tokenEscapeWindow = {
+      kind,
+      attackerId: attacker.id,
+      defenderId: defender.id,
+      snatchCard,
+    };
+    state.phase = 'COMBAT_TOKEN_ESCAPE';
+    return;
+  }
+  startPvpCombat(state, kind, attacker, defender, snatchCard, rng, events);
+}
+
+/**
+ * 结算防守方在 COMBAT_TOKEN_ESCAPE 阶段的宗门遁令使用决策：
+ * - useToken=false：保留遁令不捏碎，立即进入正式 2D6 决斗反应；
+ * - useToken=true ：消耗 1 枚遁令；若场上装有《虚空挪移令》(out_xukong) 则 100% 必逃（视为掷出 6），否则掷 1D6 >= 3 (66.7%) 成功：
+ *   - 突围成功：本场战斗直接取消！夺宝战原买家保住新卡（夺宝者依然背负跳过下回合）；遭遇战防守方免战退往相邻 1 格（优先选无人相邻外圈格），
+ *     且若防守方正处于元婴护道期，离阵逃脱同样中断元婴护道并退还 1 株灵草；
+ *   - 突围失败（掷出 1~2）：遁令消耗，正常进入 2D6 决斗反应。
+ */
+export function resolveEscapeTokenDecision(
+  state: FullGameState,
+  defender: PlayerFullState,
+  useToken: boolean,
+  rng: SeededRng,
+  events: GameEvent[],
+): void {
+  const win = state.tokenEscapeWindow;
+  if (!win || win.defenderId !== defender.id) {
+    throw new Error('当前不存在归属该玩家的宗门遁令响应窗口');
+  }
+  const attacker = state.players.find((p) => p.id === win.attackerId)!;
+  state.tokenEscapeWindow = null;
+
+  if (!useToken) {
+    startPvpCombat(state, win.kind, attacker, defender, win.snatchCard, rng, events);
+    return;
+  }
+
+  if (defender.escapeTokens < 1) {
+    throw new Error('宗门遁令数量不足');
+  }
+  defender.escapeTokens = 0;
+
+  const guaranteed = defender.treasures.some((t) => t.cardId === 'out_xukong');
+  const roll = guaranteed ? 6 : rng.rollD6();
+  const succeeded = guaranteed || roll >= 3;
+
+  events.push({
+    type: 'ESCAPE_TOKEN_USED',
+    playerId: defender.id,
+    attackerId: attacker.id,
+    kind: win.kind,
+    roll,
+    guaranteed,
+    succeeded,
+  });
+
+  if (!succeeded) {
+    startPvpCombat(state, win.kind, attacker, defender, win.snatchCard, rng, events);
+    return;
+  }
+
+  // 突围成功：化解本场战斗
+  if (win.kind === 'snatch') {
+    if (win.snatchCard) {
+      defender.discard.push(win.snatchCard);
+    }
+    state.phase = 'TURN_ACTION';
+    return;
+  }
+
+  // 主动攻击突围成功：退往相邻外圈 1 格（优先无人占据的相邻外圈格），若处于元婴护道期则中断护道退 1 草
+  const db = loadGameDatabase();
+  const outerNeighbors = db.mapById[defender.nodeId].neighbors.filter(
+    (nid) => db.mapById[nid]?.ring === 'outer',
+  );
+  const occupied = new Set(state.players.filter((p) => p.alive).map((p) => p.nodeId));
+  const destId =
+    outerNeighbors.find((nid) => !occupied.has(nid)) ?? outerNeighbors[0] ?? defender.nodeId;
+  const fromId = defender.nodeId;
+  defender.nodeId = destId;
+
+  if (defender.tribulationPending) {
+    defender.tribulationPending = false;
+    defender.herbs += 1;
+  }
+
+  events.push({
+    type: 'PLAYER_MOVED',
+    playerId: defender.id,
+    fromNodeId: fromId,
+    toNodeId: destId,
+    path: fromId === destId ? [fromId] : [fromId, destId],
+    isTeleport: true,
+  });
+  state.phase = 'TURN_ACTION';
+}
+
 export function startPvpCombat(
   state: FullGameState,
   kind: 'active_attack' | 'snatch',
@@ -143,6 +278,10 @@ export function startPvpCombat(
   rng: SeededRng,
   events: GameEvent[],
 ): void {
+  // 开战亮剑：双方纳戒中暗藏的战斗法宝在正式交锋瞬间全部翻开公开（revealed = true），供决斗面板透明核算五维战力明细
+  for (const eq of attacker.treasures) eq.revealed = true;
+  for (const eq of defender.treasures) eq.revealed = true;
+
   const atkDice = applyBumieDiceFloor(attacker, rng.roll2D6());
   const defDice = applyBumieDiceFloor(defender, rng.roll2D6());
 
@@ -180,6 +319,76 @@ export function startPvpCombat(
  * 总战力 = 功法面板战力 + 当前双骰点数和 + 境界刻度(0..8) + 留场法宝常驻攻防 + 流派攻防修正 + 已激发反应加值。
  * 数据样例：筑基初期(+3) Lv2 体修(战4, 防守额外+1) 掷出 [3,5]=8，留场青钢飞剑(+1) -> 防守总战力 = 4+8+3+1+1 = 17。
  */
+/** 决斗单方五维战力拆解结构（供规则判定与前端决斗面板透明公式条共用，杜绝 UI 漏算） */
+export interface CombatPowerBreakdown {
+  lineageBase: number;
+  realmBonus: number;
+  diceSum: number;
+  treasurePassive: number;
+  specialMod: number;
+  reactionBonus: number;
+  total: number;
+}
+
+export type CombatInspectPlayer = Pick<
+  PlayerFullState,
+  | 'id'
+  | 'lineageId'
+  | 'lineageLevel'
+  | 'lineageBranch'
+  | 'realmIndex'
+  | 'treasures'
+  | 'tribulationPending'
+  | 'poisonedBy'
+>;
+
+/** 计算战斗单方的五维战力明细拆解（兼容权威完整状态与前端脱敏投影状态） */
+export function computeCombatPowerBreakdown(
+  player: CombatInspectPlayer,
+  opponent: CombatInspectPlayer,
+  dice: [number, number],
+  isDefender: boolean,
+  reactionBonus: number,
+): CombatPowerBreakdown {
+  const db = loadGameDatabase();
+  const tier = getPlayerLineageTier(player);
+  const realmBonus = db.realms[player.realmIndex].pvpBonus;
+
+  let treasurePassive = 0;
+  for (const eq of player.treasures) {
+    const t = db.cardById[eq.cardId]?.treasure;
+    if (!t) continue;
+    treasurePassive += t.passiveCombat;
+    if (isDefender) {
+      treasurePassive += t.passiveDefense;
+    }
+  }
+
+  let specialMod = 0;
+  if (isDefender && player.lineageId === 'ti') specialMod += 1;
+  if (isDefender && player.tribulationPending) specialMod -= 1;
+  if (player.lineageId === 'qi' && player.lineageLevel === 3 && player.lineageBranch === 'A') {
+    specialMod += player.treasures.length;
+  }
+  if (!isDefender && opponent.poisonedBy === player.id) {
+    specialMod += 2;
+  }
+
+  const diceSum = dice[0] + dice[1];
+  const total =
+    tier.combat + realmBonus + diceSum + treasurePassive + specialMod + reactionBonus;
+
+  return {
+    lineageBase: tier.combat,
+    realmBonus,
+    diceSum,
+    treasurePassive,
+    specialMod,
+    reactionBonus,
+    total,
+  };
+}
+
 export function computeCombatSidePower(
   player: PlayerFullState,
   opponent: PlayerFullState,
@@ -187,51 +396,7 @@ export function computeCombatSidePower(
   isDefender: boolean,
   reactionBonus: number,
 ): number {
-  const db = loadGameDatabase();
-  const tier = getPlayerLineageTier(player);
-  const realmBonus = db.realms[player.realmIndex].pvpBonus;
-
-  // 留场常驻战斗法宝面板统计：
-  // - passiveCombat 对攻守双方均生效（如青钢飞剑 +1、赤霄灵剑 +2、番天古印 +3）；
-  // - passiveDefense 仅在当前玩家作为防守方（isDefender === true）时额外叠加（如玄龟镇海盾防守额外 +2）。
-  // 注意：已在反应阶段主动弃置或放逐的战斗法宝已从 player.treasures 移除，其保留面板与爆发值统一记在入参 reactionBonus 中。
-  let passiveTreasureBonus = 0;
-  for (const eq of player.treasures) {
-    const t = db.cardById[eq.cardId].treasure;
-    if (!t) continue;
-    passiveTreasureBonus += t.passiveCombat;
-    if (isDefender) {
-      passiveTreasureBonus += t.passiveDefense;
-    }
-  }
-
-  let lineageExtra = 0;
-  // 体修被动：作为防守方时战力 +1
-  if (isDefender && player.lineageId === 'ti') {
-    lineageExtra += 1;
-  }
-  // 元婴护道期惩罚：防守战力 -1
-  if (isDefender && player.tribulationPending) {
-    lineageExtra -= 1;
-  }
-  // 多宝天君（器修 Lv3-A）：每件常驻法宝 +1 战力
-  if (player.lineageId === 'qi' && player.lineageLevel === 3 && player.lineageBranch === 'A') {
-    lineageExtra += player.treasures.length;
-  }
-  // 毒蛊药王（丹修 Lv3-B）：主动进攻被自己挂毒的目标时战力 +2
-  if (!isDefender && opponent.poisonedBy === player.id) {
-    lineageExtra += 2;
-  }
-
-  return (
-    tier.combat +
-    dice[0] +
-    dice[1] +
-    realmBonus +
-    passiveTreasureBonus +
-    lineageExtra +
-    reactionBonus
-  );
+  return computeCombatPowerBreakdown(player, opponent, dice, isDefender, reactionBonus).total;
 }
 
 /**
@@ -547,6 +712,18 @@ function concludePvpCombat(state: FullGameState, events: GameEvent[]): void {
     winner.stones += 1;
   }
 
+  // 【天道追赶·道首悬赏】：以弱胜强击败小阶境界高于自己的领跑修士时，额外从公共堆获得 min(3, 境界差) 枚悬赏灵石！
+  if (loser.realmIndex > winner.realmIndex) {
+    const bounty = Math.min(3, loser.realmIndex - winner.realmIndex);
+    winner.stones += bounty;
+    events.push({
+      type: 'RESOURCE_CHANGED',
+      playerId: winner.id,
+      stonesDelta: bounty,
+      reason: 'underdog_bounty',
+    });
+  }
+
   const snatchSucceeded = combat.kind === 'snatch' && attackerWon;
   events.push({
     type: 'COMBAT_CONCLUDED',
@@ -594,8 +771,8 @@ function concludePvpCombat(state: FullGameState, events: GameEvent[]): void {
  * 4. 最后若胜者为诛仙剑狂（剑修 Lv3-A），额外追加 +1 敲诈灵石归胜者。
  */
 export function computeEscapeStoneCost(
-  loser: PlayerFullState,
-  winner: PlayerFullState,
+  loser: Pick<PlayerFullState, 'realmIndex' | 'lineageId' | 'lineageLevel' | 'lineageBranch' | 'treasures'>,
+  winner: Pick<PlayerFullState, 'lineageId' | 'lineageLevel' | 'lineageBranch'>,
 ): number {
   const db = loadGameDatabase();
   let cost = db.realms[loser.realmIndex].escapeCost;
@@ -604,7 +781,7 @@ export function computeEscapeStoneCost(
     cost -= 1;
   }
   for (const eq of loser.treasures) {
-    cost -= db.cardById[eq.cardId].treasure?.passiveEscapeDiscount ?? 0;
+    cost -= db.cardById[eq.cardId]?.treasure?.passiveEscapeDiscount ?? 0;
   }
   cost = Math.max(1, cost);
 
@@ -706,6 +883,11 @@ export function applyDefeatChoice(
     state.banishedCards.push({ instanceId: eq.instanceId, cardId: eq.cardId });
     if (eq.cardId === 'in_yupai' && action.targetOuterNodeId) {
       loser.nodeId = action.targetOuterNodeId;
+      // 护身玉牌传送逃离原地（非东皇残钟原地镇守）：若正处于元婴护道期，离阵逃跑同样中断护道并退还 1 株灵草
+      if (loser.tribulationPending) {
+        loser.tribulationPending = false;
+        loser.herbs += 1;
+      }
     }
     events.push({
       type: 'PLAYER_DEFEAT_ESCAPED',
@@ -726,6 +908,11 @@ export function applyDefeatChoice(
     loser.stones -= cost;
     winner.stones += cost;
     loser.nodeId = action.targetOuterNodeId;
+    // v0.3.0 核心修正：破财逃脱移往外圈空格同样导致离开渡劫阵眼，立即中断元婴护道并退还 1 株保底灵草！
+    if (loser.tribulationPending) {
+      loser.tribulationPending = false;
+      loser.herbs += 1;
+    }
     events.push({
       type: 'PLAYER_DEFEAT_ESCAPED',
       playerId: loser.id,
@@ -780,11 +967,11 @@ export function applyDefeatChoice(
     return;
   }
 
-  // 若败者经本次重伤扣血后尚未出局（daoBase >= 1），将其传送回所选内圈宗门格（I-1..I-4）并清零内圈连续停留计数，
-  // 赋予其至多 2 回合的安全闭关重整窗口。
+  // 若败者经本次重伤扣血后尚未出局（daoBase >= 1），将其传送回所选内圈宗门格（I-1..I-4）、清零停留计数并自动补满 1 枚宗门遁令！
   const innerTarget = action.targetInnerNodeId ?? 'I-1';
   loser.nodeId = innerTarget;
   loser.innerStayTurns = 0;
+  loser.escapeTokens = 1;
 
   events.push({
     type: 'PLAYER_DEFEAT_ESCAPED',

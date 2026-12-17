@@ -4,7 +4,7 @@
     "deckSource": "inner",
     "category": "spell",
     "isBasic": false,
-    "copies": 3,
+    "copies": 2,
     "costType": "qi",
     "cost": 2
   },
@@ -22,12 +22,21 @@
     "deckSource": "inner",
     "category": "spell",
     "isBasic": false,
-    "copies": 3,
+    "copies": 2,
     "costType": "qi",
     "cost": 2
   },
   {
     "id": "in_zhoutian",
+    "deckSource": "inner",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 3
+  },
+  {
+    "id": "in_jinchan",
     "deckSource": "inner",
     "category": "spell",
     "isBasic": false,

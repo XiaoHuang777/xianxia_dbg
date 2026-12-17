@@ -157,6 +157,10 @@ export function activateRegisteredTreasure(
   }
   const [equipped] = player.treasures.splice(idx, 1);
   const cfg = db.cardById[equipped.cardId];
+  if (!player.turnFlags.activatedTreasureIds) {
+    player.turnFlags.activatedTreasureIds = [];
+  }
+  player.turnFlags.activatedTreasureIds.push(equipped.instanceId);
 
   const handler = treasureRegistry.get(equipped.cardId);
   if (handler) {

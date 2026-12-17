@@ -10,6 +10,11 @@
 // 单包体积稳定在 4KB ~ 14KB 之间（远低于 Steam Networking Messages 单帧上限），跨国节点延迟抖动下亦零乱序丢帧；
 // 当 Electron 宿主检测到玩家未启动 Steam 客户端时，主菜单自动置灰线上 SDR 入口并保留本地 DevWs 局域网联机能力。
 // 权限校验：客机收到的任何非当前 hostSteamId 伪造下发的 SYNC 报文均会被直接丢弃，防止恶意节点投毒篡改牌桌视图。
+//
+// v0.3.0 联机防烧绳计时与仙侠快捷传音扩展（SdrPacket 协议对齐）：
+// - 本传输层在创建或迁移接管权威 RoomController 时默认开启 `enableRopeTimer: true`（75s 主回合 / 15s 跨玩家中断），
+//   并由每秒触发一次的 `watchdogTimer` 同时驱动 `checkDisconnectTimeouts()` 与 `checkTurnTimeout()`，确保全球匹配局永不因挂机僵死；
+// - 玩家点击顶栏 `💬` 发送快捷传音时，客机走 `QUICK_CHAT` SDR 包单播至房主，由房主权威端执行每席 3 秒防刷屏限流后再随帧广播气泡。
 
 import type { CreateGameSeatInput } from '../engine';
 import type { GameAction } from '../shared/actions';
@@ -29,6 +34,7 @@ import { RoomController } from './room-controller';
  */
 type SdrPacket =
   | { type: 'ACTION'; fromPlayerId: string; action: GameAction }
+  | { type: 'QUICK_CHAT'; fromPlayerId: string; emoteId: string }
   | { type: 'SYNC'; envelope: StateSyncEnvelope };
 
 export class SteamSdrTransport implements GameTransport {
@@ -40,6 +46,7 @@ export class SteamSdrTransport implements GameTransport {
   private hostRoom: RoomController | null = null;
   private latestCheckpoint: MigrationCheckpoint | null = null;
   private unsubSdr: (() => void) | null = null;
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
 
   private syncListeners = new Set<(env: StateSyncEnvelope) => void>();
   private statusListeners = new Set<(st: TransportConnectionStatus) => void>();
@@ -67,6 +74,8 @@ export class SteamSdrTransport implements GameTransport {
       const pkt = JSON.parse(raw) as SdrPacket;
       if (pkt.type === 'ACTION' && this.hostRoom && this.hostSteamId === this.localSteamId) {
         this.hostRoom.handlePlayerAction(fromPeerId, pkt.action);
+      } else if (pkt.type === 'QUICK_CHAT' && this.hostRoom && this.hostSteamId === this.localSteamId) {
+        this.hostRoom.handleQuickChat(fromPeerId, pkt.emoteId);
       } else if (pkt.type === 'SYNC') {
         if (pkt.envelope.checkpoint) {
           this.latestCheckpoint = pkt.envelope.checkpoint;
@@ -89,6 +98,7 @@ export class SteamSdrTransport implements GameTransport {
         {
           hostPlayerId: this.localSteamId,
           autoStepAiDelayMs: 420,
+          enableRopeTimer: true,
           onDeliverSync: (recipientId, envelope) => {
             if (recipientId === this.localSteamId) {
               this.latestCheckpoint = envelope.checkpoint ?? null;
@@ -101,7 +111,16 @@ export class SteamSdrTransport implements GameTransport {
           },
         },
       );
+      this.startWatchdog();
     }
+  }
+
+  private startWatchdog(): void {
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer);
+    this.watchdogTimer = setInterval(() => {
+      this.hostRoom?.checkDisconnectTimeouts();
+      this.hostRoom?.checkTurnTimeout();
+    }, 1000);
   }
 
   /** 当收到 Steam Lobby 房主断线通知时，由顺位第一的存活客机解封检查点接管房间 */
@@ -117,6 +136,7 @@ export class SteamSdrTransport implements GameTransport {
     this.hostSteamId = this.localSteamId;
     this.hostRoom = RoomController.fromMigration(this.latestCheckpoint, previousHostId, {
       autoStepAiDelayMs: 420,
+      enableRopeTimer: true,
       onDeliverSync: (recipientId, envelope) => {
         if (recipientId === this.localSteamId) {
           this.latestCheckpoint = envelope.checkpoint ?? null;
@@ -128,6 +148,7 @@ export class SteamSdrTransport implements GameTransport {
         }
       },
     });
+    this.startWatchdog();
     this.setStatus('connected');
   }
 
@@ -153,6 +174,16 @@ export class SteamSdrTransport implements GameTransport {
     await window.xianxiaBridge?.sdrSend(this.hostSteamId, JSON.stringify(pkt));
   }
 
+  /** 发送局内仙侠快捷传音气泡 */
+  async sendQuickChat(emoteId: string): Promise<void> {
+    if (this.hostRoom && this.hostSteamId === this.localSteamId) {
+      this.hostRoom.handleQuickChat(this.localSteamId, emoteId);
+      return;
+    }
+    const pkt: SdrPacket = { type: 'QUICK_CHAT', fromPlayerId: this.localSteamId, emoteId };
+    await window.xianxiaBridge?.sdrSend(this.hostSteamId, JSON.stringify(pkt));
+  }
+
   /** 注册权威帧同步监听器（返回解绑闭包供 React useEffect 卸载时清理） */
   onSync(listener: (envelope: StateSyncEnvelope) => void): () => void {
     this.syncListeners.add(listener);
@@ -171,6 +202,10 @@ export class SteamSdrTransport implements GameTransport {
 
   /** 断开并离开当前 Steam Lobby：注销 IPC 消息钩子、释放房主定时器并通知 Steamworks 退出大厅 */
   disconnect(): void {
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
     this.unsubSdr?.();
     this.unsubSdr = null;
     this.hostRoom?.dispose();

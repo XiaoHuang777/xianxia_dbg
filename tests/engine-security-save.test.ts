@@ -6,6 +6,11 @@
 // 覆盖的两类高频作弊攻击面：
 // 1. 被动抓包透视攻击：拦截 WebSocket / SDR 下行 JSON 企图偷看对手手牌有什么反应卡（如是否握有《护体剑盾》）或自己牌库顶下一张是什么；
 // 2. 事件流侧信道泄漏：对手抽牌时广播的 CARDS_DRAWN 事件在发往旁观者前必须由 projectEventsForViewer 抹除具体卡牌列表，仅保留抽牌张数。
+// 3. v0.3.0 暗藏纳戒防抓包验证：当 p1 装备纯战斗法宝（如子母追魂雷 `out_zhuihunlei#1`）且尚未开战亮剑时，
+//    投影给对手 p2 的 `PlayerView` JSON 全文中既不能出现 `"out_zhuihunlei"` 卡牌 ID，也不能出现 `"out_zhuihunlei#1"` 原始实例 ID，
+//    必须被彻底替换为 `{ cardId: "hidden_treasure", instanceId: "concealed_p1_0" }`，直至进入决斗或渡劫后方对全桌揭晓；
+// 4. 存档幂等往返数据样例：`serializeState(s0)` -> JSON 字符串 -> `deserializeState(raw)` -> 连续执行相同动作链 `a1..ak`，
+//    断言恢复态与未中断原态的 `rngState`、双方 2D6 掷骰元组及牌库顶抽牌序列 100% 逐位全等，杜绝单机读档刷骰（Save-Scumming）。
 
 import { describe, expect, it } from 'vitest';
 import {
@@ -31,21 +36,42 @@ describe('规则 9：projectPlayerView 暗手牌与未翻牌库防客机抓包�
       ],
     });
 
-    // p1 完成首回合行动并结束，触发 p2 回合初抽满 5 张暗手牌（并产出含 p2 暗牌的权威 CARDS_DRAWN 事件）
-    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-2')!;
+    // p1 完成首回合原地闭关行动并结束，触发 p2 回合初抽满 5 张暗手牌，并给 p2 装备 1 件暗藏纳戒战斗法宝（revealed: false）
+    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-1')!;
     state = applyAction(state, m1).nextState;
     const endRes = applyAction(state, { type: 'END_TURN', playerId: 'p1' });
     state = endRes.nextState;
+    state = {
+      ...state,
+      players: state.players.map((p) =>
+        p.id === 'p2'
+          ? {
+              ...p,
+              treasures: [
+                {
+                  instanceId: 'secret_thunder#99',
+                  cardId: 'out_zhuihunlei',
+                  usedThisTurn: false,
+                  revealed: false,
+                },
+              ],
+            }
+          : p,
+      ),
+    };
 
     expect(state.players[1].hand).toHaveLength(5);
 
-    // 以 p1 视角投影状态与事件流
+    // 以 p1 视角投影状态与事件流：不仅看不到 p2 手牌，且 p2 暗藏纳戒的追魂雷在 JSON 中被彻底掩码为 hidden_treasure！
     const p1View = projectPlayerView(state, 'p1', 12);
     const p1ViewJson = JSON.stringify(p1View);
 
     expect(p1View.players[1].hand).toBeNull();
     expect(p1View.players[1].handCount).toBe(5);
     expect(p1View.players[1].deckCardCounts).toBeNull();
+    expect(p1View.players[1].treasures[0].cardId).toBe('hidden_treasure');
+    expect(p1ViewJson.includes('secret_thunder#99')).toBe(false);
+    expect(projectPlayerView(state, 'p2', 12).players[1].treasures[0].cardId).toBe('out_zhuihunlei');
 
     // 收集所有绝对不该出现在 p1 网络同步包中的机密卡牌实例 ID：
     // 包含对手 p2 已抽到手中的 5 张暗手牌、全体修士尚未翻开的个人抽牌堆，以及三大中央暗牌堆（内圈/外圈/坊市）。

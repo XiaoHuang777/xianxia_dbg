@@ -3,6 +3,11 @@
 // 美术师只需按 public/assets/README.md 命名规范将 .webp 立绘或 .ogg 音效放入对应目录，
 // 本模块即通过构建/启动期注入的 __ASSET_FILES__ 哈希集合以 O(1) 时间返回可用 URL；
 // 若文件尚未放入，直接返回 null 触发 UI 与音频层的国风程序化矢量纹章/古琴合成音回退，全程零 404 控制台错误！
+//
+// 构建期清单注入机制说明（配合 vite.config.ts）：
+// - Vite 启动或打包时递归扫描 `public/assets/` 目录生成相对路径字符串数组并注入全局常量 `__ASSET_FILES__`；
+// - 在 Vitest 纯 Node 单元测试环境下 `__ASSET_FILES__` 为 `undefined`，下方初始化自动退化为空集合 `new Set()`，
+//   所有探测函数恒定 O(1) 返回 `null`，确保规则引擎测试与无头环境完全不依赖文件系统或浏览器 Image 对象。
 
 import type { CardCategory, DeckSource, LineageId } from '../shared/types';
 
@@ -47,9 +52,11 @@ export function resolveLineageAvatarUrl(lineageId: LineageId): string | null {
   return probeAsset(`avatars/${lineageId}`, ['webp', 'png']);
 }
 
-/** 解析星图罗盘底层画卷背景或宝船图标 URL（对应 public/assets/board/<key>.webp|.png） */
-export function resolveBoardAssetUrl(key: 'compass_bg' | 'boat_token'): string | null {
-  return probeAsset(`board/${key}`, ['webp', 'png']);
+/** 解析星图罗盘底层画卷、主殿/牌桌仙山云海全屏背景或宝船图标 URL（对应 public/assets/board/<key>.webp|.png） */
+export function resolveBoardAssetUrl(
+  key: 'compass_bg' | 'boat_token' | 'hub_bg' | 'table_bg',
+): string | null {
+  return probeAsset(`board/${key}`, ['webp', 'png', 'jpg']);
 }
 
 /** 解析自定义真实音效或背景音乐 URL（对应 public/assets/audio/sfx/<key>.ogg 或 audio/bgm/<key>.ogg） */
@@ -78,59 +85,76 @@ export function getProceduralCardVisual(
   deckSource: DeckSource,
   category: CardCategory,
 ): ProceduralCardVisual {
+  // 0. 对手未翻开的暗藏纳戒战斗法宝与宗门遁令系专属纹章（统一采用明亮天青/紫晶玉石渐变，告别沉闷纯黑底）
+  if (cardId === 'hidden_treasure') {
+    return {
+      emblem: '❓',
+      rarityTierLabel: '暗藏纳戒',
+      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(168,85,247,0.52), rgba(59,33,96,0.92))',
+      accentHex: '#e9d5ff',
+    };
+  }
+  if (cardId === 'in_jinchan' || cardId === 'out_xukong') {
+    return {
+      emblem: '令牌',
+      rarityTierLabel: deckSource === 'outer' ? '虚空遁宝' : '宗门符令',
+      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(52,211,153,0.48), rgba(19,83,74,0.92))',
+      accentHex: '#6ee7b7',
+    };
+  }
   // 1. 优先识别六大流派专属本命卡与大荒妖兽卡
   if (cardId === 'sig_jian' || cardId.includes('jian') || cardId.includes('chixiao')) {
     return {
       emblem: '⚔',
       rarityTierLabel: deckSource === 'auction' ? '仙阶至宝' : '剑道秘传',
-      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(56,189,248,0.34), rgba(10,18,34,0.95))',
-      accentHex: '#38bdf8',
+      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(56,189,248,0.52), rgba(22,78,108,0.92))',
+      accentHex: '#7dd3fc',
     };
   }
   if (category === 'monster') {
     return {
       emblem: '🐉',
       rarityTierLabel: '大荒凶兽',
-      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(244,63,94,0.36), rgba(26,9,15,0.96))',
-      accentHex: '#fb7185',
+      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(251,113,133,0.48), rgba(92,28,48,0.92))',
+      accentHex: '#fda4af',
     };
   }
   if (deckSource === 'auction') {
     return {
       emblem: category === 'treasure' ? '🔔' : '📜',
       rarityTierLabel: '万宝仙珍',
-      artBgGradient: 'radial-gradient(circle at 50% 38%, rgba(245,158,11,0.42), rgba(28,18,7,0.96))',
-      accentHex: '#fbbf24',
+      artBgGradient: 'radial-gradient(circle at 50% 38%, rgba(251,191,36,0.55), rgba(102,64,18,0.92))',
+      accentHex: '#fde047',
     };
   }
   if (category === 'treasure') {
     return {
       emblem: '💠',
       rarityTierLabel: deckSource === 'outer' ? '古修灵宝' : '宗门法器',
-      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(217,119,6,0.32), rgba(22,17,10,0.95))',
-      accentHex: '#f59e0b',
+      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(245,158,11,0.46), rgba(88,56,20,0.92))',
+      accentHex: '#fcd34d',
     };
   }
   if (deckSource === 'outer') {
     return {
       emblem: '☯',
       rarityTierLabel: '大荒神通',
-      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(168,85,247,0.30), rgba(17,14,32,0.95))',
-      accentHex: '#c084fc',
+      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(192,132,252,0.46), rgba(66,40,104,0.92))',
+      accentHex: '#e9d5ff',
     };
   }
   if (deckSource === 'inner') {
     return {
       emblem: '✦',
       rarityTierLabel: '内门功法',
-      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(45,212,191,0.28), rgba(11,24,31,0.95))',
-      accentHex: '#2dd4bf',
+      artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(45,212,191,0.48), rgba(20,82,88,0.92))',
+      accentHex: '#5eead4',
     };
   }
   return {
     emblem: '气',
     rarityTierLabel: '吐纳筑基',
-    artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(148,163,184,0.22), rgba(13,18,28,0.95))',
-    accentHex: '#94a3b8',
+    artBgGradient: 'radial-gradient(circle at 50% 42%, rgba(125,211,252,0.42), rgba(27,77,94,0.92))',
+    accentHex: '#bae6fd',
   };
 }

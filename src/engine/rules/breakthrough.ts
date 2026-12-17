@@ -44,10 +44,14 @@ const BOTTLENECK_PILLS: PillDiscountSpec[] = [
  * 3. 再扣除当回已主动激发的《九窍蕴灵玉》折扣（jiuqiaoQiDiscount）及配套吞服的三大破境仙丹减免，最终灵力消耗保底 >= 1。
  */
 export function computeBreakthroughRequirement(
-  player: PlayerFullState,
+  player: Pick<
+    PlayerFullState,
+    'id' | 'realmIndex' | 'lineageId' | 'lineageLevel' | 'lineageBranch' | 'treasures' | 'turnFlags'
+  >,
   pillCardId?: string,
   excludingPillInSlot = false,
-): { reqQi: number; reqHerbs: number } {
+  state?: { players: ReadonlyArray<{ id: string; alive: boolean; realmIndex: number }> },
+): { reqQi: number; reqHerbs: number; trailblazerDiscount: number } {
   const db = loadGameDatabase();
   const realm = db.realms[player.realmIndex];
   let reqQi = realm.nextCostQi;
@@ -75,7 +79,20 @@ export function computeBreakthroughRequirement(
     );
     reqQi -= Math.min(3, activeTreasureCount);
   }
-  // 九窍蕴灵玉本回合已激发的冲关减费
+
+  // 【天道追赶·前人余韵】：场上每有 1 名存活修士的大境界高于当前玩家（练气0 < 筑基1 < 结丹2），冲关灵力自动 -1（至多 -2）
+  let trailblazerDiscount = 0;
+  if (state) {
+    const myMajor = Math.floor(player.realmIndex / 3);
+    const higherMajorCount = state.players.filter(
+      (o) => o.alive && o.id !== player.id && Math.floor(o.realmIndex / 3) > myMajor,
+    ).length;
+    trailblazerDiscount = Math.min(2, higherMajorCount);
+    reqQi -= trailblazerDiscount;
+  }
+
+  // 常驻被动减免保底保留 1 点灵力消耗，随后再叠加一次性法宝（九窍蕴灵玉）与破境仙丹抵扣
+  reqQi = Math.max(1, reqQi);
   reqQi -= player.turnFlags.jiuqiaoQiDiscount;
 
   // 仙丹减免叠加规则：仅当所选仙丹的 targetRealmIndex 与玩家当前瓶颈小阶（2/5/8）精确吻合时，
@@ -90,7 +107,7 @@ export function computeBreakthroughRequirement(
     }
   }
 
-  return { reqQi: Math.max(0, reqQi), reqHerbs: Math.max(0, reqHerbs) };
+  return { reqQi: Math.max(0, reqQi), reqHerbs: Math.max(0, reqHerbs), trailblazerDiscount };
 }
 
 /**
@@ -101,7 +118,10 @@ export function computeBreakthroughRequirement(
  * 2. 若玩家正处于练气后期(2)/筑基后期(5)/结丹后期(8)瓶颈且场上装有对应破境仙丹，
  *    同步额外生成一条携带 useTreasureInstanceId 的服丹冲关选项供玩家对比抉择。
  */
-export function getLegalBreakthroughActions(player: PlayerFullState): GameAction[] {
+export function getLegalBreakthroughActions(
+  player: PlayerFullState,
+  state?: FullGameState,
+): GameAction[] {
   const db = loadGameDatabase();
   if (player.turnFlags.breakthroughUsed || player.tribulationPending) {
     return [];
@@ -113,35 +133,40 @@ export function getLegalBreakthroughActions(player: PlayerFullState): GameAction
 
   const actions: GameAction[] = [];
 
-  // 方案 1：不使用仙丹直接冲关
-  const baseReq = computeBreakthroughRequirement(player);
+  // 方案 1：不使用仙丹直接冲关——支持玩家在 minBurn..maxBurn 范围内主动多烧灵草（1 草顶 3 灵力）以留出当回灵力购牌！
+  // 上界 maxUsefulBurn = ceil(reqQi / 3) 保证绝不生成超出抵满 reqQi 所需的冤枉烧草项。
+  const baseReq = computeBreakthroughRequirement(player, undefined, false, state);
   if (player.herbs >= baseReq.reqHerbs) {
     const qiShortfall = Math.max(0, baseReq.reqQi - player.qi);
     const minBurn = Math.ceil(qiShortfall / 3);
-    if (player.herbs >= baseReq.reqHerbs + minBurn) {
+    const maxUsefulBurn = Math.ceil(baseReq.reqQi / 3);
+    const maxBurn = Math.min(maxUsefulBurn, player.herbs - baseReq.reqHerbs);
+    for (let burn = minBurn; burn <= maxBurn; burn++) {
       actions.push({
         type: 'BREAKTHROUGH',
         playerId: player.id,
-        burnHerbs: minBurn,
+        burnHerbs: burn,
       });
     }
   }
 
-  // 方案 2：若正处于大境瓶颈且场上装有对应破境仙丹，生成携仙丹放逐冲关选项
+  // 方案 2：若正处于大境瓶颈且场上装有对应破境仙丹，生成携仙丹放逐冲关选项（同样支持主动烧草省灵力）
   for (const eq of player.treasures) {
     const matched = BOTTLENECK_PILLS.find(
       (p) => p.cardId === eq.cardId && p.targetRealmIndex === player.realmIndex,
     );
     if (!matched) continue;
-    const pillReq = computeBreakthroughRequirement(player, eq.cardId, true);
+    const pillReq = computeBreakthroughRequirement(player, eq.cardId, true, state);
     if (player.herbs < pillReq.reqHerbs) continue;
     const shortfall = Math.max(0, pillReq.reqQi - player.qi);
     const minBurn = Math.ceil(shortfall / 3);
-    if (player.herbs >= pillReq.reqHerbs + minBurn) {
+    const maxUsefulBurn = Math.ceil(pillReq.reqQi / 3);
+    const maxBurn = Math.min(maxUsefulBurn, player.herbs - pillReq.reqHerbs);
+    for (let burn = minBurn; burn <= maxBurn; burn++) {
       actions.push({
         type: 'BREAKTHROUGH',
         playerId: player.id,
-        burnHerbs: minBurn,
+        burnHerbs: burn,
         useTreasureInstanceId: eq.instanceId,
       });
     }
@@ -181,7 +206,7 @@ export function applyBreakthroughAction(
     });
   }
 
-  const { reqQi, reqHerbs } = computeBreakthroughRequirement(player, pillCardId);
+  const { reqQi, reqHerbs } = computeBreakthroughRequirement(player, pillCardId, false, state);
   const netQiToPay = Math.max(0, reqQi - burnHerbs * 3);
   const totalHerbsToPay = reqHerbs + burnHerbs;
 
@@ -312,7 +337,8 @@ export function resolveTribulationRoll(
 
   const dice = rng.roll2D6();
   const totalScore = dice[0] + dice[1] + player.lineageLevel + passiveBonus + sacrificedCount * 2;
-  const succeeded = totalScore >= 9;
+  const targetScore = 9 + (state.challengeModifiers?.tribulationTargetBonus ?? 0);
+  const succeeded = totalScore >= targetScore;
 
   events.push({
     type: 'TRIBULATION_ROLLED',

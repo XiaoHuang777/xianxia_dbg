@@ -13,7 +13,7 @@ import {
   collectHerbFromMapNode,
   drawCardsForPlayer,
   promoteFreeSmallRealm,
-  refillCentralRow,
+  replaceCentralRowSlot,
 } from '../core/state-utils';
 import { getOuterTeleportTargets } from '../rules/map-logic';
 import {
@@ -165,11 +165,12 @@ export function resolveClaimOuterCard(
   if (!instanceId) return;
   const idx = state.outerRow.findIndex((c) => c.instanceId === instanceId);
   if (idx < 0) return;
-  const [claimed] = state.outerRow.splice(idx, 1);
+  const claimed = state.outerRow[idx];
   if (destination === 'hand') {
     player.hand.push(claimed);
   } else {
     player.discard.push(claimed);
   }
-  refillCentralRow(state.outerDeck, state.outerDiscard, state.outerRow, 6, rng);
+  // 原位槽位补牌：新抽出的大荒牌直接填入原 idx 槽位，保持其余 5 张牌位置序列不变
+  replaceCentralRowSlot(state, state.outerDeck, state.outerDiscard, state.outerRow, idx, rng);
 }

@@ -29,6 +29,30 @@
 //
 // React 18 外部存储钩子（useInspectedTarget -> useSyncExternalStore）使用说明：
 // - 相比 Context Provider 状态提升，外部微存储将高频鼠标悬停事件完全限制在本悬浮层单节点内消费，保证 60~144Hz 扫牌零父树重排。
+//
+// v0.3.0 全场景四类实体检视覆盖范围（牌桌、对手检视窗、战报回溯、择道备战室与万象藏经阁共用）：
+// 1. 常规卡牌与暗藏纳戒（kind='card'）：
+//    - 普通法术/法宝/妖兽卡：100% 无省略号展开全文描述、妖兽战利品经验与三色材料掉落、法宝循环/一次性生命周期，以及【放逐/弃置/基础牌】自动词典；
+//    - 对手暗藏纳戒（`cardId === 'hidden_treasure'`）：展示玄紫秘宝说明卡，清晰告知玩家“对手暗藏了一件战斗攻防法宝，将于正式开战或引雷渡劫时揭晓”；
+// 2. 星盘 16 格节点（kind='node'）：
+//    - 区分【独立禁武宗门】（可 0 步原地闭关）、【外圈山门要冲】（可走 1 步退入宗门免费补满 1 枚宗门遁令）、【万宝坊市】（3-5-4 巡航与东道主 -1 石）及【大荒险境】；
+//    - 实时回显该节点本大轮是否刷有野生灵草（`herbCount > 0`）与大荒奇遇迷雾（`hasEncounter === true`）；
+// 3. 大荒奇遇事件（kind='encounter'）：
+//    - 当玩家将鼠标移至右侧《天机战报》中的 `《奇遇名》` 词条上时，在此直接并列展开该奇遇【选项 A · 稳健】与【选项 B · 搏机缘（含 2D6 门槛）】完整原文，方便复盘对手刚才搏了什么机缘！
+// 4. 六大修仙流派成长树（kind='lineage'）：
+//    - 悬停顶栏任一席位或右下功法坞时，完整列出该流派 Lv1、Lv2 与 Lv3-A / Lv3-B 双分支转职威名及神通效果。
+//
+// 布局避让与高层级覆盖契约（与 xianxia-theme.css `.xx-inspect-overlay` 对齐）：
+// - 本浮层采用 `position: fixed; z-index: 95; pointer-events: none`，层级高于普通牌堆弹窗（`DeckPileModal` / `PlayerInspectModal` z-index: 80~90），
+//   使得玩家即使在打开“对手公开弃牌堆”或“万象藏经阁”二级弹窗期间，鼠标移上任意小卡时高清放大镜依然清晰浮在弹窗左上方而不被遮罩挡住；
+// - 固定锚定于左下四维资源球正上方（`left: 20u, bottom: 226u`），既避开中央星盘与博弈决斗卷轴主战区，又避开右侧仙市与天机战报栏；
+// - 关键词智能提取逻辑同时匹配简体中文词根（`放逐 / 弃 / 基础`）与英文词根（`banish / discard / basic`），
+//   保证玩家在设置中热切换至 English 界面后，悬浮检视卡底部的规则词典释义同样 100% 精准命中无遗漏；
+// - 暗藏纳戒特殊分支数据流样例：
+//   当在 `PlayerInspectModal` 悬停对手的暗置战斗法宝时，收到 `{ kind: 'card', cardId: 'hidden_treasure', zoneLabel: '对手暗藏纳戒' }`；
+//   组件直接跳过 `db.cardById` 配表查表（因 `hidden_treasure` 并非实体配表卡），渲染专属玄紫保密说明卡，避免空配表引用返回空白；
+// - 奇遇回溯数据流样例：
+//   当在 `ChronicleLog` 悬停 `《上古剑冢》` 时，收到 `{ kind: 'encounter', encounterId: 'enc_03' }`，即时从 `db.encounterById` 与 `bundle.encounters` 并列拼装 A/B 选项与 `2D6` 门槛。
 import React from 'react';
 import {
   getProceduralCardVisual,
@@ -54,8 +78,42 @@ export const CardInspectOverlay: React.FC = () => {
   const bundle = getBundle();
   const isEn = getLocale() === 'en-US';
 
-  // 模式 1：检视任意卡牌或已装备常驻法宝（2.2× 高清完整未截断大卡 + 原子关键词释义）
+  // 模式 1：检视任意卡牌、已装备常驻法宝或对手暗藏纳戒（2.2× 高清完整未截断大卡 + 原子关键词释义）
   if (target.kind === 'card') {
+    if (target.cardId === 'hidden_treasure') {
+      return (
+        <div className="xx-inspect-overlay" style={{ borderColor: '#c084fc' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ fontSize: '1.28em', fontWeight: 800, color: '#f3e8ff', fontFamily: 'var(--font-serif)' }}>
+              {isEn ? '❓ Concealed Ring Relic' : '❓ 暗藏纳戒 · 护身秘宝'}
+            </div>
+            <span className="xx-tag" style={{ background: 'rgba(168,85,247,0.25)', color: '#e9d5ff' }}>
+              {isEn ? 'Hidden Info' : '博弈迷雾'}
+            </span>
+          </div>
+          <div
+            style={{
+              width: '100%',
+              height: 'calc(110 * var(--u))',
+              borderRadius: 9,
+              background: 'radial-gradient(circle, rgba(168,85,247,0.35), rgba(16, 62, 76,0.95))',
+              border: '1px solid rgba(192,132,252,0.35)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <span style={{ fontSize: '3em' }}>💍</span>
+          </div>
+          <div style={{ fontSize: '1.04em', lineHeight: 1.5, color: '#f8fafc' }}>
+            {isEn
+              ? 'This opponent equipped a combat/defense Treasure in secret. Its exact passive and burst power stay hidden until a 2D6 Duel or Nascent Tribulation begins!'
+              : '该修士将一件战斗攻防法宝暗藏于纳戒之中。在正式开启 2D6 决斗或引动元婴雷劫前，其余玩家无法窥探其具体常驻战力与爆发杀招，出手夺宝前请谨慎权衡！'}
+          </div>
+        </div>
+      );
+    }
+
     const cfg = db.cardById[target.cardId];
     const text = bundle.cards[target.cardId];
     if (!cfg || !text) return null;
@@ -75,16 +133,44 @@ export const CardInspectOverlay: React.FC = () => {
               ? '0 Cost'
               : '0 费直接打出';
 
-    // 扫描卡面完整描述文本，自动提取涉及的核心机制关键词（中英双语匹配），在检视卡底部附加零歧义规则字典条目
+    // 扫描卡面完整描述文本，自动提取涉及的六大核心机制关键词（中英双语词根双匹配），在检视卡底部附加小学生大白话规则词典：
+    // 1) 放逐/删牌/销毁（解释删掉 1 点小牌精简牌库原理） 2) 弃置/弃牌堆（解释抽空重洗循环） 3) 基础牌（区分普通牌与职业专属牌）
+    // 4) 宗门遁令（解释开战前 1D6 保命免战与回宗免费补满） 5) 元婴护道/渡劫（解释满 9 级引雷获胜条件） 6) 暗藏纳戒（战斗法宝保密机制）
     const matchedKeywords: string[] = [];
-    if (text.desc.includes('放逐') || text.desc.toLowerCase().includes('banish')) {
+    const lowerDesc = text.desc.toLowerCase();
+    if (
+      text.desc.includes('放逐') ||
+      text.desc.includes('删') ||
+      text.desc.includes('销毁') ||
+      lowerDesc.includes('banish') ||
+      lowerDesc.includes('remove') ||
+      lowerDesc.includes('destroy')
+    ) {
       matchedKeywords.push(bundle.keywords.banish);
     }
-    if (text.desc.includes('弃') || text.desc.toLowerCase().includes('discard')) {
+    if (
+      text.desc.includes('弃') ||
+      lowerDesc.includes('discard')
+    ) {
       matchedKeywords.push(bundle.keywords.discard);
     }
-    if (text.desc.includes('基础') || text.desc.toLowerCase().includes('basic')) {
+    if (text.desc.includes('基础') || lowerDesc.includes('basic')) {
       matchedKeywords.push(bundle.keywords.basic);
+    }
+    if (
+      (text.desc.includes('遁令') || lowerDesc.includes('escape token')) &&
+      bundle.keywords.token
+    ) {
+      matchedKeywords.push(bundle.keywords.token);
+    }
+    if (
+      (text.desc.includes('渡劫') || text.desc.includes('护道') || lowerDesc.includes('tribulation')) &&
+      bundle.keywords.tribulation
+    ) {
+      matchedKeywords.push(bundle.keywords.tribulation);
+    }
+    if (cfg.category === 'treasure' && cfg.treasure?.kind === 'combat' && bundle.keywords.concealed) {
+      matchedKeywords.push(bundle.keywords.concealed);
     }
 
     return (
@@ -102,7 +188,7 @@ export const CardInspectOverlay: React.FC = () => {
           <span
             className="xx-tag"
             style={{
-              background: 'rgba(15, 23, 42, 0.9)',
+              background: 'rgba(16, 62, 76, 0.9)',
               border: `1px solid ${proc.accentHex}`,
               color: '#fef08a',
               fontSize: '0.95em',
@@ -112,13 +198,13 @@ export const CardInspectOverlay: React.FC = () => {
           </span>
         </div>
 
-        {/* 高清大立绘展示窗 */}
+        {/* 高清大立绘展示窗（存在外部 4:3 手绘立绘时展开 204u 完整画幅，无外部图时保持 124u 紧凑纹章窗） */}
         <div
           style={{
             width: '100%',
-            height: 'calc(124 * var(--u))',
+            height: artUrl ? 'calc(204 * var(--u))' : 'calc(124 * var(--u))',
             borderRadius: 9,
-            background: artUrl ? '#090d16' : proc.artBgGradient,
+            background: artUrl ? '#185466' : proc.artBgGradient,
             border: '1px solid rgba(255,255,255,0.14)',
             display: 'flex',
             alignItems: 'center',
@@ -139,7 +225,7 @@ export const CardInspectOverlay: React.FC = () => {
             fontSize: '1.06em',
             lineHeight: 1.5,
             color: '#f8fafc',
-            background: 'rgba(15, 23, 42, 0.78)',
+            background: 'rgba(16, 62, 76, 0.78)',
             padding: '10px 12px',
             borderRadius: 8,
             border: '1px solid rgba(148, 163, 184, 0.22)',
@@ -167,7 +253,7 @@ export const CardInspectOverlay: React.FC = () => {
           </div>
         )}
 
-        {/* 发光关键词权威释义 */}
+        {/* 发光关键词白话词典区：仅当卡面正文命中放逐/弃置/基础牌/遁令/渡劫/暗藏纳戒六大机制词时按需展开，无需翻阅规则书即刻解惑 */}
         {matchedKeywords.length > 0 && (
           <div
             style={{
@@ -189,7 +275,7 @@ export const CardInspectOverlay: React.FC = () => {
     );
   }
 
-  // 模式 2：悬停星图罗盘节点，展示完整地形机制、灵草库存与单向出山连接
+  // 模式 2：悬停星图罗盘节点，展示完整地形机制、动态灵草/奇遇刷新状态与双向山门补令说明
   if (target.kind === 'node') {
     const nodeCfg = db.mapById[target.nodeId];
     const nodeText = bundle.nodes[target.nodeId];
@@ -204,40 +290,136 @@ export const CardInspectOverlay: React.FC = () => {
           <span className="xx-tag" style={{ background: 'rgba(56,189,248,0.2)', color: '#7dd3fc' }}>
             {nodeCfg.ring === 'inner'
               ? isEn
-                ? 'Inner Safe Sect'
-                : '内圈禁武安全区'
-              : isEn
-                ? 'Outer Wilds'
-                : '外圈大荒争夺区'}
+                ? 'Independent Safe Sect'
+                : '独立禁武宗门'
+              : nodeCfg.type === 'gate'
+                ? isEn
+                  ? 'Sect Gate'
+                  : '外圈山门要冲'
+                : nodeCfg.type === 'market'
+                  ? isEn
+                    ? 'Auction Market'
+                    : '万宝坊市'
+                  : isEn
+                    ? 'Outer Wilds'
+                    : '外圈大荒险境'}
           </span>
         </div>
         <div style={{ fontSize: '1.02em', lineHeight: 1.5, color: '#e2e8f0' }}>{nodeText.desc}</div>
-        <div style={{ fontSize: '0.92em', color: '#34d399' }}>
-          {target.herbCount > 0
-            ? isEn
-              ? `🌿 Wild Herbs available: ${target.herbCount} (Stop here to harvest)`
-              : `🌿 当前长有野生灵草：${target.herbCount} 株（停留或瞬移至此自动采集）`
-            : nodeCfg.type === 'herb'
-              ? isEn
-                ? '🌿 Herb depleted (Regrows when Treasure Boat enters Market)'
-                : '🌿 灵草已采空（万宝楼船踏入坊市格时自动回生至 1 株）'
-              : null}
-        </div>
+        {nodeCfg.type === 'gate' && (
+          <div style={{ fontSize: '0.92em', color: '#7dd3fc' }}>
+            {isEn
+              ? '⛩️ Sect Gate: Spend 1-step move to enter the paired Inner Sect and refill Escape Token to 1.'
+              : '⛩️ 宗门门户：在此可走 1 步退入对应内圈宗门避战休整，并立即补满 1 枚【宗门遁令】！'}
+          </div>
+        )}
+        {nodeCfg.ring === 'inner' && (
+          <div style={{ fontSize: '0.92em', color: '#2dd4bf' }}>
+            {isEn
+              ? '🏯 Inner Sect: May stay 0 steps in place (up to 2 turns); 4 sects do not connect directly.'
+              : '🏯 独立宗门：可在宗门内保持 0 步原地闭关（至多连待 2 回合），出宗门仅能走 1 步踏入对应山门。'}
+          </div>
+        )}
+        {target.herbCount > 0 && (
+          <div style={{ fontSize: '0.92em', color: '#34d399' }}>
+            {isEn
+              ? `🌿 Wild Herbs active: ${target.herbCount} (Stop or teleport here to harvest)`
+              : `🌿 本轮刷有野生灵草：${target.herbCount} 株（停留或瞬移至此自动采摘）`}
+          </div>
+        )}
+        {target.hasEncounter && (
+          <div style={{ fontSize: '0.92em', color: '#d8b4fe' }}>
+            {isEn
+              ? '❓ Encounter Mist active: Stopping here on normal Move flips 1 random Encounter!'
+              : '❓ 本轮笼罩奇遇迷雾：常规走位最终停步于此将暗翻触发 1 桩大荒奇遇机缘！'}
+          </div>
+        )}
         {target.hasBoat && (
           <div style={{ fontSize: '0.92em', color: '#fbbf24' }}>
             {isEn
-              ? '⛵ Treasure Boat currently docked here (moves 1 step clockwise at each turn end)'
-              : '⛵ 万宝楼船当前停泊于此（每回合末沿外圈顺时针巡航 1 格）'}
+              ? '⛵ Treasure Boat docked here (3-5-4 irregular Market cycle along outer ring)'
+              : '⛵ 万宝楼船当前停泊于此（每回合末顺时针巡航 1 格，逢 O-3/O-8/O-12 开拍）'}
           </div>
         )}
       </div>
     );
   }
 
-  // 模式 3：悬停流派功法面板，完整对比 Lv1 -> Lv2 -> Lv3-A / Lv3-B 双分支成长路线
+  // 模式 2.5：悬停战报或藏经阁中的《奇遇名称》，完整展开该奇遇的 4:3 情景插画、稳健 A 项与搏机缘 B 项全文
+  if (target.kind === 'encounter') {
+    const encCfg = db.encounterById[target.encounterId];
+    const encText = bundle.encounters[target.encounterId];
+    // 从构建期静态清单 O(1) 查表解析该奇遇的 4:3 秘境手绘插画（对应 public/assets/cards/enc_01..16.webp）
+    const encArtUrl = resolveCardArtUrl(target.encounterId);
+    if (!encText) return null;
+    return (
+      <div className="xx-inspect-overlay" style={{ borderColor: '#c084fc' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: '1.22em', fontWeight: 800, color: '#faf5ff', fontFamily: 'var(--font-serif)' }}>
+            📜 《{encText.name}》
+          </span>
+          <span className="xx-tag" style={{ background: 'rgba(168,85,247,0.24)', color: '#e9d5ff' }}>
+            {isEn ? 'Wilds Encounter' : '大荒奇遇'}
+          </span>
+        </div>
+        {/* 奇遇高清情景画幅：仅当对应 WebP 插画已落盘时挂载展示，零 404 请求风险 */}
+        {encArtUrl && (
+          <div
+            style={{
+              width: '100%',
+              height: 'calc(186 * var(--u))',
+              borderRadius: 9,
+              overflow: 'hidden',
+              border: '1px solid rgba(216,180,254,0.45)',
+            }}
+          >
+            <img className="xx-card-art-img" src={encArtUrl} alt={encText.name} />
+          </div>
+        )}
+        {/* 奇遇双选项并排预览区：青玉底框展示零风险保底 A 项，琥珀金框展示需灵石或 2D6 掷骰检定的高收益 B 项及精确门槛 */}
+        <div
+          style={{
+            fontSize: '0.98em',
+            lineHeight: 1.48,
+            color: '#ecfdf5',
+            background: 'rgba(17, 94, 89, 0.35)',
+            border: '1px solid rgba(52, 211, 153, 0.4)',
+            borderRadius: 8,
+            padding: '8px 10px',
+          }}
+        >
+          <strong>{isEn ? '[Option A · Safe] ' : '【选项 A · 稳健】'}</strong>
+          {encText.optA}
+        </div>
+        <div
+          style={{
+            fontSize: '0.98em',
+            lineHeight: 1.48,
+            color: '#fef3c7',
+            background: 'rgba(120, 53, 15, 0.35)',
+            border: '1px solid rgba(251, 191, 36, 0.45)',
+            borderRadius: 8,
+            padding: '8px 10px',
+          }}
+        >
+          <strong>{isEn ? '[Option B · Gamble] ' : '【选项 B · 搏机缘】'}</strong>
+          {encText.optB}
+          {encCfg?.optionB.rollTarget
+            ? isEn
+              ? ` (2D6 ≥ ${encCfg.optionB.rollTarget})`
+              : `（检定门槛 2D6 ≥ ${encCfg.optionB.rollTarget}）`
+            : ''}
+        </div>
+      </div>
+    );
+  }
+
+  // 模式 3：悬停流派功法面板，用图标化属性（⚔️战力 / 👣步数）+ 大白话完整对比 Lv1 -> Lv2 -> Lv3-A / Lv3-B 双分支成长路线：
+  // 由于新版词条已剥离晦涩的“战2/移1”文本前缀，此处直接从 `db.lineageById` 数值真源读取各等级战力与步数拼装可视化徽章，保证数值与配表 100% 同步。
+  const linCfg = db.lineageById[target.lineageId];
   const linText = bundle.lineages[target.lineageId];
   const avatarUrl = resolveLineageAvatarUrl(target.lineageId);
-  if (!linText) return null;
+  if (!linText || !linCfg) return null;
 
   return (
     <div className="xx-inspect-overlay" style={{ borderColor: '#f5c469' }}>
@@ -253,16 +435,41 @@ export const CardInspectOverlay: React.FC = () => {
           <div style={{ fontSize: '1.2em', fontWeight: 800, color: '#fef3c7' }}>
             {linText.name} · 《{linText.artName}》
           </div>
-          <div style={{ fontSize: '0.88em', color: '#94a3b8' }}>
-            Lv{target.level} {target.branch ? `(${target.branch})` : ''}
+          <div style={{ fontSize: '0.88em', color: '#fde68a' }}>
+            {linText.tag ? `${linText.tag} · ` : ''}Lv{target.level} {target.branch ? `(${target.branch})` : ''}
           </div>
         </div>
       </div>
-      <div style={{ fontSize: '0.95em', lineHeight: 1.45, color: '#e2e8f0', display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div><strong>Lv1：</strong>{linText.lv1Desc}</div>
-        <div><strong>Lv2：</strong>{linText.lv2Desc}</div>
-        <div style={{ color: '#fde68a' }}><strong>Lv3-A【{linText.lv3AName}】：</strong>{linText.lv3ADesc}</div>
-        <div style={{ color: '#7dd3fc' }}><strong>Lv3-B【{linText.lv3BName}】：</strong>{linText.lv3BDesc}</div>
+      {/* 流派一句话大白话选人定位摘要（与择道备战室同源，帮助局内玩家悬停对手席位时一眼看懂该对手的核心发力方向） */}
+      {linText.summary && (
+        <div style={{ fontSize: '0.92em', color: '#cbd5e1', lineHeight: 1.4 }}>{linText.summary}</div>
+      )}
+      {/* 四阶段完整成长路线对照表：每级标题直接嵌入 ⚔️战力 与 👣步数 图标，下方配零黑话口语技能描述 */}
+      <div style={{ fontSize: '0.93em', lineHeight: 1.46, color: '#e2e8f0', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div>
+          <strong>
+            Lv1（⚔️{linCfg.lv1.combat} · 👣{linCfg.lv1.move}）：
+          </strong>
+          {linText.lv1Desc}
+        </div>
+        <div>
+          <strong style={{ color: '#34d399' }}>
+            Lv2（⚔️{linCfg.lv2.combat} · 👣{linCfg.lv2.move}）：
+          </strong>
+          {linText.lv2Desc}
+        </div>
+        <div style={{ color: '#fde68a' }}>
+          <strong>
+            Lv3-A【{linText.lv3AName}】（⚔️{linCfg.lv3A.combat} · 👣{linCfg.lv3A.move}）：
+          </strong>
+          {linText.lv3ADesc}
+        </div>
+        <div style={{ color: '#7dd3fc' }}>
+          <strong>
+            Lv3-B【{linText.lv3BName}】（⚔️{linCfg.lv3B.combat} · 👣{linCfg.lv3B.move}）：
+          </strong>
+          {linText.lv3BDesc}
+        </div>
       </div>
     </div>
   );
