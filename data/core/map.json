@@ -1,0 +1,163 @@
+[
+  {
+    "id": "I-1",
+    "ring": "inner",
+    "order": null,
+    "type": "sect",
+    "neighbors": ["I-2", "I-4", "O-1"],
+    "exitGate": "O-1",
+    "gateFrom": null,
+    "initialHerbs": 0
+  },
+  {
+    "id": "I-2",
+    "ring": "inner",
+    "order": null,
+    "type": "sect",
+    "neighbors": ["I-1", "I-3", "O-4"],
+    "exitGate": "O-4",
+    "gateFrom": null,
+    "initialHerbs": 0
+  },
+  {
+    "id": "I-3",
+    "ring": "inner",
+    "order": null,
+    "type": "sect",
+    "neighbors": ["I-2", "I-4", "O-7"],
+    "exitGate": "O-7",
+    "gateFrom": null,
+    "initialHerbs": 0
+  },
+  {
+    "id": "I-4",
+    "ring": "inner",
+    "order": null,
+    "type": "sect",
+    "neighbors": ["I-3", "I-1", "O-10"],
+    "exitGate": "O-10",
+    "gateFrom": null,
+    "initialHerbs": 0
+  },
+  {
+    "id": "O-1",
+    "ring": "outer",
+    "order": 0,
+    "type": "encounter",
+    "neighbors": ["O-12", "O-2"],
+    "exitGate": null,
+    "gateFrom": "I-1",
+    "initialHerbs": 0
+  },
+  {
+    "id": "O-2",
+    "ring": "outer",
+    "order": 1,
+    "type": "herb",
+    "neighbors": ["O-1", "O-3"],
+    "exitGate": null,
+    "gateFrom": null,
+    "initialHerbs": 1
+  },
+  {
+    "id": "O-3",
+    "ring": "outer",
+    "order": 2,
+    "type": "encounter",
+    "neighbors": ["O-2", "O-4"],
+    "exitGate": null,
+    "gateFrom": null,
+    "initialHerbs": 0
+  },
+  {
+    "id": "O-4",
+    "ring": "outer",
+    "order": 3,
+    "type": "market",
+    "neighbors": ["O-3", "O-5"],
+    "exitGate": null,
+    "gateFrom": "I-2",
+    "initialHerbs": 0
+  },
+  {
+    "id": "O-5",
+    "ring": "outer",
+    "order": 4,
+    "type": "herb",
+    "neighbors": ["O-4", "O-6"],
+    "exitGate": null,
+    "gateFrom": null,
+    "initialHerbs": 1
+  },
+  {
+    "id": "O-6",
+    "ring": "outer",
+    "order": 5,
+    "type": "encounter",
+    "neighbors": ["O-5", "O-7"],
+    "exitGate": null,
+    "gateFrom": null,
+    "initialHerbs": 0
+  },
+  {
+    "id": "O-7",
+    "ring": "outer",
+    "order": 6,
+    "type": "encounter",
+    "neighbors": ["O-6", "O-8"],
+    "exitGate": null,
+    "gateFrom": "I-3",
+    "initialHerbs": 0
+  },
+  {
+    "id": "O-8",
+    "ring": "outer",
+    "order": 7,
+    "type": "market",
+    "neighbors": ["O-7", "O-9"],
+    "exitGate": null,
+    "gateFrom": null,
+    "initialHerbs": 0
+  },
+  {
+    "id": "O-9",
+    "ring": "outer",
+    "order": 8,
+    "type": "herb",
+    "neighbors": ["O-8", "O-10"],
+    "exitGate": null,
+    "gateFrom": null,
+    "initialHerbs": 1
+  },
+  {
+    "id": "O-10",
+    "ring": "outer",
+    "order": 9,
+    "type": "encounter",
+    "neighbors": ["O-9", "O-11"],
+    "exitGate": null,
+    "gateFrom": "I-4",
+    "initialHerbs": 0
+  },
+  {
+    "id": "O-11",
+    "ring": "outer",
+    "order": 10,
+    "type": "herb",
+    "neighbors": ["O-10", "O-12"],
+    "exitGate": null,
+    "gateFrom": null,
+    "initialHerbs": 1
+  },
+  {
+    "id": "O-12",
+    "ring": "outer",
+    "order": 11,
+    "type": "market",
+    "neighbors": ["O-11", "O-1"],
+    "exitGate": null,
+    "gateFrom": null,
+    "initialHerbs": 0,
+    "isAuctionTokenStart": true
+  }
+]

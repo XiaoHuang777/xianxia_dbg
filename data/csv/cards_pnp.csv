@@ -1,0 +1,72 @@
+﻿id,name,deckSource,typeLabel,costType,cost,copies,rulesText
+starter_tuna,吐纳诀,starter,基础法术,none,0,28,+1 灵力
+starter_yuqi,御气术,starter,基础法术,none,0,8,+1 法力
+sig_jian,养剑术,starter,剑修本命,none,0,1,+1 法力；若本回合尚未斩妖或攻击玩家，额外 +1 灵力
+sig_ti,气血烘炉,starter,体修本命,none,0,1,+1 灵力，+1 法力
+sig_dan,催灵手,starter,丹修本命,none,0,1,+1 灵力；若持有至少 1 株灵草，额外 +1 灵力
+sig_mo,掠影魔爪,starter,魔修本命,none,0,1,+2 法力
+sig_zhen,卜算天机,starter,阵符本命,none,0,1,+1 灵力，抽 1 张牌，然后弃 1 张手牌
+sig_qi,淬器火种,starter,器修本命,none,0,1,+1 灵力；若场上有常驻法宝，额外 +1 法力
+ref_player_aid,问道速查令,reference,参考卡,none,0,4,回合四阶段：抽牌→移动→行动→弃牌推宝船；PVP=功法+2D6+境界+法宝
+in_yinqi,引气诀,inner,法术,qi,2,3,+2 灵力
+in_xisui,凝神洗髓术,inner,法术,qi,2,3,+1 灵力；可放逐手牌或弃牌堆至多 1 张牌
+in_jianzhi,宗门剑指,inner,法术,qi,2,3,+2 法力
+in_zhoutian,周天搬运功,inner,法术,qi,3,3,+2 灵力，抽 1 张牌
+in_fenglu,灵石奉禄,inner,法术,qi,3,2,+1 灵力，+1 灵石
+in_putuan,聚灵蒲团,inner,循环·资源法宝,qi,3,2,被动：每回 +1 灵力；主动（弃置）：+2 灵力
+in_qinggang,青钢飞剑,inner,循环·战斗法宝,qi,3,2,被动：战力 +1；主动（战中弃置）：本次战力 +2
+in_zhihe,神行纸鹤,inner,循环·资源法宝,qi,4,2,被动：移动 +1；主动（弃置）：抽 2 张牌
+in_ziqi,紫气东来诀,inner,法术,qi,4,2,+3 灵力；若当前身处内圈，额外 +1 灵石
+in_yupai,宗门护身玉牌,inner,一次性·战斗法宝,qi,5,2,被动：渡劫 +1；一次性（PVP战败放逐）：免除全部惩罚逃往外圈空格
+out_tanmai,探脉采矿术,outer,法术,qi,3,3,+1 灵力，+2 灵石
+out_lieyang,烈阳真火诀,outer,法术,qi,3,3,+3 法力
+out_wuqi,五气朝元功,outer,法术,qi,4,3,+3 灵力
+out_suodi,缩地成寸,outer,法术,qi,4,3,+2 灵力，抽 1 牌；若在外圈可瞬移 1~2 步（可采草，不触发奇遇）
+out_zhanyao,斩妖剑气,outer,法术,qi,4,2,+3 法力；本回合每已斩 1 只妖兽额外 +1 灵石
+out_tuotai,脱胎换骨功,outer,法术,qi,5,2,+3 灵力；可放逐手牌或弃牌堆至多 2 张牌
+out_wanjian,万剑天来,outer,法术,qi,6,2,+5 法力，抽 1 张牌
+out_tuntian,吞天纳灵大法,outer,法术,qi,6,2,+5 灵力
+out_jubaopen,乾坤聚宝盆,outer,循环·资源法宝,qi,4,2,被动：每回 +1 灵力；主动（弃置）：+2 灵石
+out_zhuihunlei,子母追魂雷,outer,一次性·战斗法宝,qi,4,2,被动：战力 +1；一次性（战中放逐）：本次战力 +4
+out_chixiao,赤霄灵剑,outer,循环·战斗法宝,qi,5,2,被动：战力 +2 且每回 +1 法力；主动（战中弃置）：本次战力 +2
+out_jiuqiao,九窍蕴灵玉,outer,一次性·资源法宝,qi,5,2,被动：每回 +1 灵力；一次性（行动放逐）：本回合破境灵力 -4 或得 1 株灵草
+out_feizhou,凌虚飞舟,outer,循环·资源法宝,qi,5,2,被动：移动 +1，买命灵石 -1；主动（弃置）：+3 灵力
+out_xuangui,玄龟镇海盾,outer,一次性·战斗法宝,qi,6,2,被动：防守 +2，渡劫 +2；一次性（战中放逐）：令对手 2D6 改为 4 点且你战力 +2
+mon_shanzhu,铁甲山猪,outer,妖兽,mana,2,3,击杀奖：1 灵石 | 战利品：1 经验 + [玄铁]
+mon_dumang,碧眼毒蟒,outer,妖兽,mana,2,3,击杀奖：1 灵石 | 战利品：1 经验 + [妖丹]
+mon_linghu,幻雾灵狐,outer,妖兽,mana,2,3,击杀奖：1 灵石 | 战利品：1 经验 + [灵蕴]
+mon_kuilei,赤铜傀儡,outer,妖兽,mana,3,2,击杀奖：1 灵石 + 放逐弃牌堆至多 1 牌 | 战利品：1 经验 + [玄铁]
+mon_kuanglang,嗜血狂狼,outer,妖兽,mana,3,2,击杀奖：2 灵石 | 战利品：1 经验 + [妖丹]
+mon_shuyao,木灵树妖,outer,妖兽,mana,4,2,击杀奖：1 灵石 + 抽 1 牌 | 战利品：2 经验 + [灵蕴]
+mon_jiankui,玄铁剑傀,outer,妖兽,mana,5,2,击杀奖：2 灵石 + 抽 1 牌 | 战利品：2 经验 + [玄铁]
+mon_lieyanhu,金睛烈焰虎,outer,妖兽,mana,5,2,击杀奖：3 灵石 | 战利品：2 经验 + [妖丹]
+mon_jiaolong,千年蛟龙皇,outer,凶兽霸主,mana,7,3,击杀奖：3 灵石 + 1 灵草 | 战利品：2 经验 + [玄铁][妖丹][灵蕴]
+auc_zhujidan,筑基灵丹,auction,一次性·资源仙丹,stone,2,2,被动：每回 +1 灵力；放逐：破筑基免 1 草且 -3 灵（已筑基改为免费升 1 同境小阶）
+auc_jiedandan,九转结金丹,auction,一次性·资源仙丹,stone,3,2,被动：每回 +1 灵力；放逐：破结丹免 2 草且 -3 灵（已结丹改为免费升 1 同境小阶）
+auc_poyingdan,紫府破婴丹,auction,一次性·资源仙丹,stone,4,2,被动：渡劫 +2；放逐：引元婴雷劫免 2 草且 -3 灵
+auc_lingyaoxia,万年灵药匣,auction,一次性·资源法宝,stone,2,2,入场得 1 灵草；行动放逐：再得 1 灵草与 +2 灵力
+auc_lingmaitu,极品灵脉图,auction,稀有法术,stone,3,2,+4 灵力，抽 1 张牌，+1 灵石
+auc_fantianyin,番天古印,auction,循环·战斗至宝,stone,4,2,被动：战力 +3；主动（战中弃置）：本次战力 +3
+auc_shanhetu,山河社稷图,auction,循环·资源至宝,stone,4,1,被动：移动 +1，每回 +2 灵力；主动（弃置）：抽 2 牌并 +1 灵石
+auc_donghuang,东皇残钟,auction,一次性·战斗至宝,stone,4,1,被动：战力 +2，渡劫 +3；放逐：PVP 战败无损留原地，或令失败雷劫直接渡劫成功
+auc_zhuxian,诛仙古剑阵,auction,一次性·战斗至宝,stone,5,1,被动：战力 +3，每回 +2 法力；战中放逐：本次战力 +6
+auc_sanqing,一气化三清,auction,上古秘术,stone,4,1,抽 3 张牌，+3 灵力
+auc_toutian,偷天换日诀,auction,上古秘术,stone,3,1,+3 灵力；免费获取外圈牌列 1 张费用 <=5 的非妖兽卡入手牌
+auc_dameng,大梦千秋功,auction,上古秘术,stone,5,1,立即免费晋升 1 同境小阶（不占冲关限额），随后放逐此牌
+enc_01,古修坐化洞府,encounter,大荒奇遇,none,0,1,选项A：+2 灵石 ｜ 选项B：2D6>=8：顿悟免费升 1 小阶；败：扣 1 灵石
+enc_02,悬崖千年朱果,encounter,大荒奇遇,none,0,1,选项A：+2 灵力 ｜ 选项B：2D6>=7：得 1 灵草 +1 灵石；败：扣 1 道基（最低留 1）
+enc_03,太古剑冢残碑,encounter,大荒奇遇,none,0,1,选项A：+2 法力 ｜ 选项B：2D6>=8：得 [玄铁] 2 经验战利品；败：扣 1 灵石
+enc_04,洗髓灵泉,encounter,大荒奇遇,none,0,1,选项A：放逐手牌或弃牌堆至多 1 张牌 ｜ 选项B：付 1 灵石：放逐至多 2 张牌并抽 1 张牌
+enc_05,大荒黑市散修,encounter,大荒奇遇,none,0,1,选项A：+1 灵石，抽 1 张牌 ｜ 选项B：付 2 灵石：得 1 灵草 +2 灵力
+enc_06,心魔问心幻阵,encounter,大荒奇遇,none,0,1,选项A：+1 灵力，+1 法力 ｜ 选项B：2D6>=8：顿悟升 1 小阶 +1 灵石；败：扣 1 灵石
+enc_07,陨落妖王遗蜕,encounter,大荒奇遇,none,0,1,选项A：+2 灵石 ｜ 选项B：2D6>=7：得 [妖丹] 2 经验战利品；败：扣 1 道基（最低留 1）
+enc_08,天外青莲灵露,encounter,大荒奇遇,none,0,1,选项A：+2 灵力，抽 1 张牌 ｜ 选项B：2D6>=7：得 [灵蕴] 2 经验战利品；败：扣 1 灵石
+enc_09,雷泽淬体秘境,encounter,大荒奇遇,none,0,1,选项A：+2 法力，+1 灵石 ｜ 选项B：2D6>=8：回 1 点道基 +3 灵力；败：扣 1 道基（最低留 1）
+enc_10,残破传送古阵,encounter,大荒奇遇,none,0,1,选项A：+2 灵石 ｜ 选项B：2D6>=7：得 1 株灵草；败：无事发生
+enc_11,仙人讲道残音,encounter,大荒奇遇,none,0,1,选项A：抽 2 张牌 ｜ 选项B：2D6>=9：顿悟升 1 小阶并放逐至多 1 牌；败：+1 灵力
+enc_12,秘境藏宝密室,encounter,大荒奇遇,none,0,1,选项A：+2 灵石 ｜ 选项B：2D6>=8：免费拿外圈 1 张非妖兽牌入弃牌堆；败：扣 2 灵石
+enc_13,灵脉泉眼喷涌,encounter,大荒奇遇,none,0,1,选项A：+3 灵力 ｜ 选项B：2D6>=7：+3 灵石；败：+1 灵石
+enc_14,受伤灵兽托孤,encounter,大荒奇遇,none,0,1,选项A：付 1 石得 1 灵草+回 1 道基（无石则 +1 灵力） ｜ 选项B：强夺 1 株灵草，但本回合无法主动攻击玩家
+enc_15,魔道血祭残坛,encounter,大荒奇遇,none,0,1,选项A：放逐至多 1 牌，+1 灵石 ｜ 选项B：+4 法力，+1 灵石
+enc_16,云游仙商遗箱,encounter,大荒奇遇,none,0,1,选项A：+2 灵石，+1 灵力 ｜ 选项B：2D6>=8：得 1 灵草并抽 2 张牌；败：+1 灵石
+blank_spare,备用空白卡,spare,备用卡,none,0,4,实体印制凑齐 3×54=162 张留白替补

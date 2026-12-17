@@ -1,0 +1,365 @@
+// 四期九阶灵力冲关、烧灵草抵灵力、仙丹破境减免、洗髓删牌与元婴雷劫渡劫飞升模块（src/engine/rules/breakthrough.ts，对应规则 3）。
+// 边界契约：
+// 1. 灵力冲关每回合限 1 次（奇遇顿悟、大梦千秋功、已破境后单吃仙丹不占此限额）；
+// 2. 额外销毁 1 株灵草可抵扣 3 点突破灵力（例如突破需 8 灵 + 1 草，手头仅有 5 灵 + 2 草时，可烧掉第 2 株草抵 3 灵完突破）；
+// 3. 结丹后期（realmIndex=8）必须身处外圈才能提交引劫（10灵+3草），提交后挂上护道标记并立即结束本回合；
+// 4. 护道期间防守战力 -1，若轮回自己前被打跌境或退回内圈，渡劫中断并退还 1 株灵草；
+// 5. 下回合初掷 2D6 + 功法等级(1..3) + 法宝渡劫加值 + 献祭法宝数×2 >= 9（或放逐东皇残钟直接免掷飞升）即大道飞升获胜。
+//
+// 渡劫失败惩罚阶梯（防止高风险赌劫完全无代价，同时避免单次脸黑直接暴毙）：
+// - 若总判定点数 < 9：渡劫失败，境界由结丹后期（8）跌落至结丹中期（7），卸去护道标记并正常继续该回合，允许重整旗鼓二次引劫；
+// - 唯独当玩家在此前 PVP 重伤逃脱中已被迫打上“道基受损”标记且在重伤阴影下再度遭劫败跌境，才会按道基崩毁规则判定出局。
+// 破境大境洗髓奖励：每当玩家首次跨入筑基初期（3）或结丹初期（6）大境门槛时，自动压入最多放逐 2 张废牌的洗髓精简窗口。
+
+import { loadGameDatabase } from '../../data/loader';
+import type { GameAction } from '../../shared/actions';
+import type { GameEvent } from '../../shared/events';
+import type { FullGameState, PlayerFullState } from '../../shared/types';
+import { pushBanishChoiceIfAvailable } from '../effects';
+import { SeededRng } from '../core/rng';
+import { checkLastSurvivorVictory } from '../core/state-utils';
+
+/** 三大坊市破境仙丹在大境瓶颈处配套冲关时的灵草与灵力抵扣规格 */
+interface PillDiscountSpec {
+  cardId: string;
+  targetRealmIndex: number;
+  herbDiscount: number;
+  qiDiscount: number;
+}
+
+const BOTTLENECK_PILLS: PillDiscountSpec[] = [
+  // 筑基灵丹：练气后期(2)破筑基时放逐免 1 草且 -3 灵
+  { cardId: 'auc_zhujidan', targetRealmIndex: 2, herbDiscount: 1, qiDiscount: 3 },
+  // 九转结金丹：筑基后期(5)破结丹时放逐免 2 草且 -3 灵
+  { cardId: 'auc_jiedandan', targetRealmIndex: 5, herbDiscount: 2, qiDiscount: 3 },
+  // 紫府破婴丹：结丹后期(8)引元婴雷劫时放逐免 2 草且 -3 灵
+  { cardId: 'auc_poyingdan', targetRealmIndex: 8, herbDiscount: 2, qiDiscount: 3 },
+];
+
+/**
+ * 计算指定仙丹配置下完成当前境界冲关所需的净灵力与净灵草（不含额外烧草抵灵）。
+ * 交叉减免叠加顺序说明：
+ * 1. 先扣除丹修被动（冲破非瓶颈小阶灵力 -1；九转丹圣 Lv3-A 跨大境瓶颈灵草 -1）；
+ * 2. 再扣除器修多宝天君（Lv3-A）面前每件留场法宝的冲关减灵（若正在吞服场上的破境仙丹，excludingPillInSlot=true 排除该仙丹自身防双算）；
+ * 3. 再扣除当回已主动激发的《九窍蕴灵玉》折扣（jiuqiaoQiDiscount）及配套吞服的三大破境仙丹减免，最终灵力消耗保底 >= 1。
+ */
+export function computeBreakthroughRequirement(
+  player: PlayerFullState,
+  pillCardId?: string,
+  excludingPillInSlot = false,
+): { reqQi: number; reqHerbs: number } {
+  const db = loadGameDatabase();
+  const realm = db.realms[player.realmIndex];
+  let reqQi = realm.nextCostQi;
+  let reqHerbs = realm.nextCostHerbs;
+
+  // 丹修被动：冲破非瓶颈小阶消耗 -1 灵力
+  if (player.lineageId === 'dan' && !realm.isBottleneck) {
+    reqQi -= 1;
+  }
+  // 九转丹圣（丹修 Lv3-A）：跨大境所需灵草 -1（最低保留 1 株）
+  if (
+    player.lineageId === 'dan' &&
+    player.lineageLevel === 3 &&
+    player.lineageBranch === 'A' &&
+    realm.isBottleneck &&
+    reqHerbs > 0
+  ) {
+    reqHerbs = Math.max(1, reqHerbs - 1);
+  }
+  // 多宝天君（器修 Lv3-A）：每件留场常驻法宝冲关 -1 灵力（至多减 3；正在被放逐服用的仙丹不重复计入留场减免）
+  if (player.lineageId === 'qi' && player.lineageLevel === 3 && player.lineageBranch === 'A') {
+    const activeTreasureCount = Math.max(
+      0,
+      player.treasures.length - (excludingPillInSlot ? 1 : 0),
+    );
+    reqQi -= Math.min(3, activeTreasureCount);
+  }
+  // 九窍蕴灵玉本回合已激发的冲关减费
+  reqQi -= player.turnFlags.jiuqiaoQiDiscount;
+
+  // 仙丹减免叠加规则：仅当所选仙丹的 targetRealmIndex 与玩家当前瓶颈小阶（2/5/8）精确吻合时，
+  // 才在流派被动（如九转丹圣 -1 草、多宝天君 -1~-3 灵）基础上继续叠加抵扣灵草与灵力，最终下限钳制为 0。
+  if (pillCardId) {
+    const spec = BOTTLENECK_PILLS.find(
+      (p) => p.cardId === pillCardId && p.targetRealmIndex === player.realmIndex,
+    );
+    if (spec) {
+      reqHerbs = Math.max(0, reqHerbs - spec.herbDiscount);
+      reqQi -= spec.qiDiscount;
+    }
+  }
+
+  return { reqQi: Math.max(0, reqQi), reqHerbs: Math.max(0, reqHerbs) };
+}
+
+/**
+ * 枚举当前行动阶段玩家可执行的最优灵力冲关动作。
+ * 输入防呆设计：
+ * 1. 自动计算出弥补当前灵力缺口所需的“最少额外烧草数” minBurn = ceil((reqQi - player.qi) / 3)，
+ *    不生成多烧多余灵草的劣势动作（如灵力已够却烧 1 草白白亏损），从源头保护玩家操作；
+ * 2. 若玩家正处于练气后期(2)/筑基后期(5)/结丹后期(8)瓶颈且场上装有对应破境仙丹，
+ *    同步额外生成一条携带 useTreasureInstanceId 的服丹冲关选项供玩家对比抉择。
+ */
+export function getLegalBreakthroughActions(player: PlayerFullState): GameAction[] {
+  const db = loadGameDatabase();
+  if (player.turnFlags.breakthroughUsed || player.tribulationPending) {
+    return [];
+  }
+  // 引劫硬性前提校验：结丹后期（realmIndex=8）若仍躲在内圈宗门避战，严禁发起元婴引劫（必须先移动出山踏入外圈大荒险境）
+  if (player.realmIndex === 8 && db.mapById[player.nodeId].ring !== 'outer') {
+    return [];
+  }
+
+  const actions: GameAction[] = [];
+
+  // 方案 1：不使用仙丹直接冲关
+  const baseReq = computeBreakthroughRequirement(player);
+  if (player.herbs >= baseReq.reqHerbs) {
+    const qiShortfall = Math.max(0, baseReq.reqQi - player.qi);
+    const minBurn = Math.ceil(qiShortfall / 3);
+    if (player.herbs >= baseReq.reqHerbs + minBurn) {
+      actions.push({
+        type: 'BREAKTHROUGH',
+        playerId: player.id,
+        burnHerbs: minBurn,
+      });
+    }
+  }
+
+  // 方案 2：若正处于大境瓶颈且场上装有对应破境仙丹，生成携仙丹放逐冲关选项
+  for (const eq of player.treasures) {
+    const matched = BOTTLENECK_PILLS.find(
+      (p) => p.cardId === eq.cardId && p.targetRealmIndex === player.realmIndex,
+    );
+    if (!matched) continue;
+    const pillReq = computeBreakthroughRequirement(player, eq.cardId, true);
+    if (player.herbs < pillReq.reqHerbs) continue;
+    const shortfall = Math.max(0, pillReq.reqQi - player.qi);
+    const minBurn = Math.ceil(shortfall / 3);
+    if (player.herbs >= pillReq.reqHerbs + minBurn) {
+      actions.push({
+        type: 'BREAKTHROUGH',
+        playerId: player.id,
+        burnHerbs: minBurn,
+        useTreasureInstanceId: eq.instanceId,
+      });
+    }
+  }
+
+  return actions;
+}
+
+/**
+ * 执行灵力冲关：扣除灵力与灵草、晋升境界或触发元婴护道。
+ * 返回值契约：endTurnImmediately=true 仅发生在结丹后期提交元婴引劫时，调用方须立刻终止本回合推宝船；
+ * 若跨过练气后期(2->3)或筑基后期(5->6)，则自动压入洗髓删牌挂起子状态（破筑基仅删基础牌，破结丹可删任意牌）。
+ */
+export function applyBreakthroughAction(
+  state: FullGameState,
+  player: PlayerFullState,
+  burnHerbs: number,
+  useTreasureInstanceId: string | undefined,
+  events: GameEvent[],
+): { endTurnImmediately: boolean } {
+  const db = loadGameDatabase();
+  let pillCardId: string | undefined;
+
+  // 若本次冲关绑定了辅助破境仙丹（筑基丹/结金丹/破婴丹），须先将其从法宝槽剥离并移入全局放逐堆（lifecycle='once'），
+  // 然后再调用 computeBreakthroughRequirement 以确保多宝天君不会把已吃下肚的仙丹重复算作留场法宝减费。
+  if (useTreasureInstanceId) {
+    const tIdx = player.treasures.findIndex((t) => t.instanceId === useTreasureInstanceId);
+    if (tIdx < 0) throw new Error(`未找到用于辅助破境的仙丹: ${useTreasureInstanceId}`);
+    const [pill] = player.treasures.splice(tIdx, 1);
+    pillCardId = pill.cardId;
+    state.banishedCards.push({ instanceId: pill.instanceId, cardId: pill.cardId });
+    events.push({
+      type: 'CARDS_BANISHED',
+      playerId: player.id,
+      cardIds: [pill.cardId],
+      reason: 'breakthrough_pill',
+    });
+  }
+
+  const { reqQi, reqHerbs } = computeBreakthroughRequirement(player, pillCardId);
+  const netQiToPay = Math.max(0, reqQi - burnHerbs * 3);
+  const totalHerbsToPay = reqHerbs + burnHerbs;
+
+  if (player.qi < netQiToPay || player.herbs < totalHerbsToPay) {
+    throw new Error('冲关灵力或灵草不足');
+  }
+
+  // 校验通过后一次性原子扣减当回合灵力与灵草，并清零本回合九窍蕴灵玉冲关减免缓冲
+  player.qi -= netQiToPay;
+  player.herbs -= totalHerbsToPay;
+  player.turnFlags.breakthroughUsed = true;
+  player.turnFlags.jiuqiaoQiDiscount = 0;
+
+  const currentRealm = db.realms[player.realmIndex];
+  if (currentRealm.triggersTribulation) {
+    player.tribulationPending = true;
+    events.push({
+      type: 'REALM_CHANGED',
+      playerId: player.id,
+      fromRealm: 8,
+      toRealm: 8,
+      tribulationStarted: true,
+    });
+    return { endTurnImmediately: true };
+  }
+
+  const fromRealm = player.realmIndex;
+  player.realmIndex += 1;
+  events.push({
+    type: 'REALM_CHANGED',
+    playerId: player.id,
+    fromRealm,
+    toRealm: player.realmIndex,
+    tribulationStarted: false,
+  });
+
+  // 跨过筑基（cleanseMaxCount=2, basicOnly=true）或结丹（cleanseMaxCount=2, basicOnly=false）大瓶颈时，
+  // 自动向 pendingChoices 压入洗髓删牌交互，允许玩家立刻精简手牌或弃牌堆中的前期废牌（实现越突破卡组越精纯）。
+  if (currentRealm.cleanseMaxCount > 0) {
+    pushBanishChoiceIfAvailable(
+      state,
+      player,
+      currentRealm.cleanseMaxCount,
+      currentRealm.cleanseBasicOnly,
+      true,
+      true,
+    );
+  }
+
+  return { endTurnImmediately: false };
+}
+
+/**
+ * 结算下回合初的元婴雷劫渡劫判定。
+ * 公式样例：掷出 [3, 4]=7 + 功法 Lv3(+3) + 护身玉牌被动(+1) + 献祭 1 件聚灵蒲团(+2) = 13 >= 9 -> 大道飞升！
+ * 失败分支：扣 1 点道基并解除护道标记；若道基扣至 <=0 则陨落于天劫，灵石与灵草掉落在原地外圈格供后人拾取。
+ */
+export function resolveTribulationRoll(
+  state: FullGameState,
+  player: PlayerFullState,
+  sacrificeTreasureIds: string[],
+  useDonghuangInstanceId: string | undefined,
+  rng: SeededRng,
+  events: GameEvent[],
+): { gameEnded: boolean; playerDied: boolean } {
+  const db = loadGameDatabase();
+  player.tribulationPending = false;
+  state.tribulation = null;
+
+  // 若直接放逐东皇残钟，无视点数直接大道飞升获胜
+  if (useDonghuangInstanceId) {
+    const idx = player.treasures.findIndex(
+      (t) => t.instanceId === useDonghuangInstanceId && t.cardId === 'auc_donghuang',
+    );
+    if (idx < 0) throw new Error('未装备东皇残钟');
+    const [clock] = player.treasures.splice(idx, 1);
+    state.banishedCards.push({ instanceId: clock.instanceId, cardId: clock.cardId });
+    state.phase = 'GAME_OVER';
+    state.winnerId = player.id;
+    state.victoryReason = 'nascent_soul_ascension';
+    events.push({
+      type: 'TRIBULATION_ROLLED',
+      playerId: player.id,
+      dice: [6, 6],
+      totalScore: 99,
+      succeeded: true,
+    });
+    events.push({ type: 'GAME_WON', winnerId: player.id, reason: 'nascent_soul_ascension' });
+    return { gameEnded: true, playerDied: false };
+  }
+
+  // 先处理主动献祭的常驻法宝（每件提供 +2 渡劫判定点）
+  // 生命周期区分：循环法宝献祭后仅退入个人弃牌堆（即便渡劫失败后续仍能洗回），一次性法宝献祭后永久放逐；
+  // 踩坑注意：献祭掉的法宝已从 player.treasures 移除，下方统计留场法宝 passiveTribulation 时不会重复累加其被动渡劫值。
+  let sacrificedCount = 0;
+  const banishedIds: string[] = [];
+  for (const sacId of sacrificeTreasureIds) {
+    const idx = player.treasures.findIndex((t) => t.instanceId === sacId);
+    if (idx < 0) continue;
+    const [removed] = player.treasures.splice(idx, 1);
+    sacrificedCount += 1;
+    const cfg = db.cardById[removed.cardId];
+    if (cfg.treasure?.lifecycle === 'once') {
+      state.banishedCards.push({ instanceId: removed.instanceId, cardId: removed.cardId });
+      banishedIds.push(removed.cardId);
+    } else {
+      player.discard.push({ instanceId: removed.instanceId, cardId: removed.cardId });
+    }
+  }
+  if (banishedIds.length > 0) {
+    events.push({
+      type: 'CARDS_BANISHED',
+      playerId: player.id,
+      cardIds: banishedIds,
+      reason: 'tribulation_sacrifice',
+    });
+  }
+
+  // 计算留场未献祭法宝的被动渡劫加值 + 不灭武神（体修 Lv3-A）常驻渡劫加值（+2）
+  // 数值校验：紫府破婴丹若留场不服用提供 +2，玄龟镇海盾留场 +2，东皇残钟留场 +3，宗门护身玉牌留场 +1。
+  let passiveBonus = 0;
+  for (const eq of player.treasures) {
+    passiveBonus += db.cardById[eq.cardId].treasure?.passiveTribulation ?? 0;
+  }
+  if (player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'A') {
+    passiveBonus += 2;
+  }
+
+  const dice = rng.roll2D6();
+  const totalScore = dice[0] + dice[1] + player.lineageLevel + passiveBonus + sacrificedCount * 2;
+  const succeeded = totalScore >= 9;
+
+  events.push({
+    type: 'TRIBULATION_ROLLED',
+    playerId: player.id,
+    dice,
+    totalScore,
+    succeeded,
+  });
+
+  if (succeeded) {
+    state.phase = 'GAME_OVER';
+    state.winnerId = player.id;
+    state.victoryReason = 'nascent_soul_ascension';
+    events.push({ type: 'GAME_WON', winnerId: player.id, reason: 'nascent_soul_ascension' });
+    return { gameEnded: true, playerDied: false };
+  }
+
+  // 渡劫失败兜底：若场上仍留有尚未激发的东皇残钟（auc_donghuang），系统自动代为放逐逆天改命直接飞升！
+  // 为什么自动触发：东皇残钟明确写明“或令失败雷劫直接渡劫成功”，既然已进入元婴终局雷劫且掷骰失败，
+  // 留着残钟不放逐没有任何正向收益只会吃扣道基惩罚，自动触发可避免玩家漏看弹窗痛失必胜局。
+  const autoClockIdx = player.treasures.findIndex((t) => t.cardId === 'auc_donghuang');
+  if (autoClockIdx >= 0) {
+    const [clock] = player.treasures.splice(autoClockIdx, 1);
+    state.banishedCards.push({ instanceId: clock.instanceId, cardId: clock.cardId });
+    state.phase = 'GAME_OVER';
+    state.winnerId = player.id;
+    state.victoryReason = 'nascent_soul_ascension';
+    events.push({ type: 'GAME_WON', winnerId: player.id, reason: 'nascent_soul_ascension' });
+    return { gameEnded: true, playerDied: false };
+  }
+
+  // 常规渡劫失败惩罚：扣 1 点道基并解除引劫（保留结丹后期境界，下回合可重攒 10灵+3草再次引劫）；
+  // 若玩家此前仅剩 1 点道基，则当场死于天劫，遗产（灵石与灵草）掉落在原地外圈格而非销毁。
+  player.daoBase -= 1;
+  if (player.daoBase <= 0) {
+    player.alive = false;
+    const drop = state.groundDrops[player.nodeId] ?? { stones: 0, herbs: 0 };
+    state.groundDrops[player.nodeId] = {
+      stones: drop.stones + player.stones,
+      herbs: drop.herbs + player.herbs,
+    };
+    player.stones = 0;
+    player.herbs = 0;
+    events.push({ type: 'PLAYER_ELIMINATED', playerId: player.id, killerId: null });
+    const ended = checkLastSurvivorVictory(state, events);
+    return { gameEnded: ended, playerDied: true };
+  }
+
+  return { gameEnded: false, playerDied: false };
+}

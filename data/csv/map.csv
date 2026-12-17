@@ -1,0 +1,17 @@
+﻿id,name,ring,order,type,neighbors,exitGate,initialHerbs
+I-1,太虚剑坪,inner,,sect,I-2|I-4|O-1,O-1,0
+I-2,丹霞药谷,inner,,sect,I-1|I-3|O-4,O-4,0
+I-3,万象藏经阁,inner,,sect,I-2|I-4|O-7,O-7,0
+I-4,镇魔玄坛,inner,,sect,I-3|I-1|O-10,O-10,0
+O-1,青云山门,outer,0,encounter,O-12|O-2,,0
+O-2,百草灵涧,outer,1,herb,O-1|O-3,,1
+O-3,古修遗府,outer,2,encounter,O-2|O-4,,0
+O-4,东海云市,outer,3,market,O-3|O-5,,0
+O-5,紫雾药园,outer,4,herb,O-4|O-6,,1
+O-6,葬剑荒原,outer,5,encounter,O-5|O-7,,0
+O-7,落星山门,outer,6,encounter,O-6|O-8,,0
+O-8,南疆鬼市,outer,7,market,O-7|O-9,,0
+O-9,赤炎灵脉,outer,8,herb,O-8|O-10,,1
+O-10,幽冥山门,outer,9,encounter,O-9|O-11,,0
+O-11,寒潭瑶池,outer,10,herb,O-10|O-12,,1
+O-12,北冥仙城,outer,11,market,O-11|O-1,,0

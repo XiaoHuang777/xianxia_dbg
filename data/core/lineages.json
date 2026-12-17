@@ -1,0 +1,50 @@
+[
+  {
+    "id": "jian",
+    "signatureCardId": "sig_jian",
+    "lv1": { "combat": 2, "move": 1, "reqExp": 0, "reqMaterials": [] },
+    "lv2": { "combat": 3, "move": 1, "reqExp": 2, "reqMaterials": ["xuantie"] },
+    "lv3A": { "combat": 6, "move": 2, "reqExp": 4, "reqMaterials": ["xuantie", "xuantie"] },
+    "lv3B": { "combat": 4, "move": 2, "reqExp": 4, "reqMaterials": ["xuantie", "lingyun"] }
+  },
+  {
+    "id": "ti",
+    "signatureCardId": "sig_ti",
+    "lv1": { "combat": 2, "move": 1, "reqExp": 0, "reqMaterials": [] },
+    "lv2": { "combat": 4, "move": 1, "reqExp": 2, "reqMaterials": ["yaodan"] },
+    "lv3A": { "combat": 6, "move": 2, "reqExp": 4, "reqMaterials": ["yaodan", "yaodan"] },
+    "lv3B": { "combat": 5, "move": 2, "reqExp": 4, "reqMaterials": ["yaodan", "xuantie"] }
+  },
+  {
+    "id": "dan",
+    "signatureCardId": "sig_dan",
+    "lv1": { "combat": 1, "move": 1, "reqExp": 0, "reqMaterials": [] },
+    "lv2": { "combat": 2, "move": 2, "reqExp": 2, "reqMaterials": ["lingyun"] },
+    "lv3A": { "combat": 3, "move": 2, "reqExp": 4, "reqMaterials": ["lingyun", "lingyun"] },
+    "lv3B": { "combat": 4, "move": 2, "reqExp": 4, "reqMaterials": ["lingyun", "yaodan"] }
+  },
+  {
+    "id": "mo",
+    "signatureCardId": "sig_mo",
+    "lv1": { "combat": 2, "move": 1, "reqExp": 0, "reqMaterials": [] },
+    "lv2": { "combat": 4, "move": 2, "reqExp": 2, "reqMaterials": ["yaodan"] },
+    "lv3A": { "combat": 6, "move": 2, "reqExp": 4, "reqMaterials": ["yaodan", "yaodan"] },
+    "lv3B": { "combat": 5, "move": 3, "reqExp": 4, "reqMaterials": ["yaodan", "lingyun"] }
+  },
+  {
+    "id": "zhen",
+    "signatureCardId": "sig_zhen",
+    "lv1": { "combat": 1, "move": 1, "reqExp": 0, "reqMaterials": [] },
+    "lv2": { "combat": 2, "move": 2, "reqExp": 2, "reqMaterials": ["lingyun"] },
+    "lv3A": { "combat": 4, "move": 2, "reqExp": 4, "reqMaterials": ["lingyun", "lingyun"] },
+    "lv3B": { "combat": 4, "move": 2, "reqExp": 4, "reqMaterials": ["lingyun", "xuantie"] }
+  },
+  {
+    "id": "qi",
+    "signatureCardId": "sig_qi",
+    "lv1": { "combat": 1, "move": 1, "reqExp": 0, "reqMaterials": [] },
+    "lv2": { "combat": 2, "move": 2, "reqExp": 2, "reqMaterials": ["xuantie"] },
+    "lv3A": { "combat": 3, "move": 2, "reqExp": 4, "reqMaterials": ["xuantie", "xuantie"] },
+    "lv3B": { "combat": 5, "move": 2, "reqExp": 4, "reqMaterials": ["xuantie", "yaodan"] }
+  }
+]

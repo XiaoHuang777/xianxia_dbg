@@ -1,0 +1,83 @@
+[
+  {
+    "id": "starter_tuna",
+    "deckSource": "starter",
+    "category": "spell",
+    "isBasic": true,
+    "copies": 28,
+    "costType": "none",
+    "cost": 0
+  },
+  {
+    "id": "starter_yuqi",
+    "deckSource": "starter",
+    "category": "spell",
+    "isBasic": true,
+    "copies": 8,
+    "costType": "none",
+    "cost": 0
+  },
+  {
+    "id": "sig_jian",
+    "deckSource": "starter",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "none",
+    "cost": 0
+  },
+  {
+    "id": "sig_ti",
+    "deckSource": "starter",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "none",
+    "cost": 0
+  },
+  {
+    "id": "sig_dan",
+    "deckSource": "starter",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "none",
+    "cost": 0
+  },
+  {
+    "id": "sig_mo",
+    "deckSource": "starter",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "none",
+    "cost": 0
+  },
+  {
+    "id": "sig_zhen",
+    "deckSource": "starter",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "none",
+    "cost": 0
+  },
+  {
+    "id": "sig_qi",
+    "deckSource": "starter",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "none",
+    "cost": 0
+  },
+  {
+    "id": "ref_player_aid",
+    "deckSource": "reference",
+    "category": "reference",
+    "isBasic": false,
+    "copies": 4,
+    "costType": "none",
+    "cost": 0
+  }
+]

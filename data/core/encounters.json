@@ -1,0 +1,166 @@
+[
+  {
+    "id": "enc_01",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "stones": 2 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 8,
+      "success": { "freeSmallRealmUp": true },
+      "failure": { "stones": -1 }
+    }
+  },
+  {
+    "id": "enc_02",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "qi": 2 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 7,
+      "success": { "herbs": 1, "stones": 1 },
+      "failure": { "daoBaseDelta": -1, "minDaoBase": 1 }
+    }
+  },
+  {
+    "id": "enc_03",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "mana": 2 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 8,
+      "success": { "virtualTrophy": { "exp": 2, "materials": ["xuantie"] } },
+      "failure": { "stones": -1 }
+    }
+  },
+  {
+    "id": "enc_04",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "banishMax": 1 } },
+    "optionB": { "costStones": 1, "rollTarget": null, "success": { "banishMax": 2, "draw": 1 } }
+  },
+  {
+    "id": "enc_05",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "stones": 1, "draw": 1 } },
+    "optionB": { "costStones": 2, "rollTarget": null, "success": { "herbs": 1, "qi": 2 } }
+  },
+  {
+    "id": "enc_06",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "qi": 1, "mana": 1 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 8,
+      "success": { "freeSmallRealmUp": true, "stones": 1 },
+      "failure": { "stones": -1 }
+    }
+  },
+  {
+    "id": "enc_07",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "stones": 2 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 7,
+      "success": { "virtualTrophy": { "exp": 2, "materials": ["yaodan"] } },
+      "failure": { "daoBaseDelta": -1, "minDaoBase": 1 }
+    }
+  },
+  {
+    "id": "enc_08",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "qi": 2, "draw": 1 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 7,
+      "success": { "virtualTrophy": { "exp": 2, "materials": ["lingyun"] } },
+      "failure": { "stones": -1 }
+    }
+  },
+  {
+    "id": "enc_09",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "mana": 2, "stones": 1 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 8,
+      "success": { "daoBaseDelta": 1, "qi": 3 },
+      "failure": { "daoBaseDelta": -1, "minDaoBase": 1 }
+    }
+  },
+  {
+    "id": "enc_10",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "stones": 2 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 7,
+      "success": { "herbs": 1 },
+      "failure": {}
+    }
+  },
+  {
+    "id": "enc_11",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "draw": 2 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 9,
+      "success": { "freeSmallRealmUp": true, "banishMax": 1 },
+      "failure": { "qi": 1 }
+    }
+  },
+  {
+    "id": "enc_12",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "stones": 2 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 8,
+      "success": { "freeOuterCardToDiscard": true },
+      "failure": { "stones": -2 }
+    }
+  },
+  {
+    "id": "enc_13",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "qi": 3 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 7,
+      "success": { "stones": 3 },
+      "failure": { "stones": 1 }
+    }
+  },
+  {
+    "id": "enc_14",
+    "copies": 1,
+    "optionA": {
+      "costStones": 1,
+      "rollTarget": null,
+      "success": { "herbs": 1, "daoBaseDelta": 1, "fallbackQiIfNoStone": 1 }
+    },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": null,
+      "success": { "herbs": 1, "disablePvpAttackThisTurn": true }
+    }
+  },
+  {
+    "id": "enc_15",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "banishMax": 1, "stones": 1 } },
+    "optionB": { "costStones": 0, "rollTarget": null, "success": { "mana": 4, "stones": 1 } }
+  },
+  {
+    "id": "enc_16",
+    "copies": 1,
+    "optionA": { "costStones": 0, "rollTarget": null, "success": { "stones": 2, "qi": 1 } },
+    "optionB": {
+      "costStones": 0,
+      "rollTarget": 8,
+      "success": { "herbs": 1, "draw": 2 },
+      "failure": { "stones": 1 }
+    }
+  }
+]

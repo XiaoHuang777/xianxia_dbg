@@ -1,0 +1,214 @@
+[
+  {
+    "id": "auc_zhujidan",
+    "deckSource": "auction",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "stone",
+    "cost": 2,
+    "treasure": {
+      "kind": "resource",
+      "lifecycle": "once",
+      "activeTiming": "action",
+      "passiveQi": 1,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "auc_jiedandan",
+    "deckSource": "auction",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "stone",
+    "cost": 3,
+    "treasure": {
+      "kind": "resource",
+      "lifecycle": "once",
+      "activeTiming": "action",
+      "passiveQi": 1,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "auc_poyingdan",
+    "deckSource": "auction",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "stone",
+    "cost": 4,
+    "treasure": {
+      "kind": "resource",
+      "lifecycle": "once",
+      "activeTiming": "action",
+      "passiveQi": 0,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 2,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "auc_lingyaoxia",
+    "deckSource": "auction",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "stone",
+    "cost": 2,
+    "treasure": {
+      "kind": "resource",
+      "lifecycle": "once",
+      "activeTiming": "action",
+      "passiveQi": 0,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 1
+    }
+  },
+  {
+    "id": "auc_lingmaitu",
+    "deckSource": "auction",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "stone",
+    "cost": 3
+  },
+  {
+    "id": "auc_fantianyin",
+    "deckSource": "auction",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "stone",
+    "cost": 4,
+    "treasure": {
+      "kind": "combat",
+      "lifecycle": "cycle",
+      "activeTiming": "combat",
+      "passiveQi": 0,
+      "passiveMana": 0,
+      "passiveCombat": 3,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "auc_shanhetu",
+    "deckSource": "auction",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "stone",
+    "cost": 4,
+    "treasure": {
+      "kind": "resource",
+      "lifecycle": "cycle",
+      "activeTiming": "action",
+      "passiveQi": 2,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 1,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "auc_donghuang",
+    "deckSource": "auction",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "stone",
+    "cost": 4,
+    "treasure": {
+      "kind": "combat",
+      "lifecycle": "once",
+      "activeTiming": "defeat_or_tribulation",
+      "passiveQi": 0,
+      "passiveMana": 0,
+      "passiveCombat": 2,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 3,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "auc_zhuxian",
+    "deckSource": "auction",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "stone",
+    "cost": 5,
+    "treasure": {
+      "kind": "combat",
+      "lifecycle": "once",
+      "activeTiming": "combat",
+      "passiveQi": 0,
+      "passiveMana": 2,
+      "passiveCombat": 3,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "auc_sanqing",
+    "deckSource": "auction",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "stone",
+    "cost": 4
+  },
+  {
+    "id": "auc_toutian",
+    "deckSource": "auction",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "stone",
+    "cost": 3
+  },
+  {
+    "id": "auc_dameng",
+    "deckSource": "auction",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 1,
+    "costType": "stone",
+    "cost": 5
+  }
+]

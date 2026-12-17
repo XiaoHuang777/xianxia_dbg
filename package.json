@@ -1,0 +1,65 @@
+{
+  "name": "xianxia-dbg",
+  "version": "0.2.0",
+  "private": true,
+  "description": "《问鼎元婴》— Steam 商业联机修仙牌库构筑（DBG）策略桌游",
+  "author": "Xianxia DBG Studio",
+  "type": "module",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "export-csv": "tsx scripts/export-csv.ts",
+    "simulate": "tsx scripts/simulate.ts",
+    "dev": "vite",
+    "dev:relay": "tsx scripts/dev-ws-relay.ts",
+    "build:web": "vite build",
+    "build:electron": "tsx electron/build-electron.ts",
+    "electron:dev": "npm run build:web && npm run build:electron && electron .",
+    "build:steam": "npm run build:web && npm run build:electron && electron-builder --dir"
+  },
+  "optionalDependencies": {
+    "steamworks.js": "^0.3.1"
+  },
+  "devDependencies": {
+    "@types/howler": "^2.2.12",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "@types/ws": "^8.5.14",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^34.2.0",
+    "electron-builder": "^25.1.8",
+    "gsap": "^3.12.7",
+    "howler": "^2.2.4",
+    "pixi.js": "^8.8.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.5",
+    "ws": "^8.18.0"
+  },
+  "build": {
+    "appId": "com.xianxiadbg.nascent",
+    "productName": "WendingYuanying",
+    "compression": "maximum",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": "nsis",
+      "signAndEditExecutable": false
+    }
+  }
+}

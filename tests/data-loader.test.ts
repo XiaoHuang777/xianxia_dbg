@@ -1,0 +1,82 @@
+// 配表加载与多语言完整性公共接缝测试（对应任务 1 验收契约）。
+// 验证目标：
+// 1. 实体卡牌总数严格等于 158 张（46 初始与速查 + 24 内圈 + 54 外圈 + 18 拍卖 + 16 奇遇），匹配扑克印张 BOM；
+// 2. 双环 16 格拓扑在数据源头阻断外圈逆行回内圈的非法边，保证内圈单向出山；
+// 3. 四期九阶三大瓶颈（破筑基/破结丹/引元婴劫）消耗与 6 大流派本命卡跨表外键零断链；
+// 4. 默认简体中文语言包与扩展英文语言包（en-US）对所有卡牌、节点、流派、境界与奇遇实体键名均达到 100% 覆盖且热切零脏状态。
+
+import { describe, expect, it } from 'vitest';
+import enUSRaw from '../locales/en-US.json';
+import {
+  getBundle,
+  registerLocaleBundle,
+  setLocale,
+  validateLocaleCompleteness,
+  type LocaleBundle,
+} from '../src/data/i18n';
+import { loadGameDatabase } from '../src/data/loader';
+
+describe('配表与多语言契约校验 (src/data)', () => {
+  // 验证 data/core/cards/{starter,inner,outer,auction}.json 分包聚合后的总印张数与分堆数量零偏差
+  it('准确加载 158 张全量卡牌且各牌堆张数严格符合 46/24/54/18/16 契约', () => {
+    const db = loadGameDatabase();
+    // 期望值均取自 docs/game-data-spec.md 独立规格常量，严禁复用 loader 内部累加公式（防同义反复测试）
+    expect(db.stats.starterAndRefCopies).toBe(46);
+    expect(db.stats.innerCopies).toBe(24);
+    expect(db.stats.outerCopies).toBe(54);
+    expect(db.stats.auctionCopies).toBe(18);
+    expect(db.stats.encounterCopies).toBe(16);
+    expect(db.stats.totalPlayableAndRefCopies).toBe(158);
+  });
+
+  it('双环 16 格地图严格满足内圈单向出山且外圈零反向回流路径', () => {
+    const db = loadGameDatabase();
+    // 校验四座宗门格（I-1..I-4）一一映射至四座大荒山门（O-1/O-4/O-7/O-10），且外圈任意邻接边均不落入 inner 环
+    expect(db.mapNodes).toHaveLength(16);
+    expect(db.outerNodesByOrder).toHaveLength(12);
+    expect(db.mapById['I-1'].exitGate).toBe('O-1');
+    expect(db.mapById['I-2'].exitGate).toBe('O-4');
+    expect(db.mapById['I-3'].exitGate).toBe('O-7');
+    expect(db.mapById['I-4'].exitGate).toBe('O-10');
+
+    for (const outer of db.outerNodesByOrder) {
+      for (const neighborId of outer.neighbors) {
+        expect(db.mapById[neighborId].ring).toBe('outer');
+      }
+    }
+  });
+
+  it('四期九阶关键瓶颈突破消耗与 6 大流派本命卡外键无误', () => {
+    const db = loadGameDatabase();
+    // 重点核验三大跨阶瓶颈：练气后期->筑基(5灵力+1草)、筑基后期->结丹(7灵力+2草)、结丹后期->引元婴劫(10灵力+3草)
+    expect(db.realms[2]).toMatchObject({ nextCostQi: 5, nextCostHerbs: 1, isBottleneck: true });
+    expect(db.realms[5]).toMatchObject({ nextCostQi: 7, nextCostHerbs: 2, isBottleneck: true });
+    expect(db.realms[8]).toMatchObject({
+      nextCostQi: 10,
+      nextCostHerbs: 3,
+      triggersTribulation: true,
+    });
+
+    // 每个流派开局仅自带唯一 1 张专属本命卡（copies === 1），并替换掉 1 张普通吐纳诀凑齐初始 10 张牌库
+    expect(db.lineages).toHaveLength(6);
+    for (const lin of db.lineages) {
+      expect(db.cardById[lin.signatureCardId]?.copies).toBe(1);
+    }
+  });
+
+  it('默认 zh-CN 与 en-US 双语词条包均 100% 覆盖全部境界、节点、流派、主牌与奇遇且支持热切换', () => {
+    // 抽检拍卖至宝与尾号奇遇，确认中英文双语 ID 映射 100% 严丝合缝零漏翻
+    expect(() => validateLocaleCompleteness('zh-CN')).not.toThrow();
+    registerLocaleBundle('en-US', enUSRaw as LocaleBundle);
+    expect(() => validateLocaleCompleteness('en-US')).not.toThrow();
+
+    const zh = getBundle('zh-CN');
+    expect(zh.cards['auc_donghuang'].name).toBe('东皇残钟');
+    expect(zh.encounters['enc_16'].name).toBe('云游仙商遗箱');
+
+    // 验证运行时语言热切换契约：切换至 en-US 后立即反映英文译名，切回 zh-CN 后恢复中文且零状态副作用
+    setLocale('en-US');
+    expect(getBundle().cards['auc_donghuang'].name).toBe('Eastern Emperor Bell');
+    setLocale('zh-CN');
+  });
+});

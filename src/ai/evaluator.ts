@@ -1,0 +1,532 @@
+// 基于 VU 价值锚点与场面态势的启发式 AI 动作评分模型（src/ai/evaluator.ts，处于 L3 智能决策层）。
+// 设计约束：AI 仅读取防透视裁剪后的 PlayerView（绝不偷看他人暗手牌或未翻牌库顺序），
+// 并严格在引擎输出的 legalActions 集合中打分择优，同时服务于单机对手、掉线托管与千局蒙特卡洛模拟。
+//
+// 核心估值单位约定（1 VU = 1 灵气 = 1 灵力 ≈ 0.5 灵石）：
+// - 突破一阶境界基础分 +120 ~ +260（随境界攀升递增，冲刺元婴渡劫最高优先级）；
+// - 采集缺失属性灵草 +38 ~ +55（凑齐三色破境硬门槛时额外叠加破境紧迫度权重）；
+// - 斩杀匹配本流派转职材料的妖兽 +45 ~ +75，废牌精简净化 +22 ~ +35，零收益空转动作严控 <= 0。
+
+import { loadGameDatabase } from '../data/loader';
+import type { GameAction } from '../shared/actions';
+import type {
+  AiProfileId,
+  CardConfig,
+  PlayerProjectedState,
+  PlayerView,
+  TrophyMaterial,
+} from '../shared/types';
+
+/** 四种差异化 AI 策略人格对核心行动维度的偏好乘数（对应单机不同风格对手与蒙特卡洛多流派生态） */
+interface ProfileWeights {
+  breakthrough: number;
+  herb: number;
+  slay: number;
+  pvp: number;
+  economy: number;
+  thinDeck: number;
+}
+
+const PROFILE_WEIGHTS: Record<AiProfileId, ProfileWeights> = {
+  // 求道破境型：优先抢占灵草、精简废牌、全速冲刺九阶与元婴雷劫，非必要不恋战
+  ascension: { breakthrough: 1.35, herb: 1.4, slay: 1.0, pvp: 0.75, economy: 1.0, thinDeck: 1.35 },
+  // 杀伐夺宝型：积极购买战斗法宝，高频率发起外圈主动进攻、场外截胡夺宝与护道者猎杀
+  aggressor: { breakthrough: 1.0, herb: 1.0, slay: 1.2, pvp: 1.45, economy: 0.95, thinDeck: 1.0 },
+  // 丹宝经营型：侧重常驻资源法宝、灵石积累与坊市稀有仙丹竞拍，靠中后期高经济爆发反超
+  alchemist: { breakthrough: 1.1, herb: 1.15, slay: 0.95, pvp: 0.8, economy: 1.4, thinDeck: 1.15 },
+  // 猎妖转职型：优先猎杀匹配本流派核心材料的妖兽，极速解锁 Lv2 与 Lv3 双分支神通成型
+  collector: { breakthrough: 1.05, herb: 1.05, slay: 1.45, pvp: 1.1, economy: 1.1, thinDeck: 1.0 },
+};
+
+/**
+ * 估算玩家静态面板战力期望（不含掷骰，双方平均 2D6=7 在做战力差比较时自然抵消）。
+ * 计算涵盖：
+ * - 流派当前层级基础战力（Lv1 / Lv2 / Lv3-A / Lv3-B）；
+ * - 境界刻度固定加成（realmIndex 0..8）；
+ * - 面前常驻战斗法宝的 passiveCombat，及作为防守方时的 passiveDefense；
+ * - 体修常驻防守 +1、元婴护道期防守 -1、多宝天君每件法宝 +1；
+ * - 不灭武神（体修 Lv3-A）因每颗骰子 <3 视为 3，单颗期望由 3.5 升至 (3+3+3+4+5+6)/6 = 4.0，双骰净增约 +1.0~1.3。
+ */
+function estimateStaticCombatPower(player: PlayerProjectedState, isDefender: boolean): number {
+  const db = loadGameDatabase();
+  const lin = db.lineageById[player.lineageId];
+  const tier =
+    player.lineageLevel === 1
+      ? lin.lv1
+      : player.lineageLevel === 2
+        ? lin.lv2
+        : player.lineageBranch === 'B'
+          ? lin.lv3B
+          : lin.lv3A;
+
+  let power = tier.combat + db.realms[player.realmIndex].pvpBonus;
+  for (const eq of player.treasures) {
+    const t = db.cardById[eq.cardId].treasure;
+    if (!t) continue;
+    power += t.passiveCombat + (isDefender ? t.passiveDefense : 0);
+  }
+  if (isDefender && player.lineageId === 'ti') power += 1;
+  if (isDefender && player.tribulationPending) power -= 1;
+  if (player.lineageId === 'qi' && player.lineageLevel === 3 && player.lineageBranch === 'A') {
+    power += player.treasures.length;
+  }
+  if (player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'A') {
+    // 不灭武神骰子保底 3 点，2D6 期望约比常人高 +1.3
+    power += 1.3;
+  }
+  return power;
+}
+
+/**
+ * 计算玩家当前大境界距离下一次瓶颈（破筑基/破结丹/引元婴劫）还缺多少株灵草。
+ * 数据样例：练气期(0..2)目标 1 草，筑基期(3..5)目标 2 草，结丹期(6..8)目标 3 草；
+ * 九转丹圣（丹修 Lv3-A）享受跨大境灵草 -1（保底 1），故筑基期仅需备 1 草、结丹期仅需备 2 草。
+ */
+function getNeededHerbsForNextBottleneck(player: PlayerProjectedState): number {
+  const targetHerbs = player.realmIndex <= 2 ? 1 : player.realmIndex <= 5 ? 2 : 3;
+  const danDiscount =
+    player.lineageId === 'dan' && player.lineageLevel === 3 && player.lineageBranch === 'A' ? 1 : 0;
+  const effectiveTarget = Math.max(1, targetHerbs - danDiscount);
+  return Math.max(0, effectiveTarget - player.herbs);
+}
+
+/**
+ * 获取玩家下一级功法晋升/转职所需的核心材料集合（用于引导 AI 在外圈优先猎杀对应产出的妖兽）。
+ * 数据样例：Lv1 剑修 -> Set{'xuantie'}；Lv2 剑修（可走诛仙剑狂或御剑谪仙） -> Set{'xuantie', 'lingyun'}。
+ */
+function getWantedMaterials(player: PlayerProjectedState): Set<TrophyMaterial> {
+  const db = loadGameDatabase();
+  if (player.lineageLevel >= 3) return new Set();
+  const lin = db.lineageById[player.lineageId];
+  const mats: TrophyMaterial[] =
+    player.lineageLevel === 1
+      ? lin.lv2.reqMaterials
+      : [...lin.lv3A.reqMaterials, ...lin.lv3B.reqMaterials];
+  return new Set(mats);
+}
+
+/**
+ * 基于 VU（Value Unit）锚点评估购入或拍得一张卡牌对当前玩家的长期构筑价值。
+ * 价值公式背景（见 docs/game-data-spec.md）：
+ * - 1 灵力 = 1.0 VU | 1 法力 = 1.1 VU | 1 灵石 = 1.8 VU | 抽 1 牌 = 1.5 VU | 放逐 1 废牌 = 2.2 VU；
+ * - 常驻循环法宝按单回合被动产出 × 2.5~3.2 折算跨回合复利价值；
+ * - 坊市拍卖卡因成交后直接置于个人牌库顶（下回合 100% 立即上手无需等待洗牌周期），赋予更高基础系数；
+ * - 牌组厚度动态负反馈：当总牌数 >=15 张时，购入 2 费低阶非删牌法术会降低核心卡上手率，主动扣减 8 分防牌库臃肿。
+ */
+function evaluateCardAcquisitionValue(
+  cardCfg: CardConfig,
+  player: PlayerProjectedState,
+  weights: ProfileWeights,
+): number {
+  if (cardCfg.isBasic) return -10;
+
+  const totalDeckSize =
+    player.handCount + player.deckCount + player.discard.length + player.treasures.length;
+
+  let score = cardCfg.cost * 2.4;
+  if (cardCfg.deckSource === 'auction') {
+    score = cardCfg.cost * 4.2;
+  }
+
+  if (cardCfg.category === 'treasure' && cardCfg.treasure) {
+    const t = cardCfg.treasure;
+    score +=
+      (t.passiveQi * 3.0 + t.passiveMana * 2.6 + t.passiveMove * 3.2) * weights.economy +
+      (t.passiveCombat * 2.5 + t.passiveDefense * 1.8) * weights.pvp +
+      t.passiveTribulation * 2.0 * weights.breakthrough +
+      t.onEquipHerbs * 5.0 * weights.herb;
+    if (player.lineageId === 'qi') score += 3.5;
+  } else {
+    // 牌库已较臃肿（>=15 张）时抑制购入 2 费低阶过渡牌，防止稀释高阶核心卡抽率
+    if (totalDeckSize >= 15 && cardCfg.cost <= 2 && cardCfg.id !== 'in_xisui') {
+      score -= 8;
+    }
+    if (cardCfg.id === 'in_xisui' || cardCfg.id === 'out_tuotai') {
+      score += 5.5 * weights.thinDeck;
+    }
+  }
+
+  // 破境仙丹按当前所处境界精准匹配价值
+  if (cardCfg.id === 'auc_zhujidan' && player.realmIndex <= 2) score += 9 * weights.breakthrough;
+  if (cardCfg.id === 'auc_jiedandan' && player.realmIndex <= 5) score += 11 * weights.breakthrough;
+  if (cardCfg.id === 'auc_poyingdan' && player.realmIndex >= 5) score += 13 * weights.breakthrough;
+
+  return score;
+}
+
+/**
+ * 为单条合法动作打分，分值最高者即为 AI 本步决策（核心行动优先级金字塔）：
+ * 1. 最高优（115~200 分）：功法升级转职、元婴引劫与九阶破境、已破境后单吃仙丹白升小阶、东皇残钟保送渡劫；
+ * 2. 次高优（88~112 分）：狙击正在元婴护道或仅剩 1 道基的残血对手、按最优增效顺序打光 0 费手牌与装备法宝；
+ * 3. 中段（40~85 分）：流派主动神通、外圈猎杀匹配转职材料的妖兽、购入高 VU 进阶法术与法宝；
+ * 4. 兜底（1 分）：无可增益操作时执行 END_TURN 推进回合，绝不空转。
+ */
+export function scoreLegalAction(
+  view: PlayerView,
+  player: PlayerProjectedState,
+  action: GameAction,
+  profile: AiProfileId,
+): number {
+  const db = loadGameDatabase();
+  const weights = PROFILE_WEIGHTS[profile];
+  const hand = player.hand ?? [];
+
+  switch (action.type) {
+    case 'MOVE': {
+      // 移动阶段选格策略：
+      // 1. 第 1 回合倾向留在内圈买 1 张低费过渡牌稳固灵力基底，第 2 回合起赋予外圈 +12 分驱动尽早出山；
+      // 2. 缺大境瓶颈灵草时以最高倍率冲向有草节点，阵符修额外偏好大荒奇遇格享受翻 2 选 1 收益。
+      const dest = db.mapById[action.targetNodeId];
+      let score = 0;
+      // 鼓励第 1 回合买完宗门牌后第 2 回合尽早出山抢资源
+      if (dest.ring === 'outer') {
+        score += 12;
+      } else {
+        score += view.round === 1 ? 8 : 2;
+      }
+
+      const needHerbs = getNeededHerbsForNextBottleneck(player);
+      if ((view.nodeHerbs[dest.id] ?? 0) > 0) {
+        // 全流派在外圈缺大境破境灵草时均优先抢占灵草格，同时控草压制丹修滚雪球
+        score += (needHerbs > 0 ? 25 : 13) * Math.max(1.05, weights.herb);
+      }
+      if (dest.type === 'encounter') {
+        score += (player.lineageId === 'zhen' ? 16 : 12) * weights.economy;
+      }
+      if (dest.type === 'market' && player.stones >= 2) {
+        score += 7 * weights.economy;
+      }
+      const drop = view.groundDrops[dest.id];
+      if (drop) {
+        score += (drop.stones * 3 + drop.herbs * 6);
+      }
+
+      // 杀伐型或场上有人正在元婴护道时，主动贴近目标准备狙击
+      for (const other of view.players) {
+        if (!other.alive || other.id === player.id) continue;
+        const dist =
+          dest.ring === 'outer' && db.mapById[other.nodeId].ring === 'outer'
+            ? Math.min(
+                Math.abs((dest.order ?? 0) - (db.mapById[other.nodeId].order ?? 0)),
+                12 - Math.abs((dest.order ?? 0) - (db.mapById[other.nodeId].order ?? 0)),
+              )
+            : 99;
+        if (dist <= 1 && other.tribulationPending) {
+          score += 25;
+        } else if (dist <= 1 && profile === 'aggressor') {
+          const advantage =
+            estimateStaticCombatPower(player, false) - estimateStaticCombatPower(other, true);
+          if (advantage >= 1.5) score += 9;
+        }
+      }
+      return score;
+    }
+
+    case 'PLAY_CARD': {
+      const card = hand.find((c) => c.instanceId === action.instanceId);
+      if (!card) return 0;
+      const cfg = db.cardById[card.cardId];
+      // 优先装备法宝（使器修本命卡淬器火种吃满法力加成），剑修本命卡养剑术最先打出吃满灵力加成
+      if (card.cardId === 'sig_jian') return 98;
+      if (cfg.category === 'treasure') return 95;
+      if (card.cardId === 'out_zhanyao') {
+        // 斩妖剑气留到斩妖之后再打可多赚灵石；若当前无妖可斩则直接打出拿法力
+        const canSlayNow = view.outerRow.some((c) => {
+          const mCfg = db.cardById[c.cardId];
+          return mCfg.category === 'monster' && player.mana >= mCfg.cost;
+        });
+        return canSlayNow ? 35 : 88;
+      }
+      return 90;
+    }
+
+    case 'UNEQUIP_CYCLE_TREASURE': {
+      // 防死循环铁律：仅当槽位已满，且手牌中有高价值新法宝急需腾位装备时才允许卸下旧循环法宝
+      const cap = db.realms[player.realmIndex].treasureCap + (player.lineageId === 'qi' ? 1 : 0);
+      if (player.treasures.length < cap) return -1000;
+      const eq = player.treasures.find((t) => t.instanceId === action.instanceId);
+      if (!eq) return -1000;
+      const eqVal = evaluateCardAcquisitionValue(db.cardById[eq.cardId], player, weights);
+      const bestHandTreasureVal = hand
+        .map((c) => db.cardById[c.cardId])
+        .filter((cfg) => cfg.category === 'treasure')
+        .reduce((max, cfg) => Math.max(max, evaluateCardAcquisitionValue(cfg, player, weights)), -999);
+      return bestHandTreasureVal > eqVal + 3 ? 60 + (bestHandTreasureVal - eqVal) : -1000;
+    }
+
+    case 'ACTIVATE_TREASURE': {
+      // 主阶段法宝主动激发评估：
+      // - 破境仙丹（筑基丹/结金丹）在跨越对应大境界后单吃可白拿 +1 小阶，优先级高于一切常规出牌（120 分）；
+      // - 循环过牌/产源法宝（灵药玉匣、九窍玉佩、灵犀纸鹤、山河社稷图）每回合白赚资源，无副作用必开；
+      // - 一次性弃置爆发法宝（聚灵蒲团 +2 灵力、凌虚飞舟 +3 灵力）仅在“开了就能立刻凑够当回合冲关灵力”时才激发。
+      const eq = player.treasures.find((t) => t.instanceId === action.instanceId);
+      if (!eq) return -500;
+      // 已筑基吃筑基丹或已结丹吃结金丹免费升小阶，无脑最高优
+      if (eq.cardId === 'auc_zhujidan' || eq.cardId === 'auc_jiedandan') return 120;
+      if (eq.cardId === 'auc_lingyaoxia') return 82;
+      if (eq.cardId === 'out_jiuqiao') {
+        return action.mode === 'herb' && getNeededHerbsForNextBottleneck(player) > 0 ? 78 : 74;
+      }
+      if (eq.cardId === 'in_zhihe' || eq.cardId === 'auc_shanhetu') return 72;
+      if (eq.cardId === 'out_jubaopen') return player.stones < 4 ? 68 : -20;
+      // 聚灵蒲团/凌虚飞舟仅在差一点灵力即可冲关时才舍得弃置爆发
+      const nextRealmQi = db.realms[player.realmIndex].nextCostQi;
+      const burstQi = eq.cardId === 'out_feizhou' ? 3 : 2;
+      if (!player.turnFlags.breakthroughUsed && player.qi < nextRealmQi && player.qi + burstQi >= nextRealmQi) {
+        return 76;
+      }
+      return -50;
+    }
+
+    case 'UPGRADE_LINEAGE': {
+      let score = action.targetLevel === 3 ? 135 : 125;
+      if (action.targetLevel === 3) {
+        // 杀伐型偏爱 A 分支猛攻，经营/破境型对丹修选 A（九转丹圣）、对剑修选 B（御剑谪仙）
+        if (profile === 'aggressor' && action.branch === 'A') score += 5;
+        if (player.lineageId === 'dan' && action.branch === 'A') score += 6;
+        if (player.lineageId === 'ti' && action.branch === 'A') score += 5;
+      }
+      return score;
+    }
+
+    case 'BREAKTHROUGH': {
+      // 冲关破境是《问鼎元婴》主胜利航道：优先使用仙丹减免，且避免在瓶颈前把刚需灵草烧光
+      const isBottleneck = db.realms[player.realmIndex].isBottleneck;
+      const neededAfter = isBottleneck ? 0 : (player.realmIndex < 2 ? 1 : player.realmIndex < 5 ? 2 : 3);
+      const herbsLeft = player.herbs - db.realms[player.realmIndex].nextCostHerbs - action.burnHerbs;
+      let score = 115 * weights.breakthrough;
+      if (action.useTreasureInstanceId) score += 15;
+      if (player.realmIndex === 8) score += 80; // 引元婴雷劫直接冲刺胜利！
+      if (!isBottleneck && action.burnHerbs > 0 && herbsLeft < neededAfter) {
+        score -= action.burnHerbs * 18;
+      }
+      return score;
+    }
+
+    case 'SLAY_MONSTER': {
+      // 外圈讨伐妖兽收益 = 即时灵石/灵草落袋 + 战利品经验与流派转职材料匹配奖励（匹配急需材料时额外 +12 权重）
+      const mon = view.outerRow.find((c) => c.instanceId === action.instanceId);
+      if (!mon) return 0;
+      const cfg = db.cardById[mon.cardId];
+      const m = cfg.monster!;
+      const wanted = getWantedMaterials(player);
+      const matchesMat = m.trophyMaterials.some((mat) => wanted.has(mat));
+      let score =
+        (m.rewardStones * 3.5 + m.rewardHerbs * 8 + m.trophyExp * 5 + (matchesMat ? 12 : 2)) *
+        weights.slay;
+      return 50 + score;
+    }
+
+    case 'BUY_CARD': {
+      const row = db.mapById[player.nodeId].ring === 'inner' ? view.innerRow : view.outerRow;
+      const card = row.find((c) => c.instanceId === action.instanceId);
+      if (!card) return 0;
+      const val = evaluateCardAcquisitionValue(db.cardById[card.cardId], player, weights);
+      return val > 0 ? 40 + val : -10;
+    }
+
+    case 'USE_LINEAGE_SKILL': {
+      if (action.subAction === 'dan_heal' && player.daoBase <= 2) return 85;
+      if (action.subAction === 'dan_qi' && getNeededHerbsForNextBottleneck(player) === 0) return 75;
+      if (action.subAction === 'dan_poison') return 70;
+      if (action.subAction === 'qi_slay') return 84;
+      if (action.subAction === 'mo_sacrifice' && player.lineageLevel === 3) return 66;
+      return -15;
+    }
+
+    case 'INITIATE_PVP': {
+      const target = view.players.find((p) => p.id === action.targetPlayerId);
+      if (!target) return -100;
+      const myPow = estimateStaticCombatPower(player, false);
+      const oppPow = estimateStaticCombatPower(target, true);
+      const diff = myPow - oppPow;
+      // 对正在护道渡劫、高境界领跑（>=6）或残血（<=1 道基）的敌人积极发起压制狙击
+      if (target.tribulationPending && diff >= -1.5) return 112;
+      if (target.daoBase === 1 && diff >= 0.5) return 102;
+      if (target.realmIndex >= 6 && target.realmIndex > player.realmIndex && diff >= 1.0) {
+        return 92;
+      }
+      if (diff >= (profile === 'aggressor' ? 1.0 : 2.5)) {
+        return 52 + diff * 6 * weights.pvp;
+      }
+      return -30;
+    }
+
+    case 'END_TURN':
+      return 1;
+
+    case 'DECLARE_SNATCH': {
+      // 场外“跳过下回合杀人夺宝”机会成本核算：
+      // - 普通修士跳过整整一回合的隐含产能损失约 16 VU，唯有对方刚买下高价值至宝/仙丹且己方战力领先 >=1.5 时才值得出手；
+      // - 蛮荒霸体（体修 Lv3-B）夺宝胜仅下回少抽 2 牌（约 6 VU 成本）无需跳回合，故压低门槛高频截胡压制全场。
+      if (!action.snatch) return 10;
+      const win = view.snatchWindow;
+      if (!win) return 0;
+      const buyer = view.players.find((p) => p.id === win.buyerId)!;
+      const cardCfg = db.cardById[win.purchasedCard.cardId];
+      const diff = estimateStaticCombatPower(player, false) - estimateStaticCombatPower(buyer, true);
+      const isManhuang =
+        player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'B';
+      const skipCost = isManhuang ? 6 : 16;
+      const gain = evaluateCardAcquisitionValue(cardCfg, player, weights) + diff * 3.5 * weights.pvp;
+      return gain > skipCost && diff >= (isManhuang ? 0 : 1.5) ? 25 + gain : 0;
+    }
+
+    case 'COMBAT_REACT': {
+      // PVP 决斗反应窗口算账：
+      // approxGap > 0 代表当前面板+骰子总点暂时落后对手（平局由守方获胜，故攻方 approxGap===0 时同样处于败势需补点）；
+      // 仅在交出单次法宝或灵符爆发（+2~+3 点）有望逆转战局（0 <= approxGap <= 6）时投入资源，大比分落后或已稳赢时果断 pass 留底牌。
+      if (action.reactionType === 'pass') return 10;
+      const combat = view.combat;
+      if (!combat) return 0;
+      const isAtk = combat.attackerId === player.id;
+      const opp = view.players.find(
+        (p) => p.id === (isAtk ? combat.defenderId : combat.attackerId),
+      )!;
+      const myDice = isAtk ? combat.attackerDice : combat.defenderDice;
+      const oppDice = isAtk ? combat.defenderDice : combat.attackerDice;
+      const approxGap =
+        estimateStaticCombatPower(opp, !isAtk) +
+        oppDice[0] +
+        oppDice[1] +
+        (isAtk ? combat.defenderReactionBonus : combat.attackerReactionBonus) -
+        (estimateStaticCombatPower(player, isAtk) +
+          myDice[0] +
+          myDice[1] +
+          (isAtk ? combat.attackerReactionBonus : combat.defenderReactionBonus));
+
+      // 诛仙剑狂骰子 <=3 必重投
+      if (action.reactionType === 'jian_reroll') {
+        const dieVal = myDice[action.dieIndex ?? 0];
+        return dieVal <= 3 && approxGap >= -1 ? 50 - dieVal : 5;
+      }
+      // 已经稳赢（领先 >=3 点）时保留一次性/循环法宝不浪费；落后但能靠爆发翻盘时果断交反应！
+      if (approxGap >= 0 && approxGap <= 6) {
+        return 40;
+      }
+      return 5;
+    }
+
+    case 'CHOOSE_DEFEAT_OUTCOME': {
+      // 战败三选一止损策略：
+      // 1. 若装有替劫免罚法宝（玄龟甲/东皇残钟）且当前仅剩 1 道基或正在护道渡劫，最高优激发免死（100 分）；
+      // 2. 濒死（daoBase<=1）、处于大境初阶（不可退阶将直接崩毁道基）或护道渡劫期，必交灵石买命逃往空外圈格（90 分）；
+      // 3. 道基充裕且不在大境初阶时，若灵石拮据（<5 石）则主动选受罚跌 1 小阶回宗门休整，保留灵石竞争力。
+      if (action.outcome === 'prevent_treasure') {
+        return player.daoBase <= 1 || player.tribulationPending ? 100 : 65;
+      }
+      if (action.outcome === 'pay_escape') {
+        const isCritical =
+          player.daoBase <= 1 ||
+          player.realmIndex === 0 ||
+          player.realmIndex === 3 ||
+          player.realmIndex === 6 ||
+          player.tribulationPending;
+        if (isCritical) return 90;
+        // 满血且非大境初阶时，若灵石不多则宁可退回宗门重整也不掏空拍卖资金
+        return player.stones >= 5 ? 55 : 20;
+      }
+      return 30;
+    }
+
+    case 'AUCTION_SELECT_CARD': {
+      const c = view.auctionRow.find((item) => item.instanceId === action.instanceId);
+      return c ? evaluateCardAcquisitionValue(db.cardById[c.cardId], player, weights) : 0;
+    }
+
+    case 'AUCTION_PLACE_BID': {
+      // 坊市明拍理性估值：将卡牌长期构筑分折算为灵石心理最高价 maxWilling，
+      // 仅按当前最低合法阶梯价 minNextBid 稳步加价 +1（绝不一口气自抬高价白送灵石），超出心理价位立即 pass 让牌。
+      if (action.bid === null) return 15;
+      const auction = view.auction;
+      if (!auction?.selectedCard) return 0;
+      const cardCfg = db.cardById[auction.selectedCard.cardId];
+      const maxWilling = Math.floor(
+        evaluateCardAcquisitionValue(cardCfg, player, weights) / 3.6,
+      );
+      if (action.bid <= maxWilling && action.bid === auction.minNextBid) {
+        return 30 + (maxWilling - action.bid);
+      }
+      return 0;
+    }
+
+    case 'RESOLVE_TRIBULATION': {
+      // 元婴雷劫献祭策略：若装有东皇残钟则直接 200 分最高优保送飞升；
+      // 否则计算当前留场被动加值，按需献祭法宝使总固定加值 >=5（配合 2D6 均值 7 达到期望 12 >= 9，兼顾高成功率与少损法宝）。
+      if (action.useDonghuangInstanceId) return 200;
+      let passive = player.lineageLevel;
+      for (const eq of player.treasures) {
+        passive += db.cardById[eq.cardId].treasure?.passiveTribulation ?? 0;
+      }
+      if (player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'A') {
+        passive += 2;
+      }
+      const sacIds = action.sacrificeTreasureIds ?? [];
+      // 献祭后期望 2D6(7) + 修正 >= 11（即修正 >= 4）即可拥有 ~83%+ 高渡劫率
+      const sacSet = new Set(sacIds);
+      let remainPassive = player.lineageLevel + (player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'A' ? 2 : 0);
+      for (const eq of player.treasures) {
+        if (!sacSet.has(eq.instanceId)) {
+          remainPassive += db.cardById[eq.cardId].treasure?.passiveTribulation ?? 0;
+        }
+      }
+      const totalMod = remainPassive + sacIds.length * 2;
+      return totalMod >= 5 ? 100 - sacIds.length * 5 : totalMod * 15;
+    }
+
+    case 'RESOLVE_ENCOUNTER_PICK':
+      return action.encounterId === 'enc_11' || action.encounterId === 'enc_04' ? 20 : 10;
+
+    case 'RESOLVE_ENCOUNTER_OPTION': {
+      // 大荒奇遇 A/B 风险权衡：
+      // - 无需掷骰的付费选项 B（如洗髓灵泉付 1 石删 2 抽 1、黑市散修付 2 石换灵草）性价比极高，优先选 B；
+      // - 需掷 2D6>=7（成功率 58.3%）且道基 >=2 无暴毙之忧时积极搏 B；高难检定 >=8/9 则仅杀伐激进型尝试，其余稳拿 A。
+      const top = view.pendingChoice;
+      if (!top || top.kind !== 'ENCOUNTER_CHOOSE_OPTION') return 0;
+      const enc = db.encounterById[top.encounterId];
+      if (action.choice === 'B') {
+        if (enc.optionB.rollTarget === null) return 25;
+        if (enc.optionB.rollTarget <= 7 && player.daoBase >= 2) return 22;
+        return profile === 'aggressor' ? 18 : 12;
+      }
+      return 16;
+    }
+
+    case 'RESOLVE_DISCARD_HAND': {
+      const c = hand.find((item) => item.instanceId === action.instanceIds[0]);
+      if (!c) return 0;
+      return db.cardById[c.cardId].isBasic ? 50 : 10 - db.cardById[c.cardId].cost;
+    }
+
+    case 'RESOLVE_BANISH_CARDS': {
+      // 洗髓删牌核心：只删基础废牌（吐纳诀/御气术），删得越多越好；绝不倒贴删高阶购入卡
+      const allKnown = [...hand, ...player.discard];
+      let score = 0;
+      for (const id of action.instanceIds) {
+        const found = allKnown.find((c) => c.instanceId === id);
+        if (!found) continue;
+        const cfg = db.cardById[found.cardId];
+        score += cfg.isBasic ? 30 : -40;
+      }
+      return score;
+    }
+
+    case 'RESOLVE_TELEPORT': {
+      if (!action.targetNodeId) return 5;
+      if ((view.nodeHerbs[action.targetNodeId] ?? 0) > 0) return 40;
+      if (db.mapById[action.targetNodeId].type === 'market') return 15;
+      return 8;
+    }
+
+    case 'RESOLVE_CLAIM_OUTER_CARD': {
+      const c = view.outerRow.find((item) => item.instanceId === action.instanceId);
+      return c ? evaluateCardAcquisitionValue(db.cardById[c.cardId], player, weights) : 0;
+    }
+
+    case 'RESOLVE_POISON_RESPONSE':
+      return action.payStones && player.stones >= 3 ? 20 : 15;
+
+    case 'RESOLVE_LOOT_CHOICE':
+      return action.lootType === 'herb' && getNeededHerbsForNextBottleneck(player) > 0 ? 30 : 20;
+  }
+}

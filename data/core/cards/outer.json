@@ -1,0 +1,379 @@
+[
+  {
+    "id": "out_tanmai",
+    "deckSource": "outer",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "qi",
+    "cost": 3
+  },
+  {
+    "id": "out_lieyang",
+    "deckSource": "outer",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "qi",
+    "cost": 3
+  },
+  {
+    "id": "out_wuqi",
+    "deckSource": "outer",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "qi",
+    "cost": 4
+  },
+  {
+    "id": "out_suodi",
+    "deckSource": "outer",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "qi",
+    "cost": 4
+  },
+  {
+    "id": "out_zhanyao",
+    "deckSource": "outer",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 4
+  },
+  {
+    "id": "out_tuotai",
+    "deckSource": "outer",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 5
+  },
+  {
+    "id": "out_wanjian",
+    "deckSource": "outer",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 6
+  },
+  {
+    "id": "out_tuntian",
+    "deckSource": "outer",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 6
+  },
+  {
+    "id": "out_jubaopen",
+    "deckSource": "outer",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 4,
+    "treasure": {
+      "kind": "resource",
+      "lifecycle": "cycle",
+      "activeTiming": "action",
+      "passiveQi": 1,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "out_zhuihunlei",
+    "deckSource": "outer",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 4,
+    "treasure": {
+      "kind": "combat",
+      "lifecycle": "once",
+      "activeTiming": "combat",
+      "passiveQi": 0,
+      "passiveMana": 0,
+      "passiveCombat": 1,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "out_chixiao",
+    "deckSource": "outer",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 5,
+    "treasure": {
+      "kind": "combat",
+      "lifecycle": "cycle",
+      "activeTiming": "combat",
+      "passiveQi": 0,
+      "passiveMana": 1,
+      "passiveCombat": 2,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "out_jiuqiao",
+    "deckSource": "outer",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 5,
+    "treasure": {
+      "kind": "resource",
+      "lifecycle": "once",
+      "activeTiming": "action",
+      "passiveQi": 1,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "out_feizhou",
+    "deckSource": "outer",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 5,
+    "treasure": {
+      "kind": "resource",
+      "lifecycle": "cycle",
+      "activeTiming": "action",
+      "passiveQi": 0,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 1,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 1,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "out_xuangui",
+    "deckSource": "outer",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 6,
+    "treasure": {
+      "kind": "combat",
+      "lifecycle": "once",
+      "activeTiming": "combat",
+      "passiveQi": 0,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 2,
+      "passiveMove": 0,
+      "passiveTribulation": 2,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "mon_shanzhu",
+    "deckSource": "outer",
+    "category": "monster",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "mana",
+    "cost": 2,
+    "monster": {
+      "rewardStones": 1,
+      "rewardHerbs": 0,
+      "rewardDraw": 0,
+      "rewardBanishDiscard": 0,
+      "trophyExp": 1,
+      "trophyMaterials": [
+        "xuantie"
+      ]
+    }
+  },
+  {
+    "id": "mon_dumang",
+    "deckSource": "outer",
+    "category": "monster",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "mana",
+    "cost": 2,
+    "monster": {
+      "rewardStones": 1,
+      "rewardHerbs": 0,
+      "rewardDraw": 0,
+      "rewardBanishDiscard": 0,
+      "trophyExp": 1,
+      "trophyMaterials": [
+        "yaodan"
+      ]
+    }
+  },
+  {
+    "id": "mon_linghu",
+    "deckSource": "outer",
+    "category": "monster",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "mana",
+    "cost": 2,
+    "monster": {
+      "rewardStones": 1,
+      "rewardHerbs": 0,
+      "rewardDraw": 0,
+      "rewardBanishDiscard": 0,
+      "trophyExp": 1,
+      "trophyMaterials": [
+        "lingyun"
+      ]
+    }
+  },
+  {
+    "id": "mon_kuilei",
+    "deckSource": "outer",
+    "category": "monster",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "mana",
+    "cost": 3,
+    "monster": {
+      "rewardStones": 1,
+      "rewardHerbs": 0,
+      "rewardDraw": 0,
+      "rewardBanishDiscard": 1,
+      "trophyExp": 1,
+      "trophyMaterials": [
+        "xuantie"
+      ]
+    }
+  },
+  {
+    "id": "mon_kuanglang",
+    "deckSource": "outer",
+    "category": "monster",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "mana",
+    "cost": 3,
+    "monster": {
+      "rewardStones": 2,
+      "rewardHerbs": 0,
+      "rewardDraw": 0,
+      "rewardBanishDiscard": 0,
+      "trophyExp": 1,
+      "trophyMaterials": [
+        "yaodan"
+      ]
+    }
+  },
+  {
+    "id": "mon_shuyao",
+    "deckSource": "outer",
+    "category": "monster",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "mana",
+    "cost": 4,
+    "monster": {
+      "rewardStones": 1,
+      "rewardHerbs": 0,
+      "rewardDraw": 1,
+      "rewardBanishDiscard": 0,
+      "trophyExp": 2,
+      "trophyMaterials": [
+        "lingyun"
+      ]
+    }
+  },
+  {
+    "id": "mon_jiankui",
+    "deckSource": "outer",
+    "category": "monster",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "mana",
+    "cost": 5,
+    "monster": {
+      "rewardStones": 2,
+      "rewardHerbs": 0,
+      "rewardDraw": 1,
+      "rewardBanishDiscard": 0,
+      "trophyExp": 2,
+      "trophyMaterials": [
+        "xuantie"
+      ]
+    }
+  },
+  {
+    "id": "mon_lieyanhu",
+    "deckSource": "outer",
+    "category": "monster",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "mana",
+    "cost": 5,
+    "monster": {
+      "rewardStones": 3,
+      "rewardHerbs": 0,
+      "rewardDraw": 0,
+      "rewardBanishDiscard": 0,
+      "trophyExp": 2,
+      "trophyMaterials": [
+        "yaodan"
+      ]
+    }
+  },
+  {
+    "id": "mon_jiaolong",
+    "deckSource": "outer",
+    "category": "monster",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "mana",
+    "cost": 7,
+    "monster": {
+      "rewardStones": 3,
+      "rewardHerbs": 1,
+      "rewardDraw": 0,
+      "rewardBanishDiscard": 0,
+      "trophyExp": 2,
+      "trophyMaterials": [
+        "xuantie",
+        "yaodan",
+        "lingyun"
+      ]
+    }
+  }
+]

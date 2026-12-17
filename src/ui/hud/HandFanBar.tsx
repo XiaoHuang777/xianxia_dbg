@@ -1,0 +1,320 @@
+// 底部物理弧形手牌扇区、四维资源脉冲球与新手防漏打结束回合操控台（src/ui/hud/HandFanBar.tsx，L6 界面层）。
+// 核心体验升级：
+// 1. 绑定 VFX 锚点（res-qi / res-mana / discard-pile）：手牌打出瞬间飞向对应灵力/法力球并激发球体缩放辉光脉冲；
+// 2. 扇形邻牌让位（.xx-hand-slot）：悬停任一张手牌时自动抬升放大并推开右侧邻牌，配合侧边 2.2× 高清大卡浮层零遮挡；
+// 3. 新手防呆提醒：当手牌中仍有可合法打出的 0 费手牌（如未打完本命卡或基础牌）便误点「结束回合」时，
+//    原地轻提示二次确认，防止新手漏打白亏整回合资源！
+
+// 扇形手牌人体工学、出牌顺序博弈与飞牌管线设计说明：
+// 1. 为什么「一键打基础牌」严格只筛选 `db.cardById[id].isBasic === true`（吐纳诀/御气术），而不把所有 0 费手牌全打出去：
+//    - 剑修本命卡《养剑术》若在斩妖或主动 PVP 之后打出，会白白损失 +1 灵力和平加成；
+//    - 器修本命卡《淬器火种》必须先从手牌装备一件常驻法宝再打，才能多赚 +1 法力；
+//    - 外圈法术《斩妖剑气》必须留在斩杀妖兽之后打出，才能按当回已斩妖数额外结算灵石；
+//    - 法术《凝神洗髓术》《卜算天机》《缩地成寸》会压入挂起二次点选栈阻塞主阶段；
+//    因此仅自动倾泻纯无副作用的基础牌，既省去每回合重复点 4~5 次吐纳诀的机械点击，又 100% 保留高阶出牌顺序微操乐趣！
+// 2. 飞牌视觉目标推导（inferHandCardFlightKind）：
+//    - 法宝类手牌 -> 'equip_treasure'（化作金印飞入右侧 `data-vfx-anchor="treasure-dock"` 常驻法宝坞）；
+//    - 纯法力杀伐牌 -> 'play_mana'（化作紫电飞入左侧 `data-vfx-anchor="res-mana"` 法力球并触发球体缩放脉冲）；
+//    - 其余产灵/综合法术 -> 'play_qi'（化作天青灵光飞入左侧 `data-vfx-anchor="res-qi"` 灵力球）。
+// 3. 牌堆透明化入口：左下三枚紧凑按钮实时回显剩余暗抽牌堆、公开弃牌堆与全局放逐区张数，随时点击查阅卡组构成。
+
+// 底部手牌栏响应式与交互状态流转备忘（供后续扩充手牌快捷键 1~9、拖拽出牌或手牌上限遗物时参考）：
+// - 状态重置：每当权威状态版本号 `view.stateVersion` 递增（代表有新动作被成功结算），`useEffect` 自动将 `confirmEndWithPlayable` 复位为 false，
+//   保证二次确认警告只在当步误点时短暂出现，一旦玩家接着打牌便立即恢复清爽的单颗金色【结束回合】主印章；
+// - 扇形倾角算法：设当前手牌总数为 N，中心索引 `mid = (N - 1) / 2`，第 idx 张牌旋转 `(idx - mid) * 1.6°`（如 5 张牌依次为 -3.2°, -1.6°, 0°, +1.6°, +3.2°），
+//   既保留实体纸牌桌游的弧形握持美感，又不会因边缘倾角过大导致首尾卡牌标题倾斜难认；
+// - 法宝满槽即时诊断：当玩家在 `TURN_ACTION` 阶段抽到法宝牌但当前常驻法宝槽已满（如练气期已装满 2 件法宝）时，
+//   该手牌不会莫名其妙变成无提示灰卡，而是在卡底明确打出 `法宝槽满 / Slots Full` 角标，引导玩家去右侧法宝坞点【激发】或【卸下】腾位！
+//
+// 四维修仙资源晶石球语义与跨回合生命周期对照（新手一眼区分“当回必花”与“长线囤积”）：
+// - 灵力（Qi，天青色，`data-vfx-anchor="res-qi"`）：当回合临时购买力与破境冲关能量，回合结束自动清零，鼓励当回合尽数转化为新卡或修为；
+// - 法力（Mana，紫电色，`data-vfx-anchor="res-mana"`）：当回合临时外圈讨伐妖兽与主动发起 1v1 决斗能量，回合结束自动清零；
+// - 灵石（Stones，鎏金色）：跨回合永久保值硬通货，用于万宝坊市明拍竞价、大荒奇遇交易及 PVP 战败破财免灾；
+// - 灵草（Herbs，翡翠色，上限 4 株）：跨回合保留的天材地宝，既是跨越大境瓶颈的刚需引子，也可在冲关时按“1 草抵 3 灵力”燃烧冲刺。
+//
+// 新手防漏打保护（Unplayed-Card Guard）触发条件：
+// - 仅当处于本人 `TURN_ACTION` 阶段、手牌中仍存在引擎判定此刻可合法打出的手牌（`playableHandActions.length > 0`），且玩家首次点击【结束回合】时，
+//   原地展开醒目琥珀色提醒条（支持点“先去打牌”取消或点“仍要结束”强行留牌过回合，兼顾结丹期战术留牌需求）。
+import React, { useEffect, useState } from 'react';
+import { getBundle, getLocale } from '../../data/i18n';
+import { loadGameDatabase } from '../../data/loader';
+import type { CardFlightKind } from '../../presentation/vfx/card-flight';
+import type { GameAction } from '../../shared/actions';
+import type { PlayerView } from '../../shared/types';
+import { CardView } from '../cards/CardView';
+
+/**
+ * 底部手牌扇区与四维资源主控台入参契约：
+ * 遵循视觉动线最短原则，将当回高频跳动的灵力/法力晶石球紧贴扇形手牌左侧排布，右侧固定一键连打基础牌与防漏打结束回合印章。
+ */
+export interface HandFanBarProps {
+  view: PlayerView;
+  speedScale: 1 | 2;
+  onAction: (action: GameAction) => void;
+  onOpenPileModal: (pile: 'deck' | 'discard' | 'banished') => void;
+}
+
+/** 依据卡牌类别与主要产出判断打牌飞牌轨迹应飞向灵力球、法力球还是常驻法宝坞 */
+function inferHandCardFlightKind(cardId: string): CardFlightKind {
+  const db = loadGameDatabase();
+  const cfg = db.cardById[cardId];
+  if (cfg?.category === 'treasure') return 'equip_treasure';
+  if (
+    cardId === 'starter_yuqi' ||
+    cardId === 'sig_mo' ||
+    cardId === 'in_jianzhi' ||
+    cardId === 'out_lieyang' ||
+    cardId === 'out_zhanyao' ||
+    cardId === 'out_wanjian'
+  ) {
+    return 'play_mana';
+  }
+  return 'play_qi';
+}
+
+export const HandFanBar: React.FC<HandFanBarProps> = ({
+  view,
+  speedScale,
+  onAction,
+  onOpenPileModal,
+}) => {
+  const db = loadGameDatabase();
+  const isEn = getLocale() === 'en-US';
+  const bundle = getBundle();
+  const self = view.players.find((p) => p.id === view.viewerId);
+  const [confirmEndWithPlayable, setConfirmEndWithPlayable] = useState(false);
+
+  // 状态推进后自动收起未打完牌的二次确认提示
+  useEffect(() => {
+    setConfirmEndWithPlayable(false);
+  }, [view.stateVersion]);
+
+  if (!self) return null;
+
+  // 建立当前可合法打出卡牌实例字典（playActionByInstance）与结束回合动作句柄（endTurnAction）：
+  // 移动选格期或弹窗中断期这两项均为空，自动禁用手牌点击与结束按钮，从 UI 源头阻断越阶段误触。
+  const hand = self.hand ?? [];
+  const playActionByInstance = new Map<string, GameAction>();
+  let endTurnAction: GameAction | null = null;
+
+  for (const act of view.legalActions) {
+    if (act.type === 'PLAY_CARD') playActionByInstance.set(act.instanceId, act);
+    if (act.type === 'END_TURN') endTurnAction = act;
+  }
+
+  // 筛选无顺序依赖的基础牌（吐纳诀/御气术），支持一键自动倾泻连打
+  const basicPlayableActions = hand
+    .filter((c) => db.cardById[c.cardId]?.isBasic && playActionByInstance.has(c.instanceId))
+    .map((c) => playActionByInstance.get(c.instanceId)!);
+
+  // 错峰 48ms 依次发射全部无顺序亏损的基础牌（吐纳诀/御气术）：
+  // 既能在屏幕上划出错落有致的并发飞牌流光与连拨古琴弦音，又保留《养剑术》《淬器火种》《斩妖剑气》等顺序敏感牌由玩家亲手微操。
+  const handlePlayAllBasics = () => {
+    basicPlayableActions.forEach((act, index) => {
+      if (index === 0) {
+        onAction(act);
+      } else {
+        setTimeout(() => onAction(act), index * 48);
+      }
+    });
+  };
+
+  // 新手防漏打保护（Onboarding Guard）：
+  // 若玩家在 TURN_ACTION 阶段手牌里仍有尚未打出的可打卡牌（playActionByInstance.size > 0）便点击「结束回合」，
+  // 首次点击先切换为内联醒目双按钮提示“仍有未打出的手牌！[仍结束] [继续打]”，彻底避免新手误触白白把满手灵力牌弃掉。
+  const handleClickEndTurn = () => {
+    if (!endTurnAction) return;
+    if (playActionByInstance.size > 0 && !confirmEndWithPlayable) {
+      setConfirmEndWithPlayable(true);
+      return;
+    }
+    setConfirmEndWithPlayable(false);
+    onAction(endTurnAction);
+  };
+
+  return (
+    <div className="xx-bottom-hand-bar">
+      {/* 左侧：本人核心四维资源晶石球（绑定飞牌落点锚点）与牌堆查看入口 */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          minWidth: 'calc(198 * var(--u))',
+          borderRight: '1px solid rgba(201,164,92,0.25)',
+          paddingRight: 12,
+        }}
+      >
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+          <div
+            data-vfx-anchor="res-qi"
+            className="xx-tag"
+            style={{ background: 'rgba(56,189,248,0.18)', color: '#7dd3fc', justifyContent: 'space-between' }}
+          >
+            <span>{bundle.ui.labelQi}</span>
+            <strong style={{ fontSize: '1.2em' }}>{self.qi}</strong>
+          </div>
+          <div
+            data-vfx-anchor="res-mana"
+            className="xx-tag"
+            style={{ background: 'rgba(192,132,252,0.18)', color: '#e9d5ff', justifyContent: 'space-between' }}
+          >
+            <span>{bundle.ui.labelMana}</span>
+            <strong style={{ fontSize: '1.2em' }}>{self.mana}</strong>
+          </div>
+          <div
+            className="xx-tag"
+            style={{ background: 'rgba(251,191,36,0.18)', color: '#fde68a', justifyContent: 'space-between' }}
+          >
+            <span>{bundle.ui.labelStone}</span>
+            <strong style={{ fontSize: '1.15em' }}>{self.stones}</strong>
+          </div>
+          <div
+            className="xx-tag"
+            style={{ background: 'rgba(52,211,153,0.18)', color: '#6ee7b7', justifyContent: 'space-between' }}
+          >
+            <span>{bundle.ui.labelHerb}</span>
+            <strong style={{ fontSize: '1.15em' }}>{self.herbs}</strong>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 5 }}>
+          <button
+            className="xx-btn"
+            style={{ padding: '5px 7px', fontSize: '0.86em', flex: 1 }}
+            onClick={() => onOpenPileModal('deck')}
+          >
+            {bundle.ui.labelDeck}({self.deckCount})
+          </button>
+          <button
+            data-vfx-anchor="discard-pile"
+            className="xx-btn"
+            style={{ padding: '5px 7px', fontSize: '0.86em', flex: 1 }}
+            onClick={() => onOpenPileModal('discard')}
+          >
+            {bundle.ui.labelDiscard}({self.discard.length})
+          </button>
+          <button
+            className="xx-btn"
+            style={{ padding: '5px 7px', fontSize: '0.86em' }}
+            onClick={() => onOpenPileModal('banished')}
+          >
+            {bundle.ui.labelBanish}({view.banishedCount})
+          </button>
+        </div>
+      </div>
+
+      {/* 中央：物理感扇形微弧手牌列 */}
+      <div className="xx-hand-fan-list">
+        {hand.length === 0 ? (
+          <div style={{ color: '#94a3b8', fontSize: '1em', alignSelf: 'center', textAlign: 'center' }}>
+            {view.priorityPlayerId === view.viewerId
+              ? isEn
+                ? 'All hand cards played — Buy cards, Slay monsters, Breakthrough, or End Turn'
+                : '本回合手牌已悉数打出，可在右侧购牌 / 斩妖 / 破境冲关或结束回合'
+              : isEn
+                ? 'Meditating off-turn (Hand refills at turn start; 2D6 Duels & Snatch use equipped Treasures)'
+                : '场外调息中（回合初自动抽满手牌；零手牌亦可参与场外夺宝与 2D6 决斗）'}
+          </div>
+        ) : (
+          // 计算每张手牌相对于扇面中心的微旋转角（每张偏移 1.6°），外层包裹 .xx-hand-slot 实现悬停时右侧邻牌自动向右平移让位
+          hand.map((item, idx) => {
+            const playAct = playActionByInstance.get(item.instanceId);
+            const cfg = db.cardById[item.cardId];
+            const mid = (hand.length - 1) / 2;
+            const angle = (idx - mid) * 1.6;
+            return (
+              <div
+                key={item.instanceId}
+                className="xx-hand-slot"
+                style={{
+                  transform: `rotate(${angle}deg)`,
+                  transformOrigin: 'bottom center',
+                }}
+              >
+                <CardView
+                  cardId={item.cardId}
+                  zoneLabel={isEn ? 'Your Hand' : '当前手牌'}
+                  actionMode={playAct ? 'playable' : 'none'}
+                  flightKind={playAct ? inferHandCardFlightKind(item.cardId) : undefined}
+                  speedScale={speedScale}
+                  actionBadge={
+                    playAct
+                      ? cfg?.category === 'treasure'
+                        ? isEn
+                          ? 'Equip'
+                          : '装备法宝'
+                        : isEn
+                          ? 'Play'
+                          : '打出运功'
+                      : cfg?.category === 'treasure' && view.phase === 'TURN_ACTION'
+                        ? isEn
+                          ? 'Slots Full'
+                          : '法宝槽满'
+                        : undefined
+                  }
+                  onClick={playAct ? () => onAction(playAct) : undefined}
+                />
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* 右侧：一键连打基础牌与防漏打结束回合主印章 */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          minWidth: 'calc(152 * var(--u))',
+          borderLeft: '1px solid rgba(201,164,92,0.25)',
+          paddingLeft: 12,
+        }}
+      >
+        {basicPlayableActions.length > 0 && (
+          <button
+            className="xx-btn xx-btn-jade"
+            style={{ fontSize: '0.9em', padding: '7px 10px' }}
+            onClick={handlePlayAllBasics}
+          >
+            {bundle.ui.playAllBasics}({basicPlayableActions.length})
+          </button>
+        )}
+
+        {confirmEndWithPlayable ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <span style={{ fontSize: '0.82em', color: '#fde68a', textAlign: 'center' }}>
+              {isEn ? 'Unplayed cards remain!' : '仍有未打出的手牌！'}
+            </span>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button
+                className="xx-btn xx-btn-danger"
+                style={{ flex: 1, padding: '6px 6px', fontSize: '0.85em' }}
+                onClick={() => endTurnAction && onAction(endTurnAction)}
+              >
+                {isEn ? 'End' : '仍结束'}
+              </button>
+              <button
+                className="xx-btn"
+                style={{ flex: 1, padding: '6px 6px', fontSize: '0.85em' }}
+                onClick={() => setConfirmEndWithPlayable(false)}
+              >
+                {isEn ? 'Back' : '继续打'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            className="xx-btn xx-btn-gold"
+            style={{ padding: '12px 14px', fontSize: '1.05em' }}
+            disabled={!endTurnAction}
+            onClick={handleClickEndTurn}
+          >
+            {bundle.ui.endTurn}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};

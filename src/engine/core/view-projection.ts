@@ -1,0 +1,168 @@
+// 客机防透视视野裁剪（projectPlayerView）与中途存档快照序列化（Save/Load）模块（规则 9–10）。
+// 安全红线：任何发往非权威客户端的 PlayerView 与 GameEvent[] 中，
+// 绝对禁止出现其他玩家的手牌具体 cardId/instanceId，以及任何未翻开牌库（含本人抽牌堆）的真实排序。
+// 联机防作弊闭环：客机即便通过调试工具篡改本地内存中的 PlayerView，因其仅向房主发送纯意图 GameAction，
+// 房主权威引擎仍会基于未裁剪的 FullGameState 重新调用 getLegalActions 校验合法性，从架构根源杜绝透视牌序与伪造出牌。
+
+import type { GameAction } from '../../shared/actions';
+import type { GameEvent } from '../../shared/events';
+import type {
+  FullGameState,
+  PendingChoice,
+  PlayerProjectedState,
+  PlayerView,
+} from '../../shared/types';
+
+/**
+ * 将权威完整状态裁剪为特定观察者（viewerId）的专属安全视图。
+ * 示例：viewerId="p1" 时，p2.hand 恒为 null（仅保留 handCount=5），p1.deckCardCounts 仅统计剩余张数不暴露顺序。
+ */
+export function buildProjectedPlayerView(
+  state: FullGameState,
+  viewerId: string,
+  priorityPlayerId: string | null,
+  legalActions: GameAction[],
+  stateVersion = 0,
+): PlayerView {
+  const projectedPlayers: PlayerProjectedState[] = state.players.map((p) => {
+    const isSelf = p.id === viewerId;
+    let deckCardCounts: Record<string, number> | null = null;
+
+    // 即使对观察者本人（isSelf=true），也只统计剩余抽牌堆中每种 cardId 的数量字典（如 { starter_tuna: 3 }），
+    // 绝不下发有序数组 p.deck，从而杜绝本机玩家通过内存检视器或控制台预知“下一抽具体是什么牌”。
+    if (isSelf) {
+      deckCardCounts = {};
+      for (const card of p.deck) {
+        deckCardCounts[card.cardId] = (deckCardCounts[card.cardId] ?? 0) + 1;
+      }
+    }
+
+    // 解构剔除权威对象上的原始 hand 与 deck 数组，仅向本人开放 hand 副本，向所有其他观察者严格输出 hand: null；
+    // 公开区字段（当回合已打出法术、装备法宝、战利品、公开弃牌堆）则做防御性拷贝，避免 UI 层意外篡改底层状态。
+    const { hand, deck, ...publicFields } = p;
+    return {
+      ...publicFields,
+      playedCards: p.playedCards.slice(),
+      treasures: p.treasures.map((t) => ({ ...t })),
+      trophies: p.trophies.map((tr) => ({ ...tr, materials: [...tr.materials] })),
+      discard: p.discard.slice(),
+      turnFlags: { ...p.turnFlags },
+      handCount: hand.length,
+      hand: isSelf ? hand.map((c) => ({ ...c })) : null,
+      deckCount: deck.length,
+      deckCardCounts,
+    };
+  });
+
+  // 提取挂起选择栈顶项（若存在）供前端弹出对应二次确认模态框：
+  // 隐私边界：阵符修踏入奇遇格触发的 ENCOUNTER_PICK_CARD 包含暗翻的 2 张奇遇 ID（其中未选中的 1 张将置入奇遇牌库底属于非公开暗信息），
+  // 因此当 viewerId 不是该阵符修本人时，必须将 encounterIds 替换为 'hidden_encounter_*' 掩码占位符，严防对手记牌推算牌库底！
+  const topPending =
+    state.pendingChoices.length > 0
+      ? { ...state.pendingChoices[state.pendingChoices.length - 1] }
+      : null;
+
+  // 若阵符修正在暗选 2 张奇遇，对其他玩家掩码具体奇遇 ID
+  let safePending: PendingChoice | null = topPending;
+  if (
+    safePending &&
+    safePending.kind === 'ENCOUNTER_PICK_CARD' &&
+    safePending.playerId !== viewerId
+  ) {
+    safePending = {
+      ...safePending,
+      encounterIds: ['hidden_encounter_1', 'hidden_encounter_2'],
+    };
+  }
+
+  // 组装最终下发给客机或前端 Store 的只读安全视图：
+  // - innerDeck / outerDeck / auctionDeck / encounterDeck 全部压缩为纯整数剩余张数（*Count），零卡牌序列泄露；
+  // - rngState 随机数种子绝不包含在 PlayerView 中，彻底斩断客户端通过种子离线推演未来骰子点数的作弊路径。
+  return {
+    viewerId,
+    matchId: state.matchId,
+    stateVersion,
+    playerCount: state.playerCount,
+    round: state.round,
+    activePlayerIndex: state.activePlayerIndex,
+    priorityPlayerId,
+    phase: state.phase,
+    players: projectedPlayers,
+    nodeHerbs: { ...state.nodeHerbs },
+    groundDrops: { ...state.groundDrops },
+    auctionTokenNodeId: state.auctionTokenNodeId,
+    innerDeckCount: state.innerDeck.length,
+    innerRow: state.innerRow.slice(),
+    outerDeckCount: state.outerDeck.length,
+    outerRow: state.outerRow.slice(),
+    outerDiscardCount: state.outerDiscard.length,
+    auctionDeckCount: state.auctionDeck.length,
+    auctionRow: state.auctionRow.slice(),
+    auctionDiscardCount: state.auctionDiscard.length,
+    encounterDeckCount: state.encounterDeck.length,
+    banishedCount: state.banishedCards.length,
+    banishedCards: state.banishedCards.slice(),
+    pendingChoice: safePending,
+    snatchWindow: state.snatchWindow
+      ? { ...state.snatchWindow, candidatePlayerIds: state.snatchWindow.candidatePlayerIds.slice() }
+      : null,
+    combat: state.combat
+      ? {
+          ...state.combat,
+          attackerDice: [...state.combat.attackerDice],
+          defenderDice: [...state.combat.defenderDice],
+        }
+      : null,
+    auction: state.auction
+      ? { ...state.auction, activeBidderIds: state.auction.activeBidderIds.slice() }
+      : null,
+    tribulation: state.tribulation ? { ...state.tribulation } : null,
+    legalActions,
+    winnerId: state.winnerId,
+    victoryReason: state.victoryReason,
+  };
+}
+
+/**
+ * 按接收者裁剪事件流：剥离其他玩家抽牌事件中的暗牌 cardIds。
+ * 安全原因：若不过滤事件流，客机虽无法从 PlayerView 看到他人手牌，却能通过监听每回合初的 CARDS_DRAWN 事件重建他人完整手牌。
+ */
+export function projectEventsForViewer(events: GameEvent[], viewerId: string): GameEvent[] {
+  // 为什么对非抽牌事件仍执行 structuredClone：
+  // 单机模式下权威端与前端共享同一 JS 堆，深拷贝事件对象可阻断前端动画层意外修改事件属性反污染回放日志。
+  return events.map((ev) => {
+    if (ev.type === 'CARDS_DRAWN' && ev.playerId !== viewerId) {
+      return { ...ev, cardIds: [] };
+    }
+    return structuredClone(ev);
+  });
+}
+
+/**
+ * 将完整权威状态序列化为可写入本地磁盘或 Steam Cloud 的确定性 JSON 字符串。
+ * 附加 schemaVersion=1 信封，便于未来版本迭代时识别旧存档并给出迁移或兼容提示。
+ */
+export function serializeFullGameState(state: FullGameState): string {
+  return JSON.stringify({
+    schemaVersion: 1,
+    fullState: state,
+  });
+}
+
+/**
+ * 从 JSON 字符串恢复并校验完整权威状态。
+ * 信任边界防御：存档文件可能因磁盘断电写半截或玩家手动改坏 JSON，此处强制核验 schemaVersion 与关键数组结构，
+ * 校验失败时抛出明确可读异常供 UI 提示“存档损坏”并回退主菜单，而非进入半残状态引发后续深层崩溃。
+ */
+export function deserializeFullGameState(raw: string): FullGameState {
+  const parsed = JSON.parse(raw) as { schemaVersion?: number; fullState?: FullGameState };
+  if (
+    parsed?.schemaVersion !== 1 ||
+    !parsed.fullState ||
+    typeof parsed.fullState.matchId !== 'string' ||
+    !Array.isArray(parsed.fullState.players)
+  ) {
+    throw new Error('存档快照格式损坏或版本不兼容');
+  }
+  return structuredClone(parsed.fullState);
+}

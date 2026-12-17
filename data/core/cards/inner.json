@@ -1,0 +1,144 @@
+[
+  {
+    "id": "in_yinqi",
+    "deckSource": "inner",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "qi",
+    "cost": 2
+  },
+  {
+    "id": "in_xisui",
+    "deckSource": "inner",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "qi",
+    "cost": 2
+  },
+  {
+    "id": "in_jianzhi",
+    "deckSource": "inner",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "qi",
+    "cost": 2
+  },
+  {
+    "id": "in_zhoutian",
+    "deckSource": "inner",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 3,
+    "costType": "qi",
+    "cost": 3
+  },
+  {
+    "id": "in_fenglu",
+    "deckSource": "inner",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 3
+  },
+  {
+    "id": "in_putuan",
+    "deckSource": "inner",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 3,
+    "treasure": {
+      "kind": "resource",
+      "lifecycle": "cycle",
+      "activeTiming": "action",
+      "passiveQi": 1,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "in_qinggang",
+    "deckSource": "inner",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 3,
+    "treasure": {
+      "kind": "combat",
+      "lifecycle": "cycle",
+      "activeTiming": "combat",
+      "passiveQi": 0,
+      "passiveMana": 0,
+      "passiveCombat": 1,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "in_zhihe",
+    "deckSource": "inner",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 4,
+    "treasure": {
+      "kind": "resource",
+      "lifecycle": "cycle",
+      "activeTiming": "action",
+      "passiveQi": 0,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 1,
+      "passiveTribulation": 0,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  },
+  {
+    "id": "in_ziqi",
+    "deckSource": "inner",
+    "category": "spell",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 4
+  },
+  {
+    "id": "in_yupai",
+    "deckSource": "inner",
+    "category": "treasure",
+    "isBasic": false,
+    "copies": 2,
+    "costType": "qi",
+    "cost": 5,
+    "treasure": {
+      "kind": "combat",
+      "lifecycle": "once",
+      "activeTiming": "defeat",
+      "passiveQi": 0,
+      "passiveMana": 0,
+      "passiveCombat": 0,
+      "passiveDefense": 0,
+      "passiveMove": 0,
+      "passiveTribulation": 1,
+      "passiveEscapeDiscount": 0,
+      "onEquipHerbs": 0
+    }
+  }
+]

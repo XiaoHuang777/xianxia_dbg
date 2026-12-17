@@ -1,0 +1,10 @@
+﻿index,name,pvpBonus,escapeCost,treasureCap,baseMoveBonus,nextCostQi,nextCostHerbs,isBottleneck
+0,练气初期,0,2,2,0,4,0,false
+1,练气中期,1,2,2,0,5,0,false
+2,练气后期,2,2,2,0,5,1,true
+3,筑基初期,3,3,3,0,6,0,false
+4,筑基中期,4,3,3,0,7,0,false
+5,筑基后期,5,3,3,0,7,2,true
+6,结丹初期,6,4,4,1,8,0,false
+7,结丹中期,7,4,4,1,9,0,false
+8,结丹后期,8,4,4,1,10,3,true
