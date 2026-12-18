@@ -19,6 +19,20 @@ export const LINEAGE_COLORS: Record<LineageId, number> = {
   qi: 0xfbbf24,   // 百炼炽金
 };
 
+// 定制国风多态硬件鼠标指针（SVG Data-URI，由 DOM CSS 与 WebGL/Canvas2D 星盘画布同源共享，0ms 硬件级响应）：
+// 1. DEFAULT：墨玉镶金基础仙简游标；
+// 2. ACTION ：鎏金灵指点选游标（可走星宿、可打出手牌、可点击按钮）；
+// 3. BUY    ：鎏金古铜钱买牌游标（仙市灵力足够可购入的卡牌）；
+// 4. ATTACK ：赤金飞剑准星游标（仙市法力足够可讨伐的妖兽、邻格挑战对手按钮）；
+// 5. INSPECT：青玉琉璃灵眸检视游标（条件暂未满足的仙市牌、非目标星宿、法宝槽与战报词条，既有交互反馈又明确区分可执行操作）。
+export const GAME_CURSORS = {
+  default: `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'><path d='M3 2L11 23L14.5 15.2L22.5 12L3 2Z' fill='%23163b47' stroke='%23eab308' stroke-width='1.8' stroke-linejoin='round'/><path d='M5.5 5.2L11.2 18.8L13.5 14L18.4 12L5.5 5.2Z' fill='%2338bdf8' fill-opacity='0.35'/></svg>") 3 2, default`,
+  action: `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'><path d='M3 2L10.8 23.5L14.6 15.5L23 12L3 2Z' fill='%23d97706' stroke='%23fef08a' stroke-width='2' stroke-linejoin='round'/><circle cx='10.5' cy='10.5' r='2.3' fill='%23fffbeb'/></svg>") 3 2, pointer`,
+  buy: `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'><circle cx='14' cy='14' r='10.5' fill='%2378350f' fill-opacity='0.94' stroke='%23fde047' stroke-width='2.2'/><rect x='10.5' y='10.5' width='7' height='7' rx='1' fill='none' stroke='%23fef08a' stroke-width='1.7'/><path d='M14 2V5M14 23V26M2 14H5M23 14H26' stroke='%23fde047' stroke-width='1.8' stroke-linecap='round'/></svg>") 14 14, pointer`,
+  attack: `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'><circle cx='14' cy='14' r='9.5' fill='%234c0519' fill-opacity='0.6' stroke='%23fb7185' stroke-width='1.8' stroke-dasharray='4 2.5'/><path d='M6 22L21.5 6.5M21.5 6.5H16.5M21.5 6.5V11.5M7.5 16.5L11.5 20.5' stroke='%23fef08a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/></svg>") 14 14, crosshair`,
+  inspect: `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'><circle cx='12' cy='12' r='7.8' fill='%23133844' fill-opacity='0.84' stroke='%237dd3fc' stroke-width='2'/><circle cx='12' cy='12' r='2.3' fill='%23fde047'/><path d='M17.8 17.8L24.5 24.5' stroke='%23eab308' stroke-width='2.6' stroke-linecap='round'/></svg>") 12 12, help`,
+} as const;
+
 export const DESIGN_SIZE = 760;
 export const CENTER = DESIGN_SIZE / 2;
 export const INNER_RADIUS = 126;

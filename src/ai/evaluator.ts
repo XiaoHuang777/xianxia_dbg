@@ -393,11 +393,21 @@ export function scoreLegalAction(
       return -30;
     }
 
-    case 'END_TURN':
-      return 1;
+    case 'END_TURN': {
+      // 战术留牌评估：无留牌常规结束回合基础分为 1；
+      // 若此时手牌仍余下未打出的高价值功能牌（如本回合无怪可打而暂未交出的《斩妖剑气》），赋予 1.5 分顺手封存留到下回合凑 6 张手牌爆发，
+      // 对 0 费基础牌（吐纳诀/御气术）则给负分绝不占用留牌位。
+      if (!action.keepCardInstanceId) return 1;
+      const kept = hand.find((c) => c.instanceId === action.keepCardInstanceId);
+      if (!kept) return -10;
+      const keptCfg = db.cardById[kept.cardId];
+      if (!keptCfg || keptCfg.isBasic) return -10;
+      return 1.5 + keptCfg.cost * 0.1;
+    }
 
     case 'DECLARE_SNATCH': {
-      // 场外“跳过下回合杀人夺宝”机会成本核算（初窥门径简单难度从不抢玩家牌，给新手舒适发育期）
+      // 场外“跳过下回合杀人夺宝”机会成本核算（初窥门径简单难度从不抢玩家牌，给新手舒适发育期）：
+      // 普通及以上难度下，针对外圈 4 灵力及以上的中高阶重宝，当抢夺者面板战力占优时果断出手截胡，营造大荒“怀璧其罪”的刺激博弈感。
       if (!action.snatch) return 10;
       const difficulty = view.aiDifficulty ?? 'normal';
       if (difficulty === 'easy') return -50;
@@ -408,11 +418,15 @@ export function scoreLegalAction(
       const diff = estimateStaticCombatPower(player, false) - estimateStaticCombatPower(buyer, true);
       const isManhuang =
         player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'B';
-      // 若买家手握宗门遁令，有 66.7% 概率捏碎免战白吞己方跳过回合，需更高收益期望才出手
-      const tokenRiskExtra = buyer.escapeTokens > 0 ? 5 : 0;
-      const skipCost = (isManhuang ? 6 : 16) + tokenRiskExtra;
-      const gain = evaluateCardAcquisitionValue(cardCfg, player, weights) + diff * 3.5 * weights.pvp;
-      return gain > skipCost && diff >= (isManhuang ? 0 : 1.5) ? 25 + gain : 0;
+      // 买家手握宗门遁令时有 66.7% 概率捏碎免战，适度计入 +3 机会风险成本（既不过度畏首畏尾，也能逼出买家的保命遁令！）
+      const tokenRiskExtra = buyer.escapeTokens > 0 ? 3 : 0;
+      const skipCost = (isManhuang ? 5 : 11) + tokenRiskExtra;
+      const minAdv = isManhuang ? 0 : profile === 'aggressor' ? 0.5 : 1.0;
+      const gain =
+        evaluateCardAcquisitionValue(cardCfg, player, weights) +
+        (cardCfg.cost >= 5 ? 3 : 0) +
+        diff * 3.5 * weights.pvp;
+      return gain > skipCost && diff >= minAdv ? 25 + gain : 0;
     }
 
     case 'USE_ESCAPE_TOKEN': {

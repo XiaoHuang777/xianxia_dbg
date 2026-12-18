@@ -49,8 +49,8 @@
 
 import React from 'react';
 import {
-  getProceduralCardVisual,
   resolveCardArtUrl,
+  resolveCardVisualMeta,
   resolveLineageAvatarUrl,
 } from '../../data/asset-resolver';
 import { getBundle, getLocale } from '../../data/i18n';
@@ -155,19 +155,42 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
       .join('+');
   };
 
+  // 拼装当前已攒下的战利品材料明细（如 `"玄铁×1·灵蕴×1"`），既用于右下功法条单行内联展示，也注入左下流派检视大卡：
+  // 设计意图（Why）：
+  // - 保持右栏 100% 一屏零滚动铁律（绝不在右栏常驻展开多行战利品格子），同时彻底消除“打完妖兽不知道经验与玄铁/妖丹/灵蕴去哪了、干嘛用”的困惑；
+  // - 在 Lv1 阶段直接在功法条第 2 行内联打印 `升Lv2: 1/2经验+玄铁(0/1)`，在 Lv2 阶段打印 `转职: 2/4经验[玄铁×1]`，一旦凑齐立即翻转为亮金色 `✨ 材料已齐可升Lv2 / 可转职！`；
+  // - 模块 C 根节点同时挂载 `data-vfx-anchor="lineage-dock"`，供 `card-flight.ts` 在讨伐妖兽瞬间将 `🏆 功法材料` 金印流光精准投递至此并触发脉冲发光。
+  const heldMaterialCounts: Partial<Record<TrophyMaterial, number>> = {};
+  for (const tr of self.trophies) {
+    for (const mat of tr.materials) {
+      heldMaterialCounts[mat] = (heldMaterialCounts[mat] ?? 0) + 1;
+    }
+  }
+  const heldMaterialsInline = (['xuantie', 'yaodan', 'lingyun'] as TrophyMaterial[])
+    .filter((mat) => (heldMaterialCounts[mat] ?? 0) > 0)
+    .map((mat) => `${bundle.materials[mat]}×${heldMaterialCounts[mat]}`)
+    .join('·');
+
   // 拼装传入左下 `CardInspectOverlay` 流派检视大卡的升级条件摘要行：
-  // - Lv1 阶段：提示升 Lv2 所需的妖兽总经验与单件指定材料完成度；
-  // - Lv2 阶段：同屏并列对比 Lv3-A 与 Lv3-B 两条终极转职分支的材料缺口，方便玩家在右上商店挑选对应颜色材料的妖兽讨伐；
-  // - Lv3 阶段：已达终极转职形态，标注功法已满级。
+  // - 清晰交代“已攒下的妖兽战利品（经验 + 玄铁/妖丹/灵蕴）”与下一阶段升级配方，若尚无战利品则直白提示“打败右上外圈商店的妖兽即可掉落”
+  const heldBagPrefix =
+    self.trophies.length > 0
+      ? isEn
+        ? `Held Trophies: ${totalTrophyExp} Exp [${heldMaterialsInline}] ｜ `
+        : `已攒功法材料：${totalTrophyExp}点经验 [${heldMaterialsInline}] ｜ `
+      : isEn
+        ? 'Defeat 👹 Monsters in Outer Shop to get Upgrade Materials! ｜ '
+        : '打败右上外圈商店的【👹妖兽】掉落升级材料！ ｜ ';
+
   const upgradeHoverSummary =
     self.lineageLevel === 1
       ? isEn
-        ? `Lv2 Needs: EXP ${totalTrophyExp}/${linCfg.lv2.reqExp} + ${formatMaterialReq(linCfg.lv2.reqMaterials)}`
-        : `升Lv2条件：经验 ${totalTrophyExp}/${linCfg.lv2.reqExp} + ${formatMaterialReq(linCfg.lv2.reqMaterials)}`
+        ? `${heldBagPrefix}Lv2 Needs: EXP ${totalTrophyExp}/${linCfg.lv2.reqExp} + ${formatMaterialReq(linCfg.lv2.reqMaterials)}`
+        : `${heldBagPrefix}升Lv2条件：经验 ${totalTrophyExp}/${linCfg.lv2.reqExp} + ${formatMaterialReq(linCfg.lv2.reqMaterials)}`
       : self.lineageLevel === 2
         ? isEn
-          ? `Lv3-A: EXP ${totalTrophyExp}/${linCfg.lv3A.reqExp}+${formatMaterialReq(linCfg.lv3A.reqMaterials)} ｜ Lv3-B: ${formatMaterialReq(linCfg.lv3B.reqMaterials)}`
-          : `升3级A【${linText?.lv3AName}】：经验${totalTrophyExp}/${linCfg.lv3A.reqExp}+${formatMaterialReq(linCfg.lv3A.reqMaterials)} ｜ B【${linText?.lv3BName}】：${formatMaterialReq(linCfg.lv3B.reqMaterials)}`
+          ? `${heldBagPrefix}Lv3-A: EXP ${totalTrophyExp}/${linCfg.lv3A.reqExp}+${formatMaterialReq(linCfg.lv3A.reqMaterials)} ｜ Lv3-B: ${formatMaterialReq(linCfg.lv3B.reqMaterials)}`
+          : `${heldBagPrefix}升3级A【${linText?.lv3AName}】：经验${totalTrophyExp}/${linCfg.lv3A.reqExp}+${formatMaterialReq(linCfg.lv3A.reqMaterials)} ｜ B【${linText?.lv3BName}】：${formatMaterialReq(linCfg.lv3B.reqMaterials)}`
         : isEn
           ? 'Max Level Reached'
           : '功法已满级转职';
@@ -423,13 +446,11 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
               );
             }
 
-            // 已穿戴法宝槽：同时检索本回合是否允许主动激发（如《聚灵蒲团》爆发+2灵、《九窍蕴灵玉》二选一模式）以及槽满腾位时的主动卸下动作
+            // 已穿戴法宝槽：与手牌/悬停大卡 100% 共享 resolveCardVisualMeta 六色稀有度边框与底纹，杜绝跨区域变色
             const cfg = db.cardById[eq.cardId];
             const cText = bundle.cards[eq.cardId];
             const artUrl = resolveCardArtUrl(eq.cardId);
-            const proc = cfg
-              ? getProceduralCardVisual(eq.cardId, cfg.deckSource, cfg.category)
-              : null;
+            const vMeta = cfg ? resolveCardVisualMeta(cfg) : null;
             const actActions = view.legalActions.filter(
               (a): a is Extract<GameAction, { type: 'ACTIVATE_TREASURE' }> =>
                 a.type === 'ACTIVATE_TREASURE' && a.instanceId === eq.instanceId,
@@ -452,14 +473,14 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
                 style={{
                   borderRadius: 6,
                   padding: '3px 4px',
-                  background: 'rgba(24, 78, 94, 0.9)',
-                  border: '1px solid rgba(250, 204, 21, 0.55)',
+                  background: vMeta ? vMeta.cardBgGradient : 'rgba(18, 36, 45, 0.9)',
+                  border: `1.5px solid ${vMeta ? vMeta.borderHex : '#cbd5e1'}`,
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
                   gap: 2,
                   minWidth: 0,
-                  cursor: 'help',
+                  cursor: 'var(--cursor-inspect)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
@@ -476,7 +497,7 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
                       }}
                     />
                   ) : (
-                    <span style={{ fontSize: '0.95em' }}>{proc?.emblem ?? '💠'}</span>
+                    <span style={{ fontSize: '0.95em' }}>{vMeta?.categoryIcon ?? '🔄'}</span>
                   )}
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div
@@ -551,7 +572,8 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
       <div
         className="xx-panel-card"
         data-tut-zone="lineage"
-        style={{ cursor: 'help' }}
+        data-vfx-anchor="lineage-dock"
+        style={{ cursor: 'var(--cursor-inspect)' }}
         onMouseEnter={() =>
           setInspectedTarget({
             kind: 'lineage',
@@ -598,17 +620,41 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
                     ? linText?.lv3BName
                     : linText?.lv3AName}
               </div>
-              <div style={{ fontSize: 'calc(10.5 * var(--u))', color: '#cbd5e1' }}>
+              {/* 功法单行属性与升级/转职战利品进度速览条：
+                  - Lv1 阶段直白显示升 Lv2 所需的功法经验与专属材料缺口（如 `升Lv2: 0/2经验+玄铁(0/1)`），新人一看便知该去外圈打哪只妖兽；
+                  - Lv2 阶段显示升 Lv3 转职所需的 4 点总经验与当前已收入囊中的材料清单（如 `转职: 2/4经验[玄铁×1]`），具体 A/B 双路线缺口移入整条即在左下展开；
+                  - 一旦 `upgradeMap.size > 0`（战利品满足任一升级配方），整行文字即时切换为 `#fde047` 鎏金高亮提示点击右侧升级按钮。 */}
+              <div
+                style={{
+                  fontSize: 'calc(10.3 * var(--u))',
+                  color: upgradeMap.size > 0 ? '#fde047' : '#cbd5e1',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
                 ⚔️{isEn ? 'Pwr ' : '战'}
                 {curTierStats.combat} · 👣{isEn ? 'Mv ' : '步'}
                 {curTierStats.move}
-                {self.lineageLevel < 3
-                  ? isEn
-                    ? ` · EXP ${totalTrophyExp}/${self.lineageLevel === 1 ? linCfg.lv2.reqExp : linCfg.lv3A.reqExp}`
-                    : ` · 战利经验 ${totalTrophyExp}/${self.lineageLevel === 1 ? linCfg.lv2.reqExp : linCfg.lv3A.reqExp} (悬停看详)`
-                  : isEn
-                    ? ' · Hover for details'
-                    : ' · 悬停看详'}
+                {self.lineageLevel === 1
+                  ? upgradeMap.size > 0
+                    ? isEn
+                      ? ' · ✨ Ready for Lv2!'
+                      : ' · ✨ 材料已齐可升Lv2！'
+                    : isEn
+                      ? ` · Lv2: ${totalTrophyExp}/${linCfg.lv2.reqExp}Exp+${formatMaterialReq(linCfg.lv2.reqMaterials)}`
+                      : ` · 升Lv2: ${totalTrophyExp}/${linCfg.lv2.reqExp}经验+${formatMaterialReq(linCfg.lv2.reqMaterials)}`
+                  : self.lineageLevel === 2
+                    ? upgradeMap.size > 0
+                      ? isEn
+                        ? ' · ✨ Ready for Lv3!'
+                        : ' · ✨ 材料已齐可转职！'
+                      : isEn
+                        ? ` · Lv3: ${totalTrophyExp}/${linCfg.lv3A.reqExp}Exp${heldMaterialsInline ? `[${heldMaterialsInline}]` : ''}`
+                        : ` · 转职: ${totalTrophyExp}/${linCfg.lv3A.reqExp}经验${heldMaterialsInline ? `[${heldMaterialsInline}]` : ' (打怪掉材料)'}`
+                    : isEn
+                      ? ' · Max Tier'
+                      : ' · 终极转职'}
               </div>
             </div>
           </div>

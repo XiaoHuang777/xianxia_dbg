@@ -71,6 +71,7 @@ import {
   DESIGN_SIZE,
   EXIT_GATES,
   formatTokenShortName,
+  GAME_CURSORS,
   getStarNodeStyle,
   INNER_RADIUS,
   LINEAGE_COLORS,
@@ -111,6 +112,9 @@ export class PixiStarBoard {
   private currentView: PlayerView | null = null;
   // 当前生效的全局字号缩放倍率（1 / 1.15 / 1.3），保证异步底图加载与窗口缩放重绘时维持一致字号
   private currentFontZoom = 1;
+  // 新手教学走棋步骤强提醒开关：开启时可走目标星宿执行周期性放大弹跳与金白闪烁，离开走棋教学步立即回收补间回归 0% GPU
+  private tutorialFocusBoard = false;
+  private tutorialPulseTweens: gsap.core.Tween[] = [];
   private onDispatchAction: ((action: GameAction) => void) | null = null;
   private onHoverNode: ((nodeId: string | null) => void) | undefined;
 
@@ -381,20 +385,36 @@ export class PixiStarBoard {
    * 3. 批量挂载 16 个星宿圆盘及野生灵草徽标，同步宝船与存活修士棋子位置（正在飞行补间中的棋子暂不强拉回宿位，防动画跳闪）；
    * 4. 调用 requestSingleFrame() 触发单次 GPU 光栅化上屏，保持 Ticker 静态零功耗休眠。
    */
-  renderView(view: PlayerView, fontZoom?: number): void {
+  renderView(view: PlayerView, fontZoom?: number, tutorialFocusBoard = false): void {
     this.currentView = view;
     this.currentFontZoom = readActiveBoardFontZoom(fontZoom);
+    this.tutorialFocusBoard = tutorialFocusBoard;
     if (this.fallback2D) {
       this.fallback2D.render(view, this.currentFontZoom);
       return;
     }
     if (!this.app) return;
 
+    this.clearTutorialNodePulses();
     this.drawStaticStarCompass();
     this.pathPreviewLayer.clear();
     this.renderMapNodes(view);
     this.syncBoatAndPlayerTokens(view);
     this.requestSingleFrame();
+  }
+
+  /**
+   * 停止并清理新手教学走棋步骤的节点放大闪烁补间，归还活跃动画引用计数使静态期回归 0% GPU。
+   * 引用计数配对契约：每条压入 `tutorialPulseTweens` 的无限循环 GSAP 补间在创建前均执行过 1 次 `beginActiveAnim()`，
+   * 因此在此处 `tw.kill()` 时必须逐一对称调用 `endActiveAnim()`，确保走完第 1 步进入静态算牌期后 WebGL Ticker 立即停表休眠。
+   */
+  private clearTutorialNodePulses(): void {
+    if (this.tutorialPulseTweens.length === 0) return;
+    for (const tw of this.tutorialPulseTweens) {
+      tw.kill();
+      this.endActiveAnim();
+    }
+    this.tutorialPulseTweens = [];
   }
 
   /** 渲染全部 16 个星宿圆盘（字号与圆盘半径均随全局字号倍率 100%/115%/130% 联动放大）并绑定悬停检视与移动路径预览 */
@@ -502,7 +522,27 @@ export class PixiStarBoard {
       // - `pointerover` / `pointerout` 同时兼容桌面鼠标悬停与 Steam Deck 触控笔悬浮预览；
       // - `pointertap` 兼容鼠标左键单击与触控屏轻点落子，点击瞬间先清理路径折线并补绘一帧再向上派发动作，视觉反馈零拖影。
       nodeWrap.eventMode = 'static';
-      nodeWrap.cursor = clickable ? 'pointer' : 'default';
+      nodeWrap.cursor = clickable ? GAME_CURSORS.action : GAME_CURSORS.inspect;
+      // 新手教学走棋步骤（tutorialFocusBoard=true）：对当前需要玩家点击的目标星宿叠加明显的周期放大(1.0->1.13)与金白双环闪烁
+      // 注意 `flashHalo` 插入到 `nodeWrap` 下标 0 最底层，确保放大呼吸时纯白闪烁光圈衬在圆盘外围而不遮挡内部地名与灵草珠
+      if (clickable && this.tutorialFocusBoard) {
+        const flashHalo = new Graphics();
+        flashHalo.circle(0, 0, radius + 12).stroke({ width: 3.5, color: 0xffffff, alpha: 0.95 });
+        nodeWrap.addChildAt(flashHalo, 0);
+        this.beginActiveAnim();
+        const tw = gsap.to(nodeWrap.scale, {
+          x: 1.13,
+          y: 1.13,
+          duration: 0.52,
+          yoyo: true,
+          repeat: -1,
+          ease: 'sine.inOut',
+          onUpdate: () => {
+            flashHalo.alpha = 0.35 + ((nodeWrap.scale.x - 1) / 0.13) * 0.65;
+          },
+        });
+        this.tutorialPulseTweens.push(tw);
+      }
       nodeWrap.on('pointerover', () => {
         this.onHoverNode?.(node.id);
         if (clickable) {
@@ -826,6 +866,7 @@ export class PixiStarBoard {
 
   /** 彻底销毁星图舞台：断开 ResizeObserver 观察器并释放 WebGL 纹理/上下文，防止返回主菜单后显存泄漏 */
   destroy(): void {
+    this.clearTutorialNodePulses();
     this.destroyed = true;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;

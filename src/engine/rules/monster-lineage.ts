@@ -85,11 +85,15 @@ export function resolveMonsterKill(
   // 原位槽位补牌：新翻出的大荒牌直接填入刚刚被斩杀妖兽所在的 slotIndex，其余 5 张牌不发生左移
   replaceCentralRowSlot(state, state.outerDeck, state.outerDiscard, state.outerRow, slotIndex, rng);
 
+  // 发射斩妖事件：将经流派被动修正后的实得灵石 `stonesGain`（例如剑修 Lv2+ 额外 +1 灵石后由 2 变 3）与实得灵草一并写入载荷，
+  // 确保表现层战报与棋盘飘字展示的战利数值与玩家资源球实际入账分毫不差，无需表现层二次重复推导剑修等级加成。
   events.push({
     type: 'MONSTER_SLAIN',
     playerId: player.id,
     monsterCardId: monsterInstance.cardId,
     manaPaid,
+    stonesGained: stonesGain,
+    herbsGained: m.rewardHerbs,
   });
 
   if (m.rewardDraw > 0) {

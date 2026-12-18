@@ -83,6 +83,37 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
   const showingOuter =
     (activeTab === 'current' && !inInner) || (activeTab === 'other' && inInner);
 
+  // 计算商店卡牌暂未满足条件时的直白差额反馈（供鼠标悬停 2.2× 大卡与点击轻抖反馈共用，彻底告别商店灰卡无反应）
+  const isMyActionStep =
+    view.priorityPlayerId === view.viewerId &&
+    view.phase === 'TURN_ACTION' &&
+    !view.pendingChoice;
+
+  const getShopDisabledHint = (cardId: string, zone: 'inner' | 'outer' | 'auction'): string => {
+    if (zone === 'auction') {
+      return isEn
+        ? 'Bidding opens when the Auction Boat reaches a Market'
+        : '拍卖宝船抵达坊市格时开启灵石竞拍';
+    }
+    if (zone === 'inner' && !inInner) {
+      return isEn ? 'Return to an Inner Sect to buy here' : '需回到内圈宗门才可在此购买';
+    }
+    if (zone === 'outer' && inInner) {
+      return isEn ? 'Step out of the Sect Gate first' : '需走出宗门山门后才可购买或讨伐';
+    }
+    if (!isMyActionStep) {
+      return isEn ? 'Available in your Action step' : '到你的第 2 步行动阶段即可操作';
+    }
+    const cfg = db.cardById[cardId];
+    if (!cfg || !self) return '';
+    if (cfg.category === 'monster') {
+      const lack = Math.max(1, cfg.cost - self.mana);
+      return isEn ? `Need ${lack} more Mana to slay` : `还差 ${lack} 点法力可讨伐`;
+    }
+    const lack = Math.max(1, cfg.cost - self.qi);
+    return isEn ? `Need ${lack} more Qi to buy` : `还差 ${lack} 点灵力可购买`;
+  };
+
   return (
     <div className="xx-panel-card" data-tut-zone="market">
       <div className="xx-panel-header">
@@ -112,13 +143,13 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
         </div>
       </div>
 
-      {/* 分支 1：内圈宗门 3 格过渡微缩牌列（悬停任意牌面即刻展开完整高清大卡） */}
+      {/* 分支 1：内圈宗门 3 格过渡微缩牌列（可买牌显示古铜钱买牌光标，未够灵力牌显示灵眸检视光标并上浮提示差额） */}
       {showingInner && (
         <div>
           <div style={{ fontSize: '0.8em', color: '#cbd5e1', marginBottom: 4 }}>
             {isEn
-              ? `Sect Shop (${view.innerDeckCount}) · Hover any card for full info`
-              : `宗门商店(余${view.innerDeckCount}) · 蓝灵买发光牌 ｜ 悬停看完整牌面`}
+              ? `Sect Shop (${view.innerDeckCount}) · 🛒 Qi to buy | Hover any card to inspect`
+              : `宗门商店(余${view.innerDeckCount}) · 🛒灵力买牌 ｜ 悬停看完整牌面`}
           </div>
           <div className="xx-market-grid">
             {view.innerRow.map((item) => {
@@ -130,7 +161,8 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
                   compact
                   mini
                   zoneLabel={isEn ? 'Inner Sect' : '宗门牌列'}
-                  actionMode={buyAct ? 'playable' : 'none'}
+                  actionMode={buyAct ? 'buyable' : 'none'}
+                  disabledHint={buyAct ? undefined : getShopDisabledHint(item.cardId, 'inner')}
                   flightKind={buyAct ? 'buy_card' : undefined}
                   speedScale={speedScale}
                   onClick={buyAct ? () => onAction(buyAct) : undefined}
@@ -141,18 +173,19 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
         </div>
       )}
 
-      {/* 分支 2：外圈大荒 6 格混合微缩牌列（蓝灵买牌 / 紫法斩红框妖兽，悬停即看完整详情） */}
+      {/* 分支 2：外圈大荒 6 格混合微缩牌列（🛒灵力买牌 / ⚔️法力讨伐妖兽，全态势悬停微抬交互） */}
       {showingOuter && (
         <div>
           <div style={{ fontSize: '0.8em', color: '#cbd5e1', marginBottom: 4 }}>
             {isEn
-              ? `Wilds Shop (${view.outerDeckCount})${inInner ? ' · Exit Sect first' : ' · Qi=Buy | Mana=Slay Red Monster'}`
-              : `外圈商店(余${view.outerDeckCount})${inInner ? ' · 走出山门后可买/打' : ' · 蓝灵买牌｜紫法打红框妖兽(悬停看详)'}`}
+              ? `Wilds Shop (${view.outerDeckCount})${inInner ? ' · Exit Sect first' : ' · 🛒 Qi=Buy | ⚔️ Mana=Slay Monster'}`
+              : `外圈商店(余${view.outerDeckCount})${inInner ? ' · 走出山门后可买/打' : ' · 🛒灵力买牌｜⚔️法力打妖兽(悬停看详)'}`}
           </div>
           <div className="xx-market-grid">
             {view.outerRow.map((item) => {
               const buyAct = buyActionByInstance.get(item.instanceId);
               const slayAct = slayActionByInstance.get(item.instanceId);
+              const active = Boolean(slayAct || buyAct);
               return (
                 <CardView
                   key={item.instanceId}
@@ -160,7 +193,8 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
                   compact
                   mini
                   zoneLabel={isEn ? 'Outer Wilds' : '大荒牌列'}
-                  actionMode={slayAct ? 'slayable' : buyAct ? 'playable' : 'none'}
+                  actionMode={slayAct ? 'slayable' : buyAct ? 'buyable' : 'none'}
+                  disabledHint={active ? undefined : getShopDisabledHint(item.cardId, 'outer')}
                   flightKind={slayAct ? 'slay_monster' : buyAct ? 'buy_card' : undefined}
                   speedScale={speedScale}
                   onClick={
@@ -182,8 +216,8 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
         <div>
           <div style={{ fontSize: '0.8em', color: '#cbd5e1', marginBottom: 4 }}>
             {isEn
-              ? `Auction Relics (${view.auctionDeckCount}) · Boat at Market opens bidding (goes to Deck Top!)`
-              : `坊市神装(余${view.auctionDeckCount}) · 宝船到坊市开拍，拍得直放抽牌堆最上面！`}
+              ? `Auction Relics (${view.auctionDeckCount}) · 🔨 Boat at Market opens bidding (goes to Deck Top!)`
+              : `坊市神装(余${view.auctionDeckCount}) · 🔨宝船到坊市开拍，拍得直放抽牌堆最上面！`}
           </div>
           <div className="xx-market-grid">
             {view.auctionRow.map((item) => (
@@ -193,6 +227,7 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
                 compact
                 mini
                 zoneLabel={isEn ? 'Auction Preview' : '万宝坊市预览'}
+                disabledHint={getShopDisabledHint(item.cardId, 'auction')}
               />
             ))}
           </div>

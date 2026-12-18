@@ -63,6 +63,7 @@ import {
   DESIGN_SIZE,
   EXIT_GATES,
   formatTokenShortName,
+  GAME_CURSORS,
   getStarNodeStyle,
   hexToCss,
   INNER_RADIUS,
@@ -484,7 +485,11 @@ export function mountStarBoardCanvas2D(
     }
 
     const nextPath = foundId ? clickable.get(foundId)?.path : undefined;
-    canvas.style.cursor = foundId && clickable.has(foundId) ? 'pointer' : 'default';
+    canvas.style.cursor = foundId
+      ? clickable.has(foundId)
+        ? GAME_CURSORS.action
+        : GAME_CURSORS.inspect
+      : GAME_CURSORS.default;
 
     if (hoveredNodeId !== foundId || hoveredPath !== nextPath) {
       hoveredNodeId = foundId;

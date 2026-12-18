@@ -72,11 +72,13 @@ export type GameEvent =
       reason: string;
     }
   | {
-      /** 外圈斩妖成功事件：触发飞剑斩击粒子、妖兽牌化为战利品飞入玩家战利品匣 */
+      /** 外圈斩妖成功事件：触发飞剑斩击粒子、妖兽牌化为战利品飞入玩家战利品匣，携带实得灵石与灵草供战报播报 */
       type: 'MONSTER_SLAIN';
       playerId: string;
       monsterCardId: string;
       manaPaid: number;
+      stonesGained?: number;
+      herbsGained?: number;
     }
   | {
       /** 流派功法晋升与 Lv3 双分支转职事件：branch 为 'A' | 'B' 时解锁永久高阶称号与神通 */
@@ -110,7 +112,7 @@ export type GameEvent =
       cardId: string;
     }
   | {
-      /** 开战前防守方捏碎【宗门遁令】突围检定事件：roll>=3（或持虚空挪移令必成）直接化解战斗 */
+      /** 开战前防守方捏碎【宗门遁令】突围检定事件：roll>=3（或持虚空挪移令必成）直接化解战斗；夺宝场次携带保住的 snatchCardId */
       type: 'ESCAPE_TOKEN_USED';
       playerId: string;
       attackerId: string;
@@ -118,6 +120,7 @@ export type GameEvent =
       roll: number;
       guaranteed: boolean;
       succeeded: boolean;
+      snatchCardId?: string;
     }
   | {
       /** 每大轮开始时外圈 9 个非坊市动态格重新随机刷新 4 处奇遇迷雾与 3 株灵草事件 */
@@ -144,13 +147,15 @@ export type GameEvent =
       powerDelta: number;
     }
   | {
-      /** 决斗胜负裁定事件：snatchSucceeded=true 表示夺宝者成功截胡卡牌且原买家免除额外逃脱惩罚 */
+      /** 决斗胜负裁定事件：combatKind 标识普通切磋或杀人夺宝，snatchCardId 记录本场争夺卡牌以便战报完整播报夺宝/护宝结局 */
       type: 'COMBAT_CONCLUDED';
       winnerId: string;
       loserId: string;
       attackerPower: number;
       defenderPower: number;
       snatchSucceeded: boolean;
+      combatKind?: 'active_attack' | 'snatch';
+      snatchCardId?: string;
     }
   | {
       /** 战败逃脱落地事件：记录败者破财消灾移往外圈空格、重伤退回宗门或激发免罚法宝 */

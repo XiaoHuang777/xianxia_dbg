@@ -115,10 +115,20 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
   const playActionByInstance = new Map<string, GameAction>();
   let endTurnAction: GameAction | null = null;
 
+  // 为什么必须从 `view.legalActions` 中直接按 `keepCardInstanceId` 精确查找原引用 `matchedEndTurnAction`，而非自行拼装新对象：
+  // - 权威端 `RoomController.handlePlayerAction` 采用 `JSON.stringify(candidate) === JSON.stringify(action)` 严格校验合法动作集合；
+  // - 直接取出 `getLegalActions` 生成的原装 `END_TURN` 动作条目（无留牌时取 `!act.keepCardInstanceId`，锁定留牌时取 `act.keepCardInstanceId === heldInstanceId`），
+  //   可从协议源头 100% 保证字段名、键顺序与可选属性有无完全一致，彻底杜绝因多出 `undefined` 键或残留上一张卡 ID 引发的权威门禁拒单。
   for (const act of view.legalActions) {
     if (act.type === 'PLAY_CARD') playActionByInstance.set(act.instanceId, act);
-    if (act.type === 'END_TURN') endTurnAction = act;
+    if (act.type === 'END_TURN' && !act.keepCardInstanceId) endTurnAction = act;
   }
+  const matchedEndTurnAction =
+    view.legalActions.find(
+      (a): a is Extract<GameAction, { type: 'END_TURN' }> =>
+        a.type === 'END_TURN' &&
+        (heldInstanceId ? a.keepCardInstanceId === heldInstanceId : !a.keepCardInstanceId),
+    ) ?? endTurnAction;
 
   // 筛选无顺序依赖且未被标记“📌留牌”的基础牌（吐纳诀/御气术），支持一键自动倾泻连打
   const basicPlayableActions = hand
@@ -164,17 +174,14 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
   // 若玩家在 TURN_ACTION 阶段手牌里仍有尚未打出的可打卡牌（playActionByInstance.size > 0）便点击「结束回合」，
   // 首次点击先切换为内联醒目双按钮提示“仍有未打出的手牌！[仍结束] [继续打]”，彻底避免新手误触白白把满手灵力牌弃掉。
   const handleClickEndTurn = () => {
-    if (!endTurnAction) return;
+    if (!matchedEndTurnAction) return;
     if (unpinnedPlayableCount > 0 && !confirmEndWithPlayable) {
       setConfirmEndWithPlayable(true);
       return;
     }
     setConfirmEndWithPlayable(false);
-    onAction({
-      ...endTurnAction,
-      type: 'END_TURN',
-      keepCardInstanceId: heldInstanceId ?? undefined,
-    });
+    setHeldInstanceId(null);
+    onAction(matchedEndTurnAction);
   };
 
   return (
@@ -198,8 +205,8 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
             className="xx-tag"
             title={
               isEn
-                ? 'Blue Qi: Gained by playing hand cards. Spend to BUY new cards or LEVEL UP Realm (resets at turn end).'
-                : '蓝色灵力：打出手牌获得，用来在右上【买新牌】或在右侧【突破升境界】（回合结束未花完会清零）'
+                ? 'Qi: Gained by playing hand cards. Spend to BUY new cards or LEVEL UP Realm (resets at turn end).'
+                : '灵力：打出手牌获得，用来在右上【买新牌】或在右侧【突破升境界】（回合结束未花完会清零）'
             }
             style={{ background: 'rgba(56,189,248,0.18)', color: '#7dd3fc', justifyContent: 'space-between', padding: '5px 8px' }}
           >
@@ -215,8 +222,8 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
             className="xx-tag"
             title={
               isEn
-                ? 'Purple Mana: Gained by playing combat spells. Spend to FIGHT red Monsters or CHALLENGE nearby players (resets at turn end).'
-                : '紫色法力：打出手牌获得，用来在外圈【打红框妖兽】或【挑战邻格对手】（回合结束未花完会清零）'
+                ? 'Mana: Gained by playing combat spells. Spend to FIGHT Monsters or CHALLENGE nearby players (resets at turn end).'
+                : '法力：打出手牌获得，用来在外圈【讨伐妖兽】或【挑战邻格对手】（回合结束未花完会清零）'
             }
             style={{ background: 'rgba(192,132,252,0.18)', color: '#e9d5ff', justifyContent: 'space-between', padding: '5px 8px' }}
           >
@@ -231,8 +238,8 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
             className="xx-tag"
             title={
               isEn
-                ? 'Gold Stones: Permanent currency! Kept across turns for Market Auctions, Events, and paying ransom on Duel defeat.'
-                : '金色灵石：跨回合永久保留的金币！用来参加【坊市神装拍卖】、奇遇买宝，或对决打输时花钱免伤逃跑'
+                ? 'Stones: Permanent currency! Kept across turns for Market Auctions, Events, and paying ransom on Duel defeat.'
+                : '灵石：跨回合永久保留的硬通货！用来参加【坊市神装拍卖】、奇遇买宝，或对决打输时花钱免伤逃跑'
             }
             style={{ background: 'rgba(251,191,36,0.18)', color: '#fde68a', justifyContent: 'space-between', padding: '5px 8px' }}
           >
@@ -247,8 +254,8 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
             className="xx-tag"
             title={
               isEn
-                ? 'Green Herbs (Max 4): Kept across turns! Needed for major Realm breakthroughs, and 1 Herb can substitute 3 Qi anytime!'
-                : '绿色灵草（最多存4株）：跨回合保留！升大境界必用，而且平时突破也能每多烧 1 株灵草直接代替 3 点蓝灵力'
+                ? 'Herbs (Max 4): Kept across turns! Needed for major Realm breakthroughs, and 1 Herb can substitute 3 Qi anytime!'
+                : '灵草（最多存4株）：跨回合保留！升大境界必用，而且平时突破也能每多烧 1 株灵草直接代替 3 点灵力'
             }
             style={{ background: 'rgba(52,211,153,0.18)', color: '#6ee7b7', justifyContent: 'space-between', padding: '5px 8px' }}
           >
@@ -392,12 +399,20 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
                 onClick={() => {
                   const keepId =
                     heldInstanceId ?? hand[hand.length - 1]?.instanceId ?? undefined;
-                  if (endTurnAction) {
-                    onAction({ ...endTurnAction, type: 'END_TURN', keepCardInstanceId: keepId });
+                  const exactEndAct =
+                    view.legalActions.find(
+                      (a): a is Extract<GameAction, { type: 'END_TURN' }> =>
+                        a.type === 'END_TURN' &&
+                        (keepId ? a.keepCardInstanceId === keepId : !a.keepCardInstanceId),
+                    ) ?? endTurnAction;
+                  if (exactEndAct) {
+                    setConfirmEndWithPlayable(false);
+                    setHeldInstanceId(null);
+                    onAction(exactEndAct);
                   }
                 }}
               >
-                {isEn ? '📌Hold 1' : '📌留1张过'}
+                {isEn ? 'Hold 1' : '留1张过'}
               </button>
               <button
                 className="xx-btn"
@@ -428,8 +443,8 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
               <small style={{ fontSize: '0.72em', fontWeight: 500, opacity: 0.92 }}>
                 {heldInstanceId
                   ? isEn
-                    ? '📌 Hold 1 Card → Next'
-                    : '📌 留1张牌进下回'
+                    ? 'Sealed 1 Card → Next'
+                    : '已留1张牌进下回'
                   : isEffectiveTurnDone
                     ? isEn
                       ? 'All Done! Click Here'

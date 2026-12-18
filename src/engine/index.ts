@@ -752,8 +752,18 @@ export function getLegalActions(state: FullGameState, playerId: string): GameAct
         }
       }
 
-      // 6. 结束行动阶段：任何合法行动窗口下玩家均拥有随时落子收官的权利，保证状态机绝无行动阶段死胡同
+      // 6. 结束行动阶段：
+      // - 首先推入默认不留牌的 `{ type: 'END_TURN', playerId }`（供超时防烧绳与常规收官优先命中）；
+      // - 随后为当前手牌中的每一张卡显式枚举 `{ type: 'END_TURN', playerId, keepCardInstanceId }`，
+      //   确保玩家锁定战术留牌（如将《斩妖剑气》留到下回合爆发）后点击结束回合时，100% 通过 RoomController 权威 JSON 合法性门禁。
       actions.push({ type: 'END_TURN', playerId });
+      for (const handCard of player.hand) {
+        actions.push({
+          type: 'END_TURN',
+          playerId,
+          keepCardInstanceId: handCard.instanceId,
+        });
+      }
       return actions;
     }
 

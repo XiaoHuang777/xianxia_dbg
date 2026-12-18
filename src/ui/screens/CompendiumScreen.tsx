@@ -66,7 +66,7 @@
 //    - 本屏幕对 `loadGameDatabase()` 与 `getProfileSync()` 均为纯只读访问，检索与翻页过程不触发任何磁盘写入或全局状态变更。
 
 import React, { useMemo, useState } from 'react';
-import { resolveCardArtUrl } from '../../data/asset-resolver';
+import { resolveCardArtUrl, resolveCardVisualMeta } from '../../data/asset-resolver';
 import { getBundle } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import { getProfileSync } from '../../data/profile-store';
@@ -92,7 +92,7 @@ export const CompendiumScreen: React.FC<CompendiumScreenProps> = ({ locale, onBa
   const [tab, setTab] = useState<CompendiumTab>('cards');
   // 卡牌牌堆来源筛选器（全部 / 起始与本命 / 内圈宗门 24 张 / 外圈大荒 54 张 / 万宝坊市 18 张）
   const [sourceFilter, setSourceFilter] = useState<'all' | 'starter' | 'inner' | 'outer' | 'auction'>('all');
-  // 卡牌功能类别筛选器（全部 / 法术 / 常驻法宝 / 大荒妖兽）
+  // 卡牌三大核心标准功能类别筛选器（全部 / 📜功法 / 🔮法宝 / 👹妖兽；法宝统一合并，不再拆分循环法宝与消耗秘宝）
   const [catFilter, setCatFilter] = useState<'all' | 'spell' | 'treasure' | 'monster'>('all');
   // 支持按卡名、规则正文与副标签模糊匹配的即时搜索词
   const [keyword, setKeyword] = useState('');
@@ -102,7 +102,13 @@ export const CompendiumScreen: React.FC<CompendiumScreenProps> = ({ locale, onBa
     const kw = keyword.trim().toLowerCase();
     return db.cards.filter((c) => {
       if (sourceFilter !== 'all' && c.deckSource !== sourceFilter) return false;
-      if (catFilter !== 'all' && c.category !== catFilter) return false;
+      if (catFilter !== 'all') {
+        const stdKind = resolveCardVisualMeta(c).standardKind;
+        if (catFilter === 'spell' && stdKind !== 'spell' && stdKind !== 'signature_spell') {
+          return false;
+        }
+        if (catFilter !== 'spell' && stdKind !== catFilter) return false;
+      }
       if (kw) {
         const t = bundle.cards[c.id];
         const hay = `${t?.name ?? ''} ${t?.desc ?? ''} ${t?.typeLabel ?? ''}`.toLowerCase();
@@ -211,9 +217,9 @@ export const CompendiumScreen: React.FC<CompendiumScreenProps> = ({ locale, onBa
                 {(
                   [
                     { id: 'all', zh: '全类别', en: 'All Types' },
-                    { id: 'spell', zh: '法术', en: 'Spells' },
-                    { id: 'treasure', zh: '常驻法宝', en: 'Treasures' },
-                    { id: 'monster', zh: '大荒妖兽', en: 'Monsters' },
+                    { id: 'spell', zh: '📜 功法', en: '📜 Spells' },
+                    { id: 'treasure', zh: '🔮 法宝', en: '🔮 Treasures' },
+                    { id: 'monster', zh: '👹 妖兽', en: '👹 Monsters' },
                   ] as const
                 ).map((c) => (
                   <button

@@ -132,7 +132,7 @@ export function deriveTurnGuidance(
       : `🏆 Final Sprint (Stage ${totalRealms}/${totalRealms} · ${curRealmName}): Trigger Final Tribulation in Outer Ring to win!`;
     if (inInner) {
       goalDeficitText = isZh
-        ? `需走出山门到外圈，并交 ${btReq.reqQi} 蓝灵 + ${btReq.reqHerbs} 绿草（当前草 ${self.herbs}/${btReq.reqHerbs}）。`
+        ? `需走出山门到外圈，并交 ${btReq.reqQi} 灵力 + ${btReq.reqHerbs} 灵草（当前灵草 ${self.herbs}/${btReq.reqHerbs}）。`
         : `Step out to Outer Ring and pay ${btReq.reqQi} Qi + ${btReq.reqHerbs} Herbs (${self.herbs}/${btReq.reqHerbs}).`;
     } else if (qiLack === 0 && herbLack === 0) {
       goalDeficitText = isZh
@@ -140,7 +140,7 @@ export function deriveTurnGuidance(
         : '✅ Qi and Herbs ready! Click the gold button below to start Final Tribulation!';
     } else {
       goalDeficitText = isZh
-        ? `引天劫需 ${btReq.reqQi} 蓝灵 + ${btReq.reqHerbs} 草（差 ${qiLack} 灵、${herbLack} 草）。`
+        ? `引天劫需 ${btReq.reqQi} 灵力 + ${btReq.reqHerbs} 灵草（差 ${qiLack} 灵力、${herbLack} 灵草）。`
         : `Needs ${btReq.reqQi} Qi + ${btReq.reqHerbs} Herbs (missing ${qiLack} Qi, ${herbLack} Herbs).`;
     }
   } else {
@@ -156,12 +156,12 @@ export function deriveTurnGuidance(
     } else {
       const parts: string[] = [];
       if (qiLack > 0) {
-        parts.push(isZh ? `差 ${qiLack} 蓝灵力` : `${qiLack} more Qi`);
+        parts.push(isZh ? `差 ${qiLack} 灵力` : `${qiLack} more Qi`);
       }
       if (herbLack > 0) {
         parts.push(
           isZh
-            ? `差 ${herbLack} 绿灵草（外圈踩🌿格白捡）`
+            ? `差 ${herbLack} 灵草（外圈踩🌿格白捡）`
             : `${herbLack} more Herb (🌿 space)`,
         );
       }
@@ -382,28 +382,28 @@ export function deriveTurnGuidance(
   if (playCards.length > 0) {
     if (hasJianOrderCard) {
       actionAdvice = isZh
-        ? '💡 出牌顺序诀窍：先打《养剑术》（打怪前先打多赚 +1 蓝灵力）！用不上的法力牌可点右上 📌 留到下回合凑 6 张爆发。'
-        : '💡 Play Order Tip: Play [Sword Nurturing] BEFORE fighting to gain +1 bonus Qi! Pin 📌 any unused card for next turn.';
+        ? '💡 出牌顺序诀窍：先打《养剑术》（打怪前先打多赚 +1 灵力）！用不上的法力牌可点右上【留】字玉印留到下回合凑 6 张爆发。'
+        : '💡 Play Order Tip: Play [Sword Nurturing] BEFORE fighting to gain +1 bonus Qi! Hold any unused card for next turn.';
     } else if (hasQiOrderCard) {
       actionAdvice = isZh
-        ? '💡 出牌顺序诀窍：先把法宝牌穿戴上场，再打《淬器火种》能白多赚 +1 紫法力！'
+        ? '💡 出牌顺序诀窍：先把法宝牌穿戴上场，再打《淬器火种》能白多赚 +1 法力！'
         : '💡 Play Order Tip: Equip your Relic card first, then play [Forge Spark] for +1 bonus Mana!';
     } else if (hasThinCard) {
       actionAdvice = isZh
-        ? '💡 提纯牌库抉择：打出洗髓法术，把只加 1 点的普通弱牌永久删掉，以后每把抽到的全是强牌！'
+        ? '💡 提纯牌库抉择：打出洗髓功法，把只加 1 点的普通弱牌永久删掉，以后每把抽到的全是强牌！'
         : '💡 Deck Thinning: Play your Cleanse spell to permanently remove a weak +1 card!';
     } else if (hasTreasureInHand) {
       actionAdvice = isZh
-        ? '💡 建议抉择：打出法宝牌穿戴到右中法宝栏长期受益；其余牌可全打攒灵力连升境界/买新牌，也可点 📌 留 1 张牌憋下回大招！'
-        : '💡 Choice: Equip Relic cards for passive bonuses; play spells to level up/buy cards, or pin 📌 1 card for next turn!';
+        ? '💡 建议抉择：打出法宝牌穿戴到右中法宝栏长期受益；其余牌可全打攒灵力连升境界/买新牌，也可点【留】字玉印留 1 张牌憋下回大招！'
+        : '💡 Choice: Equip Relic cards for passive bonuses; play spells to level up/buy cards, or hold 1 card for next turn!';
     } else {
       actionAdvice = isZh
-        ? '💡 路线抉择：打出手牌攒点数 → 可选①右中连续突破升境界涨战力，或②右上买强牌/打怪（若想憋大招可点手牌右上 📌 留 1 张到下回）！'
-        : '💡 Tactical Choice: Play cards to ① chain Realm level-ups on the right, or ② buy strong cards / fight Monsters (or pin 📌 1 card for next turn)!';
+        ? '💡 路线抉择：打出手牌攒点数 → 可选①右中连续突破升境界涨战力，或②右上买强牌/打怪（若想憋大招可点手牌右上【留】字玉印留 1 张到下回）！'
+        : '💡 Tactical Choice: Play cards to ① chain Realm level-ups on the right, or ② buy strong cards / fight Monsters (or hold 1 card for next turn)!';
     }
   } else if (breakthroughs.length > 0 && buys.length > 0) {
     actionAdvice = isZh
-      ? `💡 资源分配抉择：你现有 ${self.qi} 蓝灵力！选①点右中【⚡ 突破升级】直冲 ${nextRealmName}（厚积薄发可连升），或选②右上买强力新牌壮大牌库！`
+      ? `💡 资源分配抉择：你现有 ${self.qi} 点灵力！选①点右中【⚡ 突破升级】直冲 ${nextRealmName}（厚积薄发可连升），或选②右上买强力新牌壮大牌库！`
       : `💡 Spend Choice (${self.qi} Qi): ① Click [⚡ Level Up Realm] to ${nextRealmName}, OR ② buy a strong new card in the Shop!`;
   } else if (breakthroughs.length > 0) {
     actionAdvice = isZh
@@ -415,12 +415,12 @@ export function deriveTurnGuidance(
       : '💡 Next Step: Trophies ready! Click the gold Upgrade button on your Class Art bar!';
   } else if (slays.length > 0) {
     actionAdvice = isZh
-      ? `💡 建议下一步：你的紫法力够打右上红框【妖兽牌】（可选 ${slays.length} 只）！打败它立得金灵石和职业升级材料！`
-      : '💡 Next Step: Spend purple Mana to defeat a red-framed [Monster] in the Shop for Stones & Trophies!';
+      ? `💡 建议下一步：你的法力够讨伐右上【👹 妖兽】（可选 ${slays.length} 只）！打败它立得灵石和职业升级材料！`
+      : '💡 Next Step: Spend Mana to defeat a [👹 Monster] in the Shop for Stones & Trophies!';
   } else if (buys.length > 0) {
     actionAdvice = isZh
-      ? `💡 建议下一步：你还有 ${self.qi} 点蓝灵力（回合结束会清零），去右上仙市商店挑 1 张发光好牌买进牌库吧！`
-      : `💡 Next Step: Spend your remaining ${self.qi} blue Qi in the top-right Shop to buy a glowing new card!`;
+      ? `💡 建议下一步：你还有 ${self.qi} 点灵力（回合结束会清零），去右上仙市商店挑 1 张好牌买进牌库吧！`
+      : `💡 Next Step: Spend your remaining ${self.qi} Qi in the top-right Shop to buy a new card!`;
   } else if (pvps.length > 0) {
     actionAdvice = isZh
       ? '💡 建议下一步：买牌与升级已完成；想压制对手可点右中【挑战对手】，想稳健发育就直接点右下绿色【✅ 结束回合】！'

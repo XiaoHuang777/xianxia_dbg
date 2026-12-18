@@ -21,7 +21,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  formatCardActionCostSymbol,
+  getProceduralCardVisual,
+  resolveCardVisualMeta,
+  type CardRarityTier,
+} from '../src/data/asset-resolver';
 import { getBundle } from '../src/data/i18n';
+import { loadGameDatabase } from '../src/data/loader';
 import {
   createDefaultProfile,
   markTutorialOrTrialCleared,
@@ -42,6 +49,7 @@ import {
   computeStarNodePositions,
   OUTER_RADIUS,
 } from '../src/presentation/board/board-geometry';
+import { PresentationDirector } from '../src/presentation/director';
 import type { StateSyncEnvelope } from '../src/shared/transport';
 import { deriveTurnGuidance } from '../src/ui/hud/turn-advisor';
 import {
@@ -229,7 +237,8 @@ describe('v0.3.0 商业化系统：联机防烧绳、快捷传音、试炼残局
     const guideWithHand = deriveTurnGuidance(actViewWithHand, 'zh-CN');
     expect(guideWithHand.canDoChips.some((c) => c.id === 'play_hand')).toBe(true);
     expect(guideWithHand.hasMeaningfulActionLeft).toBe(true);
-    expect(guideWithHand.goalDeficitText).toContain('蓝灵力');
+    expect(guideWithHand.goalDeficitText).toContain('灵力');
+    expect(guideWithHand.goalDeficitText).not.toContain('蓝灵力');
 
     // 3. 当手牌全部打空且灵力/法力清零无可买可打可升时，hasMeaningfulActionLeft 翻转为 false（点亮炉石式翠绿结束按钮）
     // 同时参谋建议文案同步切换为引导点击【结束回合】抽取下一把新牌
@@ -341,5 +350,223 @@ describe('v0.3.0 商业化系统：联机防烧绳、快捷传音、试炼残局
         .replace(/calc2D6SuccessPercent/g, '');
       expect(codeLines, `${rel} 不应包含公式黑话或废弃地名`).not.toMatch(/2D6|1D6|≥|≤|苍梧/);
     }
+  });
+
+  // v0.3.6 卡牌六阶稀有度同源配色、三大标准分类（功法/法宝/妖兽）、无歧义费用全称（灵力/法力/灵石）与零冗余颜色词门禁测试：
+  it('六色稀有度(白绿蓝紫金红)全位置同源一致、三大分类统一为📜功法/🔮法宝/👹妖兽、费用角标采用灵力/法力/灵石全称无歧义', () => {
+    const db = loadGameDatabase();
+    const seenRarities = new Set<CardRarityTier>();
+
+    for (const cfg of db.cards) {
+      const meta = resolveCardVisualMeta(cfg);
+      seenRarities.add(meta.rarity);
+      expect(meta.categoryBadgeZh).not.toContain('💠');
+      if (cfg.category === 'treasure') {
+        expect(meta.standardKind).toBe('treasure');
+        expect(meta.categoryBadgeZh).toBe('🔮 法宝');
+        expect(meta.categoryBadgeEn).toBe('🔮 Treasure');
+      }
+      const proc = getProceduralCardVisual(cfg.id, cfg.deckSource, cfg.category, cfg);
+      expect(proc.accentHex).toBe(meta.accentHex);
+    }
+
+    // 六阶稀有度在全牌池中均须实际命中覆盖
+    expect(seenRarities).toEqual(
+      new Set<CardRarityTier>(['white', 'green', 'blue', 'purple', 'gold', 'red']),
+    );
+
+    // 关键样本回归校验：
+    // - 0 费基础牌《吐纳诀》恒为白色凡品；所有常驻与爆发型法宝（《聚灵蒲团》《赤霄灵剑》《东皇残钟》）统一分类为 `🔮 法宝`；
+    // - 曾发生手牌紫框、悬停变蓝框串色的《万剑天来》《赤霄灵剑》恒定为 `#c084fc` 紫色珍品；
+    // - 万宝坊市 2 张装《番天古印》为金色仙品，而全牌库仅 1 张的孤品《东皇残钟》与 7 法终极头领《千年蛟龙皇》为最高阶红色神品。
+    expect(resolveCardVisualMeta(db.cardById.starter_tuna).rarity).toBe('white');
+    expect(resolveCardVisualMeta(db.cardById.in_putuan)).toMatchObject({
+      rarity: 'green',
+      categoryBadgeZh: '🔮 法宝',
+    });
+    expect(resolveCardVisualMeta(db.cardById.out_wuqi).rarity).toBe('blue');
+    expect(resolveCardVisualMeta(db.cardById.out_wanjian)).toMatchObject({
+      rarity: 'purple',
+      borderHex: '#c084fc',
+      categoryBadgeZh: '📜 功法',
+    });
+    expect(resolveCardVisualMeta(db.cardById.out_chixiao)).toMatchObject({
+      rarity: 'purple',
+      borderHex: '#c084fc',
+      categoryBadgeZh: '🔮 法宝',
+    });
+    expect(resolveCardVisualMeta(db.cardById.auc_fantianyin).rarity).toBe('gold');
+    expect(resolveCardVisualMeta(db.cardById.auc_donghuang)).toMatchObject({
+      rarity: 'red',
+      categoryBadgeZh: '🔮 法宝',
+    });
+    expect(resolveCardVisualMeta(db.cardById.mon_jiaolong)).toMatchObject({
+      rarity: 'red',
+      categoryBadgeZh: '👹 妖兽',
+    });
+
+    // 无歧义双字费用角标核验（🛒 4灵力 / ⚔️ 2法力 / 🔨 3灵石）：
+    // 为什么禁止单字缩略“灵”：修仙资源体系同时包含【灵力】【灵草】【灵石】三项带“灵”字的核心资源，
+    // 单字“4灵”极易令新手误判为消耗灵石或灵草，故强制断言中文语言包 `unitQi / unitMana / unitStone` 为双字完整词。
+    const zh = getBundle('zh-CN');
+    expect(zh.ui.unitQi).toBe('灵力');
+    expect(zh.ui.unitMana).toBe('法力');
+    expect(zh.ui.unitStone).toBe('灵石');
+    const units = { qi: zh.ui.unitQi, mana: zh.ui.unitMana, stone: zh.ui.unitStone };
+    expect(formatCardActionCostSymbol('qi', 4, units)?.text).toBe('🛒 4灵力');
+    expect(formatCardActionCostSymbol('mana', 2, units)?.text).toBe('⚔️ 2法力');
+    expect(formatCardActionCostSymbol('stone', 3, units)?.text).toBe('🔨 3灵石');
+    expect(formatCardActionCostSymbol('none', 0, units)).toBeNull();
+
+    // 玩家可见词条与界面代码零冗余颜色词、零办公室图钉 📌 门禁：
+    // 跳过源码中的单行/多行注释说明，仅检查真实生效的 JSON 词条与 JSX 渲染文本，防止后续新增卡牌复写“蓝灵力/紫法力”
+    const cleanTextFiles = [
+      'locales/zh-CN.json',
+      'locales/en-US.json',
+      'data/core/tutorials.json',
+      'src/ui/cards/CardView.tsx',
+      'src/ui/hud/HandFanBar.tsx',
+      'src/ui/hud/MarketPanel.tsx',
+      'src/ui/hud/turn-advisor.ts',
+    ];
+    for (const rel of cleanTextFiles) {
+      const raw = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+      const nonComment = raw
+        .split(/\r?\n/)
+        .filter(
+          (line) =>
+            !/^\s*(\/\/|\*|\/\*|\{\/\*|-\s*若手牌中仍有未标)/.test(line),
+        )
+        .join('\n');
+      expect(nonComment, `${rel} 不应包含颜色前缀资源冗余词或 📌 图钉`).not.toMatch(
+        /蓝灵|紫法|绿灵草|绿草|金灵石|蓝色灵力|紫色法力|绿色灵草|金色灵石|红框妖兽|红色妖兽|blue Qi|Blue Qi|purple Mana|Purple Mana|green Herb|Green Herb|gold Stone|Gold Stone|red Monster|Red Monster|📌/,
+      );
+    }
+  });
+
+  // v0.3.6 权威房间战术留牌过回合回归测试 + 天机战报斩妖战利品与夺宝三结局完整播报测试：
+  // 为什么必须经由 `RoomController.handlePlayerAction` 而非直接调用 `applyAction` 做留牌测试：
+  // - 真实单机与联机会话中，前端 `<HandFanBar />` 发出的动作均由 `LocalTransport` / `PeerTransport` 呈递至 `RoomController.handlePlayerAction`；
+  // - `RoomController` 会调用 `getLegalActions(this.state, priorityId)` 并执行严格的 `JSON.stringify(candidate) === JSON.stringify(action)` 白名单校验；
+  // - 此前 `applyAction` 虽然支持 `keepCardInstanceId`，但 `getLegalActions` 漏枚举了带 `keepCardInstanceId` 的 `END_TURN` 变体，
+  //   导致玩家在界面上锁定《斩妖剑气》点结束回合时被房间门禁抛错拦截；本用例直接走 `RoomController` 公共网关永久锁死该链路！
+  // 同时通过 `PresentationDirector.playEvents` 公共接缝验证四类核心战报的可观测文本与 `segments.cardId` 悬停锚点：
+  // - 输入 `MONSTER_SLAIN(mon_jiankui, stonesGained=2)` -> 战报须同时打印灵石入账与功法升级材料 `经验 + 玄铁`；
+  // - 输入 `COMBAT_CONCLUDED(combatKind='snatch', snatchSucceeded=true/false, snatchCardId='out_wanjian')` -> 分别播报横刀截胡与护宝反杀结局；
+  // - 输入 `ESCAPE_TOKEN_USED(kind='snatch', succeeded=true, snatchCardId='out_wanjian')` -> 明确播报宗门遁令免战保住《万剑天来》且劫匪仍跳下回合。
+  it('保留《斩妖剑气》经由 RoomController 权威门禁可正常结束回合带入下轮凑 6 张手牌，且战报完整播报夺宝三结局与斩妖战利品', () => {
+    let syncedForP1: StateSyncEnvelope | null = null;
+    const room = RoomController.createNew(
+      {
+        matchId: 'hold_card_room_gate_test',
+        seed: 20261218,
+        seats: [
+          { id: 'p1', name: '青云剑修', lineageId: 'jian' },
+          { id: 'p2', name: '丹谷长老', lineageId: 'dan' },
+        ],
+      },
+      {
+        hostPlayerId: 'p1',
+        autoStepAiDelayMs: null,
+        onDeliverSync: (pid, env) => {
+          if (pid === 'p1') syncedForP1 = env;
+        },
+      },
+    );
+
+    // 数据流验证要点：
+    // 1) `p1` 在 `TURN_ACTION` 阶段手握额外塞入的 `out_zhanyao#99`（《斩妖剑气》），向权威房间提交 `keepCardInstanceId: 'out_zhanyao#99'`；
+    // 2) 权威房间 `getLegalActions` 已枚举该留牌变体，故 `handlePlayerAction` 校验放行并将该卡保留在 `p1.hand`，其余手牌弃入 `p1.discard`；
+    // 3) 待 `p2` 正常走棋并结束回合触发跨轮轮转后，引擎在保留该 1 张留存卡的基础上照常为 `p1` 补抽 5 张新牌，形成 `1 + 5 = 6` 张手牌的战术爆发窗口！
+    const p1Move = syncedForP1!.view.legalActions.find((a) => a.type === 'MOVE')!;
+    room.handlePlayerAction('p1', p1Move);
+    const rawState = room.getAuthoritativeState();
+    rawState.players[0].hand.push({ instanceId: 'out_zhanyao#99', cardId: 'out_zhanyao' });
+
+    // 核心回归断言：通过 RoomController.handlePlayerAction 提交携带 keepCardInstanceId 的 END_TURN 绝不抛错拦截，正常轮转到 p2
+    expect(() =>
+      room.handlePlayerAction('p1', {
+        type: 'END_TURN',
+        playerId: 'p1',
+        keepCardInstanceId: 'out_zhanyao#99',
+      }),
+    ).not.toThrow();
+    expect(syncedForP1!.view.priorityPlayerId).toBe('p2');
+
+    // p2 走完回合后回到第 2 轮 p1：p1 保留的《斩妖剑气》仍在手牌中，且叠加常规补抽 5 张形成 6 张爆发手牌！
+    const p2Move = getLegalActions(room.getAuthoritativeState(), 'p2').find((a) => a.type === 'MOVE')!;
+    room.handlePlayerAction('p2', p2Move);
+    room.handlePlayerAction('p2', { type: 'END_TURN', playerId: 'p2' });
+
+    // 核验跨轮补牌不吞留存卡：引擎补抽逻辑在回合初补抽 5 张新牌并与上轮封存的 1 张留牌合并，因此第 2 轮手牌总数必为精确的 6 张。
+    expect(syncedForP1!.view.priorityPlayerId).toBe('p1');
+    const p1HandNextRound = syncedForP1!.view.players.find((p) => p.id === 'p1')!.hand!;
+    expect(p1HandNextRound).toHaveLength(6);
+    expect(p1HandNextRound.some((c) => c.instanceId === 'out_zhanyao#99')).toBe(true);
+    room.dispose();
+
+    // 验证天机战报对斩妖战利品以及夺宝全部 3 种结局（截胡 / 护宝反杀 / 遁令保宝）的可观测输出与可悬停卡牌标签：
+    // 传入 `board = null` 模拟纯无头逻辑回放环境，确认导演层在不挂载 WebGL 画布时同样零异常产出完整富文本战报片段。
+    const director = new PresentationDirector();
+    const logs = director.playEvents(
+      [
+        {
+          type: 'MONSTER_SLAIN',
+          playerId: 'p1',
+          monsterCardId: 'mon_jiankui',
+          manaPaid: 4,
+          stonesGained: 2,
+          herbsGained: 0,
+        },
+        {
+          type: 'COMBAT_CONCLUDED',
+          winnerId: 'p2',
+          loserId: 'p1',
+          attackerPower: 18,
+          defenderPower: 15,
+          combatKind: 'snatch',
+          snatchSucceeded: true,
+          snatchCardId: 'out_wanjian',
+        },
+        {
+          type: 'COMBAT_CONCLUDED',
+          winnerId: 'p1',
+          loserId: 'p2',
+          attackerPower: 14,
+          defenderPower: 17,
+          combatKind: 'snatch',
+          snatchSucceeded: false,
+          snatchCardId: 'out_wanjian',
+        },
+        {
+          type: 'ESCAPE_TOKEN_USED',
+          playerId: 'p1',
+          attackerId: 'p2',
+          kind: 'snatch',
+          roll: 5,
+          guaranteed: false,
+          succeeded: true,
+          snatchCardId: 'out_wanjian',
+        },
+      ],
+      syncedForP1!.view,
+      null,
+    );
+
+    // 逐条核验 4 条核心事件转化出的富文本战报：
+    // - 第 0 条（斩妖战报）：验证实得灵石、功法经验与具体材料名（玄铁）三要素齐全，消除玩家“打完怪不知道战利品是什么”的疑惑；
+    // - 第 1~3 条（夺宝三结局）：无论抢夺者横刀截胡、原买家反杀护宝还是捏碎宗门遁令免战保牌，均须明确写出重宝最终归属并附带 `cardId: 'out_wanjian'` 可悬停热区。
+    expect(logs).toHaveLength(4);
+    // 1) 斩妖战报必须同时点明灵石收益与功法升级材料（经验+玄铁）
+    expect(logs[0].text).toContain('灵石');
+    expect(logs[0].text).toContain('经验');
+    expect(logs[0].text).toContain('玄铁');
+    // 2) 夺宝三结局战报均须明确打印结果并携带被争夺卡牌 `out_wanjian` 的可悬停片段
+    expect(logs[1].text).toContain('万剑天来');
+    expect(logs[1].segments?.some((s) => s.cardId === 'out_wanjian')).toBe(true);
+    expect(logs[2].text).toContain('保住');
+    expect(logs[2].segments?.some((s) => s.cardId === 'out_wanjian')).toBe(true);
+    expect(logs[3].text).toContain('保住');
+    expect(logs[3].segments?.some((s) => s.cardId === 'out_wanjian')).toBe(true);
   });
 });

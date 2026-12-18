@@ -6,7 +6,7 @@
 - **渲染与视听表现层（精品 2D 国风动态牌桌）**：
   - **2D WebGL 动态舞台与特效**：`PixiJS v8`（双环 16 格星图罗盘、棋子与宝船飞行、对象池化剑虹/破境/雷劫粒子、全屏震屏演出；内置无 WebGL 环境高清 Canvas 2D 同构回退）。
   - **动画时间轴与飞牌管线**：`GSAP` + 纯 GPU 合成层（`transform: translate3d / scale` + `opacity`）飞牌与飞剑瞄准弧线层，零 Layout 重排。
-  - **HUD 与高密度交互 UI**：`React 19`（「仙山云海 · 天青碧玉」通透国风界面主题、5 层商业 TCG `4:3` 大画幅卡牌图层、侧边 `2.2×` 高清大卡/奇遇/节点悬浮检视器、四阶回合行动罗盘、屏幕高度等比矢量缩放 + `100% / 115% / 130%` 字号档位）。
+  - **HUD 与高密度交互 UI**：`React 19`（宋韵深墨青玉乌木桌面与山间木阁水墨主殿主题、六色稀有度同源 + 三大分类 `📜功法/🔮法宝/👹妖兽` 牌面图层、五态国风 SVG 硬件光标、侧边 `2.2×` 高清悬浮检视器、四阶回合行动罗盘、右栏一屏零滚动、屏幕高度等比矢量缩放 + `100% / 115% / 130%` 全桌与星盘同步字号档位）。
   - **音频总线**：`Howler.js`（默认开启国风仙乐，支持 **7 大场景动态配乐 `650ms` 交叉淡入淡出无缝切歌** 与 **12 项高保真立体声短音效**，主音量/BGM/SFX 三轨独立控制 + 切后台自动静音，缺失外部 `.ogg` 时无缝回退内存合成音）。
 - **桌面打包与 Steam 平台集成**：
   - **桌面宿主**：`Electron` + `electron-builder`（默认**居中窗口模式**并按系统当前分辨率安全适配可用工作区，设置中心支持切换多档分辨率或按 `F11` 一键切无边框全屏并记忆偏好）。
@@ -58,7 +58,7 @@ xianxia-dbg/
 │   ├── data/                           # 【L1 数据与资源索引层】loader.ts / i18n.ts / asset-resolver.ts / profile-store.ts（生涯与设置双轨持久化）
 │   ├── engine/                         # 【L2 纯逻辑规则引擎层】（零 DOM/UI/网络依赖）
 │   │   ├── index.ts                    # 引擎唯一对外窄门面（createGame / getLegalActions / applyAction / projectPlayerView）
-│   │   ├── tutorial-controller.ts      # 序章 4 回合脚本局《初入仙门》与 4 关残局试炼状态编排控制器
+│   │   ├── tutorial-controller.ts      # 序章 7 步强锁步全盘聚光《初入仙门》与 4 关残局试炼状态编排控制器
 │   │   ├── core/                       # rng.ts / state-utils.ts / view-projection.ts / pending-choices.ts
 │   │   ├── rules/                      # map-logic.ts / breakthrough.ts / monster-lineage.ts / combat-snatch.ts / auction.ts
 │   │   └── effects/                    # ★ 插件化卡牌与奇遇效果注册表（告别巨型 switch，新卡包独立建文件注册）

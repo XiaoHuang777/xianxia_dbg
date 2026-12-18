@@ -252,8 +252,8 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
                   </div>
                   <div style={{ fontSize: '0.92em', color: '#f1f5f9' }}>
                     {isZh
-                      ? '① 左边大转盘走 1 步（去外圈捡绿灵草、踩奇遇、占拍卖坊市；没保命牌就回宗门免费补）；② 打下方手牌领点数：蓝灵力用来【买强牌 / 连升境界】，紫法力用来【打红框妖兽】拿金币和职业材料！'
-                      : '1) Move 1 step on the Star Board for Herbs, Events & Markets; 2) Play hand cards: Blue Qi buys stronger cards or levels up Realms, Purple Mana defeats red Monsters!'}
+                      ? '① 左边大转盘走 1 步（去外圈捡灵草、踩奇遇、占拍卖坊市；没保命牌就回宗门免费补）；② 打下方手牌领点数：灵力用来【买强牌 / 连升境界】，法力用来【讨伐妖兽】拿灵石和职业材料！'
+                      : '1) Move 1 step on the Star Board for Herbs, Events & Markets; 2) Play hand cards: Qi buys stronger cards or levels up Realms, Mana defeats Monsters!'}
                   </div>
                 </div>
 
@@ -272,8 +272,8 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
                   </div>
                   <div style={{ fontSize: '0.92em', color: '#f1f5f9' }}>
                     {isZh
-                      ? '不是无脑乱点！① 讲究出牌顺序（如先打养剑术再打怪多赚 1 灵）；② 买的新牌在抽牌堆抽空后洗回手里，永久删掉 +1 小弱牌能让好牌越抽越猛；③ 还能点手牌右上【📌留牌】留 1 张好牌到下回合凑 6 张牌爆发！'
-                      : 'Not mindless clicking! 1) Play order grants bonus Qi/Mana; 2) Remove weak +1 starter cards to draw strong cards every turn; 3) Pin 📌 1 card to hold for a 6-card burst next turn!'}
+                      ? '不是无脑乱点！① 讲究出牌顺序（如先打养剑术再打怪多赚 1 灵力）；② 买的新牌在抽牌堆抽空后洗回手里，永久删掉 +1 小弱牌能让好牌越抽越猛；③ 还能点手牌右上【留】字玉印留 1 张好牌到下回合凑 6 张牌爆发！'
+                      : 'Not mindless clicking! 1) Play order grants bonus Qi/Mana; 2) Remove weak +1 starter cards to draw strong cards every turn; 3) Seal 1 card to hold for a 6-card burst next turn!'}
                   </div>
                 </div>
               </div>

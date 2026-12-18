@@ -64,8 +64,21 @@
 // 14. 字号与语言切换对 WebGL 画布的即时同步（`useEffect([view, locale, displayPrefs.fontZoom])`）：
 //    - 当玩家在局内点顶栏切换 `中/EN` 或切换 `100%/115%/130%` 字号时，除 React DOM 树自动重排外，显式通知 `boardRef.current?.renderView(view)`
 //      即时重绘星盘中心文案与 16 颗星宿圆盘内的中英双语地名及灵草/奇遇光珠标签，实现 DOM 与 WebGL 双画布零延迟同步热切！
+// 15. 高潮战果揭晓横幅（`duelClimaxBanner`）与瞬态决斗落幕补偿机制（v0.3.6）：
+//    - 痛点背景：在 `COMBAT_REACTION` 阶段防守方点击【结印停手】（或 AI 在 420ms 后自动停手）瞬间，权威引擎调用 `concludePvpCombat`
+//      将 `state.combat` 置为 `null`（若夺宝者获胜直接回 `TURN_ACTION`，若败者为 AI 则 420ms 后逃脱完毕同样回主回合），
+//      导致 `<CombatDuelModal />` 在落槌同一帧即被卸载，玩家来不及看清最终总战力比分与被争夺重宝的归属去向；
+//    - 补偿设计：本组件在 `transport.onSync` 消费 `envelope.events` 时，针对三类关键结算事件挂载持续 `2650ms` 的顶层战果金榜 `.xx-duel-climax-banner`：
+//      ① `COMBAT_CONCLUDED (combatKind='snatch', snatchSucceeded=true)`  -> 琥珀金框 `🔥 杀人夺宝 · 横刀截胡！` + 最终比分 + 可悬停检视的《重宝卡名》；
+//      ② `COMBAT_CONCLUDED (combatKind='snatch', snatchSucceeded=false)` -> 翠玉绿框 `🛡️ 护宝反杀 · 守住重宝！` + 最终比分 + 劫匪跳过下回合并败退提示；
+//      ③ `ESCAPE_TOKEN_USED (kind='snatch', succeeded=true)`             -> 冰青玉框 `🪙 宗门遁令 · 化虹保宝！` + 遁令点数 + 劫匪扑空仍跳过下回合提示；
+//      ④ `COMBAT_CONCLUDED (combatKind='active_attack')`                 -> 赤霞红框 `⚔️ 仙途决斗 · 胜负已分` + 双方总战力比分定格；
+//    - 交互契约：战果金榜自身支持点击任意处提前收起（`onClick -> setDuelClimaxBanner(null)` 且同步清空 `setInspectedTarget(null)`），
+//      金榜内的《卡牌名》药丸绑定 `onMouseEnter -> setInspectedTarget({ kind: 'card', cardId })`，方便玩家在夺宝结束后复盘刚才那张重宝的完整属性；
+//    - 定时器生命周期：使用 `duelClimaxTimerRef` 保存唯一活跃的 `setTimeout` 句柄，连续触发新战斗或组件卸载时先行 `clearTimeout`，杜绝残留回调覆写新横幅。
 
 import React, { useEffect, useRef, useState } from 'react';
+import { getBundle } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import {
   getProfileSync,
@@ -174,6 +187,17 @@ export const GameTable: React.FC<GameTableProps> = ({
     title: string;
     sub: string;
   } | null>(null);
+  // 杀人夺宝、宗门遁令保宝与决斗落幕的 2.6s 高潮战果揭晓横幅（解决点完最后一下决斗弹窗 0ms 瞬秒消失导致没看清骰子比分与重宝归属的体验断层）
+  const [duelClimaxBanner, setDuelClimaxBanner] = useState<{
+    key: number;
+    badge: string;
+    title: string;
+    detail: string;
+    cardId?: string;
+    cardName?: string;
+    borderHex: string;
+  } | null>(null);
+  const duelClimaxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevOwnerKeyRef = useRef<string>('');
   // 终局两段式道果结算汇总数据（含道途经验增量、天梯星级升降与本局新解锁的成就及外观奖励）
   const [settlement, setSettlement] = useState<PostMatchSettlementSummary | null>(null);
@@ -185,9 +209,11 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const latestViewRef = useRef<PlayerView | null>(view);
   latestViewRef.current = view;
-  // 保持最新全局字号倍率引用，供异步挂载与房间帧推送回调即时读取而无需重建画布订阅
+  // 保持最新全局字号倍率与新手教学聚光区引用，供异步挂载与房间帧推送回调即时读取
   const fontZoomRef = useRef(displayPrefs.fontZoom);
   fontZoomRef.current = displayPrefs.fontZoom;
+  const tutZoneRef = useRef(tutorialHighlightZone);
+  tutZoneRef.current = tutorialHighlightZone;
 
   const handleDispatch = (action: GameAction) => {
     audioBus.play('ui_click');
@@ -223,7 +249,11 @@ export const GameTable: React.FC<GameTableProps> = ({
       )
       .then(() => {
         if (latestViewRef.current) {
-          board.renderView(latestViewRef.current, fontZoomRef.current);
+          board.renderView(
+            latestViewRef.current,
+            fontZoomRef.current,
+            tutZoneRef.current === 'board',
+          );
         }
       });
 
@@ -254,15 +284,119 @@ export const GameTable: React.FC<GameTableProps> = ({
           });
         }, 4200);
       }
-      boardRef.current?.renderView(envelope.view, fontZoomRef.current);
+      boardRef.current?.renderView(
+        envelope.view,
+        fontZoomRef.current,
+        tutZoneRef.current === 'board',
+      );
 
       const myId = envelope.view.viewerId;
+      const bundleCur = getBundle();
+      const playerName = (pid: string) =>
+        envelope.view.players.find((x) => x.id === pid)?.name ?? pid;
+      // 战果揭晓金榜调度器：
+      // 每次新战果到达时生成带随机扰动的唯一整数 `key`，强制 React 重新挂载 `.xx-duel-climax-banner` 以从第 0% 帧重播 `xx-duel-climax-pop` 弹入动画；
+      // 定时器闭包内校验 `prev?.key === key`，确保若玩家已手动点击关闭或期间又触发了下一场战斗，旧定时器到期时不会误关新横幅。
+      const showClimaxBanner = (payload: Omit<NonNullable<typeof duelClimaxBanner>, 'key'>) => {
+        if (duelClimaxTimerRef.current) {
+          clearTimeout(duelClimaxTimerRef.current);
+        }
+        const key = Date.now() + Math.floor(Math.random() * 1000);
+        setDuelClimaxBanner({ ...payload, key });
+        duelClimaxTimerRef.current = setTimeout(() => {
+          setDuelClimaxBanner((prev) => (prev?.key === key ? null : prev));
+        }, 2650);
+      };
+
       for (const ev of envelope.events) {
         if (ev.type === 'COMBAT_CONCLUDED' && ev.winnerId === myId && ev.snatchSucceeded) {
           matchSnatchWinsRef.current += 1;
         }
         if (ev.type === 'ESCAPE_TOKEN_USED' && ev.playerId === myId && ev.succeeded) {
           usedEscapeTokenSuccessRef.current = true;
+        }
+
+        // 高潮战果揭晓横幅触发链：覆盖夺宝截胡、护宝反杀、宗门遁令免战保宝与常规决斗落幕四大分支。
+        // 为什么不在 `ModalRouter` 内部强行延迟关闭决斗弹窗，而采用独立的 `.xx-duel-climax-banner` 顶层浮层承接战果：
+        // 1. 不阻塞后续状态机流转：当夺宝失败的劫匪（或常规遭遇战败者）是本机玩家时，权威阶段已立即进入 `COMBAT_DEFEAT_CHOICE` 战败选路弹窗；
+        //    独立于模态路由之上的高 `z-index: 94` 战果金榜既能同屏宣告刚才那场对决的最终骰子比分与重宝归属，又不会卡死底层合法动作列表，玩家看清后点一下即刻收起继续选逃脱路线；
+        // 2. 兼容 AI 极速回合：即便开启“极速跳过 AI 回合”，当 AI 抢夺本机玩家的新牌或本机玩家抢夺 AI 的新牌分出胜负时，
+        //    2.65s 的独立计时横幅依然稳稳悬停在星盘正上方，彻底治愈“点完结印停手 0ms 弹窗闪没、完全没感受到夺宝结果”的体验断层；
+        // 3. 数据样例：输入 `{ type: 'COMBAT_CONCLUDED', combatKind: 'snatch', snatchSucceeded: false, winnerId: 'p0', loserId: 'ai_1', attackerPower: 14, defenderPower: 17, snatchCardId: 'out_wanjian' }`
+        //    -> 渲染翠玉边框 `🛡️ 护宝反杀 · 守住重宝！` + `决斗 17 : 14！【玩家】击退劫匪守住新牌！` + 可悬停放大镜词条 `📜 《万剑天来》`。
+        if (ev.type === 'ESCAPE_TOKEN_USED' && ev.kind === 'snatch' && ev.succeeded) {
+          const cName = ev.snatchCardId
+            ? bundleCur.cards[ev.snatchCardId]?.name ?? ev.snatchCardId
+            : undefined;
+          showClimaxBanner({
+            badge: locale === 'en-US' ? '🪙 TOKEN ESCAPE · TREASURE SAVED!' : '🪙 宗门遁令 · 化虹保宝！',
+            title:
+              locale === 'en-US'
+                ? `${playerName(ev.playerId)} dodged ${playerName(ev.attackerId)}'s Snatch!`
+                : `【${playerName(ev.playerId)}】化虹免战，稳稳保住新购重宝！`,
+            detail:
+              locale === 'en-US'
+                ? `Rolled ${ev.roll} · ${playerName(ev.attackerId)} still rests next turn`
+                : `遁令检定通过（${ev.guaranteed ? '虚空令必成' : `${ev.roll}点`}）· 劫匪【${playerName(ev.attackerId)}】扑空且下回合仍须跳过`,
+            cardId: ev.snatchCardId,
+            cardName: cName,
+            borderHex: '#5eead4',
+          });
+        } else if (ev.type === 'COMBAT_CONCLUDED') {
+          const isSnatch =
+            ev.combatKind === 'snatch' || ev.snatchSucceeded || Boolean(ev.snatchCardId);
+          const cName = ev.snatchCardId
+            ? bundleCur.cards[ev.snatchCardId]?.name ?? ev.snatchCardId
+            : undefined;
+          // 夺宝攻方获胜分支（`isSnatch && ev.snatchSucceeded`）：
+          // 依据规则 5，被截胡的原买家虽然白花了购卡灵力，但免除常规战败的扣血或破财逃跑惩罚，状态机已直接归还至原买家主阶段；
+          // 因此本金榜以琥珀鎏金框（`#fbbf24`）重点公示最终战力比分与《重宝》已转入抢夺者弃牌堆的结果。
+          if (isSnatch && ev.snatchSucceeded) {
+            showClimaxBanner({
+              badge: locale === 'en-US' ? '🔥 SNATCH SUCCEEDED!' : '🔥 杀人夺宝 · 横刀截胡！',
+              title:
+                locale === 'en-US'
+                  ? `${playerName(ev.winnerId)} (${ev.attackerPower}) defeated ${playerName(ev.loserId)} (${ev.defenderPower})!`
+                  : `决斗 ${ev.attackerPower} : ${ev.defenderPower}！【${playerName(ev.winnerId)}】强势截胡夺宝！`,
+              detail:
+                locale === 'en-US'
+                  ? `Seized straight into ${playerName(ev.winnerId)}'s Discard pile`
+                  : `重宝已夺入【${playerName(ev.winnerId)}】弃牌堆（原买家【${playerName(ev.loserId)}】免受额外败退罚）`,
+              cardId: ev.snatchCardId,
+              cardName: cName,
+              borderHex: '#fbbf24',
+            });
+          } else if (isSnatch && !ev.snatchSucceeded) {
+            // 夺宝守方反杀分支（`isSnatch && !ev.snatchSucceeded`）：
+            // 原买家不仅保住了刚买的新牌归入本人弃牌堆，主动挑事失败的抢夺者还须同时背负“下回合休息跳过 + 当场战败逃脱”双重代价。
+            showClimaxBanner({
+              badge: locale === 'en-US' ? '🛡️ TREASURE DEFENDED!' : '🛡️ 护宝反杀 · 守住重宝！',
+              title:
+                locale === 'en-US'
+                  ? `${playerName(ev.winnerId)} (${ev.defenderPower}) repelled ${playerName(ev.loserId)} (${ev.attackerPower})!`
+                  : `决斗 ${ev.defenderPower} : ${ev.attackerPower}！【${playerName(ev.winnerId)}】击退劫匪守住新牌！`,
+              detail:
+                locale === 'en-US'
+                  ? `${playerName(ev.loserId)} failed to snatch, rests next turn & retreats`
+                  : `劫匪【${playerName(ev.loserId)}】偷鸡不成，下回合仍须休息跳过并承受败退惩罚`,
+              cardId: ev.snatchCardId,
+              cardName: cName,
+              borderHex: '#34d399',
+            });
+          } else {
+            showClimaxBanner({
+              badge: locale === 'en-US' ? '⚔️ DUEL CONCLUDED' : '⚔️ 仙途决斗 · 胜负已分',
+              title:
+                locale === 'en-US'
+                  ? `${playerName(ev.winnerId)} defeated ${playerName(ev.loserId)} (${ev.attackerPower} : ${ev.defenderPower})`
+                  : `【${playerName(ev.winnerId)}】击败【${playerName(ev.loserId)}】（总战力 ${ev.attackerPower} : ${ev.defenderPower}）`,
+              detail:
+                locale === 'en-US'
+                  ? 'Click anywhere on this banner to dismiss'
+                  : '点击此战果金榜可立即收起',
+              borderHex: '#fb7185',
+            });
+          }
         }
       }
 
@@ -302,8 +436,13 @@ export const GameTable: React.FC<GameTableProps> = ({
         setSettlement(summary);
       }
     });
-    return unsub;
-  }, [transport, displayPrefs.fastSkipAiAnim, matchMeta]);
+    return () => {
+      if (duelClimaxTimerRef.current) {
+        clearTimeout(duelClimaxTimerRef.current);
+      }
+      unsub();
+    };
+  }, [transport, displayPrefs.fastSkipAiAnim, matchMeta, locale]);
 
   // 联机烧绳倒计时每秒刷新器（仅在权威房间下发 turnDeadlineMs 时激活）
   useEffect(() => {
@@ -424,15 +563,15 @@ export const GameTable: React.FC<GameTableProps> = ({
           setSmartTipToast({
             id: 'coach_turn1',
             text: isZh
-              ? '🃏 新手第 2 步（打免费手牌）：点右下【一键打基础牌】再点发光的手牌！打手牌完全免费，能领到蓝灵力和紫法力。'
-              : '🃏 First Turn Step 2 (Play Free Cards): Click [Play All Basics] and glowing hand cards to collect Blue Qi & Purple Mana!',
+              ? '🃏 新手第 2 步（打免费手牌）：点右下【一键打基础牌】再点发光的手牌！打手牌完全免费，能领到灵力和法力。'
+              : '🃏 First Turn Step 2 (Play Free Cards): Click [Play All Basics] and glowing hand cards to collect Qi & Mana!',
           });
         } else if (canBuyOrSlay) {
           setSmartTipToast({
             id: 'coach_turn1',
             text: isZh
-              ? '🛒 新手第 3 步（花点数买牌）：看右上仙市商店！点击发光的新牌就能用蓝灵力买进你的牌库（灵力回合结束会清零哦）。'
-              : '🛒 First Turn Step 3 (Buy a Card): Click any glowing card in the top-right Shop to spend your Blue Qi!',
+              ? '🛒 新手第 3 步（花点数买牌）：看右上仙市商店！点击可买的新牌就能用灵力买进你的牌库（灵力回合结束会清零哦）。'
+              : '🛒 First Turn Step 3 (Buy a Card): Click any affordable card in the top-right Shop to spend your Qi!',
           });
         } else {
           setSmartTipToast({
@@ -482,7 +621,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       view.priorityPlayerId === self.id &&
       tryPopupTip(
         'tip_auction_first',
-        '💡 拍卖小技巧：用金灵石拍下来的神装不用等洗牌，会直接放到你抽牌堆最上面，下回合必抽到！站在坊市格还能少付 1 灵石。',
+        '💡 拍卖小技巧：用灵石拍下来的神装不用等洗牌，会直接放到你抽牌堆最上面，下回合必抽到！站在坊市格还能少付 1 灵石。',
         '💡 Auction Tip: Won Auction relics go straight to the TOP of your draw deck so you draw them next turn!',
       )
     ) {
@@ -511,8 +650,8 @@ export const GameTable: React.FC<GameTableProps> = ({
       view.phase === 'TURN_ACTION' &&
       tryPopupTip(
         'tip_outer_monsters',
-        '💡 外圈打怪指南：右上商店里红框的是【妖兽牌】，用紫色法力就能打败它，当场拿金灵石和升级职业功法的材料！',
-        '💡 Outer Ring Tip: Red-framed cards in the Shop are Monsters—spend Purple Mana to defeat them for Stones & Class upgrade trophies!',
+        '💡 外圈打怪指南：右上商店里标着【👹 妖兽】的牌用法力就能打败它，当场拿灵石和升级职业功法的材料！',
+        '💡 Outer Ring Tip: [👹 Monster] cards in the Shop are defeated with Mana for Stones & Class upgrade trophies!',
       )
     ) {
       return;
@@ -535,8 +674,8 @@ export const GameTable: React.FC<GameTableProps> = ({
       view.legalActions.some((a) => a.type === 'BREAKTHROUGH' && a.burnHerbs > 0) &&
       tryPopupTip(
         'tip_herb_burn',
-        '💡 灵草省钱妙招：突破时每主动多烧 1 株绿灵草就能代替 3 点蓝灵力，省下来的灵力这回合还能顺手买新牌！',
-        '💡 Herb Tip: Burning 1 extra Herb substitutes 3 Blue Qi during Breakthrough, saving Qi to buy cards!',
+        '💡 灵草省钱妙招：突破时每主动多烧 1 株灵草就能代替 3 点灵力，省下来的灵力这回合还能顺手买新牌！',
+        '💡 Herb Tip: Burning 1 extra Herb substitutes 3 Qi during Breakthrough, saving Qi to buy cards!',
       )
     ) {
       return;
@@ -622,12 +761,12 @@ export const GameTable: React.FC<GameTableProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [pauseOpen, inspectPlayerId, pileModal, onOpenRulebook]);
 
-  // 双语或字号缩放切换时同步将最新倍率显式传入星图罗盘立即重绘
+  // 双语、字号缩放或新手教学聚光步骤切换时同步将最新参数传入星图罗盘立即重绘（教学走棋步激活目标圆圈放大闪烁）
   useEffect(() => {
     if (view) {
-      boardRef.current?.renderView(view, displayPrefs.fontZoom);
+      boardRef.current?.renderView(view, displayPrefs.fontZoom, tutorialHighlightZone === 'board');
     }
-  }, [view, locale, displayPrefs.fontZoom]);
+  }, [view, locale, displayPrefs.fontZoom, tutorialHighlightZone]);
 
   if (!view) {
     return (
@@ -667,6 +806,72 @@ export const GameTable: React.FC<GameTableProps> = ({
           </div>
           <div style={{ fontSize: 'calc(12.5 * var(--u))', color: '#f8fafc', marginTop: 2 }}>
             {turnBanner.sub}
+          </div>
+        </div>
+      )}
+
+      {/* 夺宝截胡 / 护宝反杀 / 遁令保宝 / 决斗落幕 2.6s 高潮战果揭晓金榜：
+          - 点击横幅任意区域立即卸载并清理 `setInspectedTarget(null)`，防止已卸载卡名残留在左下高清放大镜中；
+          - 横幅内嵌的《卡牌名》徽章独立监听 `onMouseEnter/onMouseLeave`，无需翻找右侧战报即可直接复盘本场争夺重宝的完整词条。 */}
+      {duelClimaxBanner && (
+        <div
+          key={duelClimaxBanner.key}
+          className="xx-duel-climax-banner"
+          style={{ borderColor: duelClimaxBanner.borderHex }}
+          onClick={() => {
+            setInspectedTarget(null);
+            setDuelClimaxBanner(null);
+          }}
+        >
+          <div
+            style={{
+              fontSize: 'calc(12.5 * var(--u))',
+              fontWeight: 900,
+              letterSpacing: 1.2,
+              color: duelClimaxBanner.borderHex,
+            }}
+          >
+            {duelClimaxBanner.badge}
+          </div>
+          <div
+            style={{
+              fontSize: 'calc(17.5 * var(--u))',
+              fontWeight: 900,
+              color: '#fffbeb',
+              fontFamily: 'var(--font-serif)',
+              marginTop: 3,
+            }}
+          >
+            {duelClimaxBanner.title}
+          </div>
+          {duelClimaxBanner.cardId && duelClimaxBanner.cardName && (
+            <div
+              onMouseEnter={() =>
+                setInspectedTarget({
+                  kind: 'card',
+                  cardId: duelClimaxBanner.cardId!,
+                  zoneLabel: locale === 'en-US' ? 'Snatch Result' : '夺宝战果重宝',
+                })
+              }
+              onMouseLeave={() => setInspectedTarget(null)}
+              style={{
+                display: 'inline-block',
+                marginTop: 5,
+                padding: '2px 12px',
+                borderRadius: 999,
+                background: 'rgba(250, 204, 21, 0.16)',
+                border: `1px solid ${duelClimaxBanner.borderHex}`,
+                color: '#fef08a',
+                fontWeight: 800,
+                fontSize: 'calc(13.5 * var(--u))',
+                cursor: 'var(--cursor-inspect)',
+              }}
+            >
+              📜 《{duelClimaxBanner.cardName}》
+            </div>
+          )}
+          <div style={{ fontSize: 'calc(11.8 * var(--u))', color: '#cbd5e1', marginTop: 4 }}>
+            {duelClimaxBanner.detail}
           </div>
         </div>
       )}

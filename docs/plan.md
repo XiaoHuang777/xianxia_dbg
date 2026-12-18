@@ -102,13 +102,33 @@
     5. **全源码零黑话门禁**：彻底清除所有弹窗、战报导演、图鉴与律典中残余的 `2D6>=2`、`1D6>=3` 等公式黑话，并写入自动化源码扫描单测。
   - **验收方式**：`90/90` 模块中文注释率 `>= 15%`（`0` JSX 泄漏）；`typecheck` 0 错误；`30/30` 自动化测试全绿；1,000 局蒙特卡洛模拟 `0` 死锁（平均 `20.55` 轮，6 流派胜率 `17.6% ~ 31.8%`）；`npm run build:steam` 重打包就绪。
 
+- [x] 任务 18（v0.3.5 六色稀有度同源统一、四大标准卡牌分类、五态国风游戏鼠标指针、古风留牌玉印、引导目标放大闪烁与宋韵高级感双背景实装） — 依赖「任务 17」
+  - **涉及路径**：`public/assets/board/{hub_bg,table_bg}.webp`、`locales/{zh-CN,en-US}.json`、`data/core/tutorials.json`、`data/csv/*.csv`、`src/data/asset-resolver.ts`、`src/engine/tutorial-controller.ts`、`src/presentation/board/{board-geometry,pixi-board,canvas2d-fallback}.ts`、`src/ui/{App.tsx,styles/xianxia-theme.css,state/inspect-context.tsx,cards/{CardView,CardInspectOverlay}.tsx,hud/{MarketPanel,CultivationDock,HandFanBar,ChronicleLog,turn-advisor}.tsx,modals/{AuctionModal,RulebookModal}.tsx,screens/{GameTable,CompendiumScreen,ModePrepScreen,TutorialTrialScreen}.tsx}`、`tests/v03-commercial-systems.test.ts`
+  - **功能规格**：
+    1. **消除冗余颜色词**：全库清除“蓝灵力/紫法力/绿灵草/金灵石/红框妖兽”等冗余颜色前缀，统一为清爽专业的【灵力 / 法力 / 灵石 / 灵草】。
+    2. **六色稀有度（`白 → 绿 → 蓝 → 紫 → 金 → 红`）全位置同源一致 + 四大标准分类**：新增全局唯一视觉真源 `resolveCardVisualMeta`，使手牌、商店微缩牌、已装备法宝槽、战报词条、藏经阁及悬停 2.2× 大卡 100% 保持同框同色（彻底根治“手牌紫色、悬停变蓝色”）；统一常驻展示 `📜 法术（含本命法术）`、`🔄 循环法宝`（直观循环图标）、`🔥 消耗秘宝`、`👹 妖兽` 四大分类徽章，右上角采用日常直观符号 `🛒 4灵 / ⚔️ 2法 / 🔨 3石`（手牌区隐藏买价防误导）。
+    3. **五态国风游戏鼠标指针与全态势卡牌物理反馈**：定制仙简默认、灵指点选、古铜钱买牌、赤金飞剑讨伐、琉璃灵眸检视五款硬件 SVG 光标（DOM 与 WebGL 星盘同构）；未满足条件的商店牌悬停同样轻盈上浮并在左下大卡提示差额，点击给予轻柔摇头微反馈。
+    4. **古风封灵留牌玉印与引导目标放大闪烁**：以温润内敛的古风圆形「留」字玉印（`.xx-hold-seal-btn`）替代突兀的 `📌` 图钉；新手引导直接对当步真正要点击的目标按钮、卡牌及星盘节点施加周期性放大弹跳（`scale 1.0 -> 1.085~1.13`）与金白高频闪烁光环。
+    5. **宋韵高级感双背景落盘与打包路径修复**：生成并压制宋韵深墨青玉乌木星轨牌桌背景（`table_bg.webp`）与山间木阁云海主殿背景（`hub_bg.webp`），修复 `App.tsx` 打包后 CSS 变量相对路径多拼一层 `assets/` 导致背景 404 回退纯色的缺陷。
+  - **验收方式**：`90/90` 模块中文注释率 `>= 15%`（`0` JSX 泄漏）；`typecheck` 0 错误；`31/31` 自动化测试全绿；`npm run build:steam` 重打包 `WendingYuanying.exe` 就绪。
+
+- [x] 任务 19（v0.3.6 战术留牌权威过回合修复、战利品用途闭环可视化、三大分类统一、无歧义费用全称与夺宝三结局战果演出升级） — 依赖「任务 18」
+  - **涉及路径**：`locales/{zh-CN,en-US}.json`、`data/csv/*.csv`、`src/shared/events.ts`、`src/data/asset-resolver.ts`、`src/engine/{index,rules/combat-snatch,rules/monster-lineage}.ts`、`src/ai/evaluator.ts`、`src/presentation/{director.ts,vfx/card-flight.ts}`、`src/ui/{styles/xianxia-theme.css,cards/{CardView,CardInspectOverlay}.tsx,hud/{CultivationDock,HandFanBar}.tsx,modals/CombatDuelModal.tsx,screens/{GameTable,CompendiumScreen}.tsx}`、`tests/v03-commercial-systems.test.ts`
+  - **功能规格**：
+    1. **修复战术留牌无法结束回合 Bug**：在 `getLegalActions`（`TURN_ACTION`）中显式枚举无留牌与保留任一手牌 `keepCardInstanceId` 的 `END_TURN` 合法动作，并在 `HandFanBar.tsx` 直接匹配原引用派发，彻底打通 `RoomController.handlePlayerAction` 权威 JSON 白名单校验。
+    2. **妖兽战利品（功法经验 + 玄铁/妖丹/灵蕴）用途透明化与飞入特效**：妖兽牌面与悬停大卡改用零黑话大白话直指“用于右下角【职业功法】升级与转职”；斩妖瞬间发射 `🏆 功法材料` 金印流光飞入右下 `lineage-dock` 并点亮脉冲；右下单行职业功法条内联显示升级材料进度（保持右栏 100% 零滚动），天机战报同步打印灵石+功法材料收获。
+    3. **移除悬停仙市卡牌跨屏箭头 & 升级无歧义双字费用全称**：移除 `CardView.tsx` 悬停妖兽卡从法力球拉出的跨屏虚线箭头；右上角费用角标由单字 `灵/法/石` 全面升级为无歧义双字 **`🛒 4灵力 / ⚔️ 2法力 / 🔨 3灵石`**。
+    4. **三大标准分类统一（功法 / 法宝 / 妖兽）**：将原“法术”改为更贴合修仙语境的“功法”，并取消 `循环法宝 / 消耗秘宝` 顶层拆分，全游戏卡牌简化为 **`📜 功法`（含本命功法）、`🔮 法宝`、`👹 妖兽`** 三大核心分类（藏经阁筛选栏与多语言 `typeLabel` 同步简化）。
+    5. **夺宝三结局战报 100% 闭环 & 2.6s 高潮战果揭晓金榜**：扩展 `COMBAT_CONCLUDED` 与 `ESCAPE_TOKEN_USED` 携带 `combatKind` 和 `snatchCardId`，在 `director.ts` 完整播报夺宝三结局（横刀截胡 / 护宝反杀 / 遁令保宝，均带六色稀有度可悬停《卡名》）；夺宝询问窗增加双方公开保底战力对比与暗藏纳戒预警，决斗台中央陈列《争夺重宝赌注条》，决斗结束弹出 **2.6s 高潮战果金榜**（支持点击即关）；适度激活普通及以上难度 AI 对外圈中高阶重宝的夺宝积极性。
+  - **验收方式**：`90/90` 模块中文注释率 `>= 15%`（`0` JSX 泄漏）；`typecheck` 0 错误；`32/32` 自动化测试全绿；1,000 局蒙特卡洛模拟 `0` 死锁（平均 `20.88` 轮，6 流派胜率 `17.1% ~ 32.4%`）；`npm run build:steam` 重打包 `WendingYuanying.exe` 就绪。
+
 ## 最近一次交接
 
-- **做到哪里**：已完成 **v0.3.4《修仙第一步》21 阶连续突破、7 步强锁步全盘聚光新手引导、星盘头像棋子放大与右栏一屏零滚动重构（任务 1 ~ 任务 17）**；全工程 **90 个** `.ts`/`.tsx` 文件 100% 满足有效简体中文注释行占比 **`>= 15%`**（`Below 15%: 0`、`JSX // leaks: 0`）。
+- **做到哪里**：已完成 **v0.3.6 战术留牌过回合修复、战利品可视化闭环、三大分类统一、无歧义费用全称与夺宝高潮战果演出升级（任务 1 ~ 任务 19）**；全工程 **90 个** `.ts`/`.tsx` 文件 100% 满足有效简体中文注释行占比 **`>= 15%`**（`Below 15%: 0`、`JSX // leaks: 0`）。
 - **实测结果**：
   - `npm run typecheck`：0 错误；
-  - `npm run export-csv`：`158 + 4 = 162` 张白话版印卡 CSV 零断链；
-  - `npm test`：7 个测试套件共 **30 项**自动化测试全部通过（新增 21 阶大小境界连续突破测试、📌 战术留牌凑 6 张爆发测试、7 步强锁步序章全流程通关与全源码零 `2D6>=2` 黑话门禁测试）；
-  - `npm run simulate`：1,000 局 4 人蒙特卡洛模拟 **`0` 死锁**，平均 **`20.55 轮`**，6 大流派胜率全部处于 `[15.0%, 36.0%]` 健康区间（`jian 31.8%, dan 28.8%, mo 24.6%, ti 23.8%, zhen 23.4%, qi 17.6%`）；
+  - `npm run export-csv`：`158 + 4 = 162` 张三大标准分类白话印卡 CSV 零断链；
+  - `npm test`：7 个测试套件共 **32 项**自动化测试全部通过（新增经由 `RoomController.handlePlayerAction` 锁定《斩妖剑气》留牌过回合凑 6 张手牌、三大分类统一、双字费用单位及夺宝三结局战报回归测试）；
+  - `npm run simulate`：1,000 局 4 人蒙特卡洛模拟 `0` 死锁，平均完局 `20.88` 轮，6 大流派胜率全部落入健康区间（`17.1% ~ 32.4%`）；
   - Steam 独立桌面版最新构建（`npm run build:steam`）：`release/win-unpacked/WendingYuanying.exe` 已重打包更新。
-- **接手动作**：v0.3.4 已全部实装验证并更新桌面端可执行文件（遵循授权边界未执行 `git commit / git push`，待开发者试玩确认后按指令提交）。
+- **接手动作**：v0.3.5 与 v0.3.6 全部改动已完成本地全量单测、千局平衡模拟、注释门禁及桌面版打包验证，并已提交同步至 `origin/main`；后续任务可开启新会话从主干最新提交接力。

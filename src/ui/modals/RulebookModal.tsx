@@ -157,8 +157,8 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
                   • <strong>{isZh ? '第 1 步（星盘走位）' : 'Step 1 (Move)'}</strong> →{' '}
                   <strong>{isZh ? '第 2 步（自由行动）' : 'Step 2 (Action)'}</strong>：
                   {isZh
-                    ? '按顺序打出免费手牌领点数、买新牌（原位补牌不移位）、打红框妖兽、穿戴/激发法宝、连续突破升境界（不限次数）、挑战邻格对手；还可点手牌右上 📌 保留 1 张好牌带到下回合凑 6 张爆发！'
-                    : 'Play hand cards in optimal order, buy cards, defeat Monsters, equip Relics, chain unlimited Realm level-ups, or pin 📌 1 card for next turn!'}
+                    ? '按顺序打出免费手牌领点数、买新牌（原位补牌不移位）、讨伐妖兽、穿戴/激发法宝、连续突破升境界（不限次数）、挑战邻格对手；还可点手牌右上【留】字玉印保留 1 张好牌带到下回合凑 6 张爆发！'
+                    : 'Play hand cards in optimal order, buy cards, defeat Monsters, equip Relics, chain unlimited Realm level-ups, or hold 1 card for next turn!'}
                 </div>
                 <div>
                   • {isZh ? '回合末临时【灵力】【法力】清零并重抽 5 张手牌；【灵石】与【灵草（上限4株）】跨回合永久保留！' : 'Qi & Mana reset at turn end (redraw 5 cards); Stones & Herbs (cap 4) persist across turns!'}
@@ -220,7 +220,7 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
                 </div>
                 <div>
                   2. <strong>{isZh ? '道首悬赏' : 'Leader Bounty'}</strong>：
-                  {isZh ? '在对决中以弱胜强打赢境界比你高的对手，系统额外奖你 1~3 枚金灵石！' : 'Winning a Duel against a higher-realm rival awards +1~3 bonus Bounty Stones!'}
+                  {isZh ? '在对决中以弱胜强打赢境界比你高的对手，系统额外奖你 1~3 枚灵石！' : 'Winning a Duel against a higher-realm rival awards +1~3 bonus Bounty Stones!'}
                 </div>
               </div>
             </>

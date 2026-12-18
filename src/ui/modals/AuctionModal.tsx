@@ -45,7 +45,7 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({ view, onAction }) =>
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
             <span>🏮 万宝盛会开启 · 请从 3 件稀有神装中挑 1 件出来拍卖！</span>
-            <span style={{ color: '#fbbf24' }}>你的金灵石: {self.stones}</span>
+            <span style={{ color: '#fbbf24' }}>你的灵石: {self.stones}</span>
           </div>
           <div
             style={{
@@ -101,7 +101,7 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({ view, onAction }) =>
           <div className="xx-panel-header">
             <span>🏮 万宝坊市轮流出价竞拍（成交直接放到抽牌堆最上面，下回合必抽到！）</span>
             <span style={{ color: '#fbbf24' }}>
-              你的金灵石: {self.stones} {atMarket ? '(站在坊市格，成交少付 1 灵石！)' : ''}
+              你的灵石: {self.stones} {atMarket ? '(站在坊市格，成交少付 1 灵石！)' : ''}
             </span>
           </div>
 

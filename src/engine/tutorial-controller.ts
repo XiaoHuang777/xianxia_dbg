@@ -423,8 +423,8 @@ export function evaluateTutorialProgress(
         highlightZone: 'board',
         stepLabelZh: '第 1/7 步 · 认识大转盘与走棋',
         stepLabelEn: 'Step 1/7 · Star Board & Movement',
-        instructionZh: `【手指点亮：左侧大转盘】你目前在安全宗门【${sectI1Zh}】。请点击正北亮金圈的【${gateO1Zh}】（或上方金色按钮）走 1 步出山，自动白捡 1 株绿灵草！`,
-        instructionEn: `[Zone 1: Star Board] Click glowing [${gateO1En}] at the north of the compass to step out of your safe Sect and pick up 1 free green Herb!`,
+        instructionZh: `【手指点亮：左侧大转盘】你目前在安全宗门【${sectI1Zh}】。请点击正北放大闪烁的【${gateO1Zh}】（或上方金色按钮）走 1 步出山，自动白捡 1 株灵草！`,
+        instructionEn: `[Zone 1: Star Board] Click pulsing [${gateO1En}] at the north of the compass to step out of your safe Sect and pick up 1 free Herb!`,
         cleared: false,
       };
     }
@@ -439,9 +439,9 @@ export function evaluateTutorialProgress(
         stepLabelZh: '第 2/7 步 · 出牌先后顺序诀窍',
         stepLabelEn: 'Step 2/7 · Card Play Order Matters',
         instructionZh:
-          '【手指点亮：底部手牌与左下资源球】打牌要有先后顺序！请先点击发光的《养剑术》：在打怪前先打它能多赚 +1 蓝灵力（共领 1蓝灵 + 1紫法，看左下角资源球跳动）！',
+          '【手指点亮：底部手牌与左下资源球】打牌要有先后顺序！请先点击放大闪烁的《养剑术》：在打怪前先打它能多赚 +1 灵力（共领 1 灵力 + 1 法力，看左下角资源球跳动）！',
         instructionEn:
-          '[Zone 2: Hand & Resource Orbs] Card order matters! Click [Sword Nurturing] first—playing it before fighting gives +1 bonus blue Qi!',
+          '[Zone 2: Hand & Resource Orbs] Card order matters! Click [Sword Nurturing] first—playing it before fighting gives +1 bonus Qi!',
         cleared: false,
       };
     }
@@ -457,7 +457,7 @@ export function evaluateTutorialProgress(
         instructionZh:
           view.phase === 'PENDING_CHOICE'
             ? '【牌库变强秘诀】在弹窗中点击选中只加 1 点的普通《御气术》，再点确认永久删掉！删掉前期弱牌，以后每把抽到的就全是猛牌！'
-            : '接着点击手牌《凝神洗髓术》：它不仅加 1 蓝灵力，还能让你永久删掉 1 张弱牌！（正式对局中不想打的牌也可点右上📌留到下回合憋大招）',
+            : '接着点击手牌《凝神洗髓术》：它不仅加 1 灵力，还能让你永久删掉 1 张弱牌！（正式对局中不想打的牌也可点右上【留】字玉印留到下回合憋大招）',
         instructionEn:
           view.phase === 'PENDING_CHOICE'
             ? 'Select the weak +1 [Qi Strike] card and confirm to permanently remove it so you draw stronger cards faster!'
@@ -491,7 +491,7 @@ export function evaluateTutorialProgress(
         stepLabelZh: '第 2/7 步 · 连抽大牌攒满点数',
         stepLabelEn: 'Step 2/7 · Chain Draw & Gather Power',
         instructionZh:
-          '继续点击发光的《万剑天来》（+5 紫法力并新抽 1 张牌）以及抽上来的《吞天纳灵大法》（+5 蓝灵力），为买牌打怪做好准备！',
+          '继续点击放大闪烁的《万剑天来》（+5 法力并新抽 1 张牌）以及抽上来的《吞天纳灵大法》（+5 灵力），为买牌打怪做好准备！',
         instructionEn:
           'Click [Ten Thousand Swords] (+5 Mana & draw 1) and the drawn [Sky-Devouring Art] (+5 Qi)!',
         cleared: false,
@@ -507,7 +507,7 @@ export function evaluateTutorialProgress(
         stepLabelZh: '第 3/7 步 · 认识右中法宝图标栏',
         stepLabelEn: 'Step 3/7 · Right Treasure Icon Bar',
         instructionZh:
-          '【手指点亮：右中法宝栏】法宝栏只用清爽图标显示基本信息，鼠标移上去就能看完整说明！现在点击《聚灵蒲团》上的【激发】小按钮，立刻爆发 +2 蓝灵力！',
+          '【手指点亮：右中法宝栏】法宝栏只用清爽图标显示基本信息，鼠标移上去就能看完整说明！现在点击《聚灵蒲团》上的【激发】小按钮，立刻爆发 +2 灵力！',
         instructionEn:
           '[Zone 3: Treasure Icon Bar] Hover any Relic icon to inspect full details! Click [Activate] on Spirit Cushion for +2 burst Qi!',
         cleared: false,
@@ -520,12 +520,12 @@ export function evaluateTutorialProgress(
         stepIndex: 4,
         totalSteps: 7,
         highlightZone: 'market',
-        stepLabelZh: '第 4/7 步 · 右上商店用紫法力打怪',
+        stepLabelZh: '第 4/7 步 · 右上商店用法力打怪',
         stepLabelEn: 'Step 4/7 · Fight Monsters in Top-Right Shop',
         instructionZh:
-          '【手指点亮：右上仙市商店】紫色法力专门用来打红框妖兽！请点击《玄铁剑傀》（剑修自动少花 1 法力），打败它立得金灵石、抽 1 张牌和职业升级材料！',
+          '【手指点亮：右上仙市商店】法力专门用来讨伐标着【👹 妖兽】的牌！请点击放大闪烁的《玄铁剑傀》（剑修自动少花 1 法力），打败它立得灵石、抽 1 张牌和职业升级材料！',
         instructionEn:
-          '[Zone 4: Market Shop] Spend purple Mana to defeat red-framed [Dark Iron Sword Golem] for gold Stones, 1 card & class upgrade Trophy!',
+          '[Zone 4: Market Shop] Spend Mana to defeat [👹 Monster] cards like [Dark Iron Sword Golem] for Stones, 1 card & class upgrade Trophy!',
         cleared: false,
       };
     }
@@ -538,8 +538,8 @@ export function evaluateTutorialProgress(
         highlightZone: 'hand',
         stepLabelZh: '第 4/7 步 · 打出战利抽牌',
         stepLabelEn: 'Step 4/7 · Play Newly Drawn Spell',
-        instructionZh: '打败剑傀奖励你多抽了 1 张《紫气东来诀》，点击底部这张新抽到的手牌再领 +3 蓝灵力！',
-        instructionEn: 'Defeating the golem drew [Purple Qi from East]—click it in your hand for +3 more blue Qi!',
+        instructionZh: '打败剑傀奖励你多抽了 1 张《紫气东来诀》，点击底部这张新抽到的手牌再领 +3 灵力！',
+        instructionEn: 'Defeating the golem drew [Purple Qi from East]—click it in your hand for +3 more Qi!',
         cleared: false,
       };
     }
@@ -550,12 +550,12 @@ export function evaluateTutorialProgress(
         stepIndex: 4,
         totalSteps: 7,
         highlightZone: 'market',
-        stepLabelZh: '第 4/7 步 · 右上商店用蓝灵力买强牌',
-        stepLabelEn: 'Step 4/7 · Spend Blue Qi to Buy New Cards',
+        stepLabelZh: '第 4/7 步 · 右上商店用灵力买强牌',
+        stepLabelEn: 'Step 4/7 · Spend Qi to Buy New Cards',
         instructionZh:
-          '【右上商店买牌循环】蓝色灵力既能买新牌也能升境界！请点击发光的《五气朝元功》（花 4 蓝灵力）把它买进你的弃牌堆——等抽牌堆抽空就会自动洗回你手里！',
+          '【右上商店买牌循环】灵力既能买新牌也能升境界！请点击放大闪烁的《五气朝元功》（🛒 4灵）把它买进你的弃牌堆——等抽牌堆抽空就会自动洗回你手里！',
         instructionEn:
-          'Click glowing [Five Qi Convergence] (4 blue Qi) in the Shop to buy it into your Discard pile—it shuffles into your hand once your Deck empties!',
+          'Click pulsing [Five Qi Convergence] (🛒 4 Qi) in the Shop to buy it into your Discard pile—it shuffles into your hand once your Deck empties!',
         cleared: false,
       };
     }
@@ -616,7 +616,7 @@ export function evaluateTutorialProgress(
       stepLabelEn: cleared ? '🎉 Trial I Cleared' : 'Trial I · Cleanse & Burn Herb',
       instructionZh: cleared
         ? '妙极！你永久删掉了 2 张普通基础牌，并靠“多烧 1 株灵草代替 3 点灵力”成功跨入筑基前期！'
-        : '提示：① 先打出底部《凝神洗髓术》（永久删掉弃牌堆 1 张基础牌，得 1 蓝灵力）；② 在右中点击绿色【🌿 突破升级 → 筑基前期 (烧1草抵3灵)】，并在筑基奖励框再删 1 张基础牌！',
+        : '提示：① 先打出底部《凝神洗髓术》（永久删掉弃牌堆 1 张基础牌，得 1 灵力）；② 在右中点击绿色【🌿 突破升级 → 筑基前期 (烧1草抵3灵)】，并在筑基奖励框再删 1 张基础牌！',
       instructionEn: cleared
         ? 'Cleared! You removed 2 basic cards and burned 1 extra Herb (= 3 Qi) to reach Foundation Early!'
         : 'Hint: 1) Play Cleanse Mantra (remove 1 basic card for +1 Qi); 2) Click green [🌿 Level Up (Burn 1 Herb)] and remove a 2nd basic card!',
@@ -655,7 +655,7 @@ export function evaluateTutorialProgress(
       stepLabelEn: cleared ? '🎉 Trial III Cleared' : 'Trial III · Dual-Branch Ascension',
       instructionZh: cleared
         ? '剑意通神！你已集齐 4 点妖兽经验与两件核心材料，成功完成 3 级终极分支转职！'
-        : '提示：① 打出全部手牌攒够紫法力；② 在右上商店打败《玄铁剑傀》（凑双玄铁转诛仙剑狂）或《木灵树妖》（凑玄铁+灵蕴转御剑谪仙）；③ 在右下功法条点击金色转职按钮！',
+        : '提示：① 打出全部手牌攒够法力；② 在右上商店打败《玄铁剑傀》（凑双玄铁转诛仙剑狂）或《木灵树妖》（凑玄铁+灵蕴转御剑谪仙）；③ 在右下功法条点击金色转职按钮！',
       instructionEn: cleared
         ? 'Cleared! You assembled 4 EXP + 2 core materials and mastered your Lv3 Sword Branch!'
         : 'Hint: 1) Play hand cards for Mana; 2) Defeat an Outer Monster with Iron/Essence; 3) Click the gold Ascend button in your Sword Art bar!',
@@ -672,7 +672,7 @@ export function evaluateTutorialProgress(
     stepLabelEn: cleared ? '🎉 Trial IV Cleared' : 'Trial IV · Interrupt Tribulation',
     instructionZh: cleared
       ? '乾坤逆转！玄骨上人战败被迫花灵石移位逃跑，他的终极渡劫当场中断！记住：唯有【东皇残钟】原地免伤能保住护道！'
-      : '提示：① 打出手牌攒够紫法力；② 在右中点击红色【⚔️ 主动决斗挑战【玄骨上人】】；③ 对决中用掉【番天古印】碾压获胜，逼他花钱逃离原格打断渡劫！',
+      : '提示：① 打出手牌攒够法力；② 在右中点击红色【⚔️ 主动决斗挑战【玄骨上人】】；③ 对决中用掉【番天古印】碾压获胜，逼他花钱逃离原格打断渡劫！',
     instructionEn: cleared
       ? 'Cleared! Defeating Xuangu forced him to flee via Ransom Stones, canceling his Final Tribulation!'
       : 'Hint: 1) Play spells for Mana; 2) Click [⚔️ Duel Xuangu]; 3) Use Heaven-Overturning Seal in the duel to win and cancel his Tribulation!',

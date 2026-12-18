@@ -155,17 +155,27 @@ export const App: React.FC = () => {
   const [rulebookOpen, setRulebookOpen] = useState(false);
   const [creditsOpen, setCreditsOpen] = useState(false);
 
-  // 桌面端启动时同步应用窗口模式与分辨率档位，并将主殿/牌桌仙山云海全屏背景图注入根 CSS 变量（兼容 HTTP 与 Electron file://）
+  // 桌面端启动时同步应用窗口模式与分辨率档位，并将主殿/牌桌背景图转换为基于当前文档基准的完整绝对 URL 注入根 CSS 变量：
+  // 踩坑防护（Why）：打包后样式表位于 `dist/assets/index-*.css`，若往 CSS 变量写入相对路径 `url("./assets/board/table_bg.webp")`，
+  // 浏览器会相对于 CSS 所在子目录解析为 `dist/assets/assets/board/table_bg.webp` 导致加载失败回退纯色；转为 `new URL(..., window.location.href)` 可同时在 HTTP 与 Electron `file://` 下 100% 命中！
   useEffect(() => {
     void syncWindowDisplayMode(displayPrefs.fullscreen, displayPrefs.resolution);
-    if (typeof document !== 'undefined') {
-      const hubBg = resolveBoardAssetUrl('hub_bg');
-      const tableBg = resolveBoardAssetUrl('table_bg');
+    if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+      const toAbsCssUrl = (rel: string | null): string | null => {
+        if (!rel) return null;
+        try {
+          return `url("${new URL(rel, window.location.href).href}")`;
+        } catch {
+          return `url("${rel}")`;
+        }
+      };
+      const hubBg = toAbsCssUrl(resolveBoardAssetUrl('hub_bg'));
+      const tableBg = toAbsCssUrl(resolveBoardAssetUrl('table_bg'));
       if (hubBg) {
-        document.documentElement.style.setProperty('--hub-bg-image', `url("${hubBg}")`);
+        document.documentElement.style.setProperty('--hub-bg-image', hubBg);
       }
       if (tableBg) {
-        document.documentElement.style.setProperty('--table-bg-image', `url("${tableBg}")`);
+        document.documentElement.style.setProperty('--table-bg-image', tableBg);
       }
     }
   }, []);

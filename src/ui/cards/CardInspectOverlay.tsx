@@ -55,10 +55,20 @@
 //   当在 `ChronicleLog` 悬停 `《上古剑冢》` 时，收到 `{ kind: 'encounter', encounterId: 'enc_03' }`，即时从 `db.encounterById` 与 `bundle.encounters` 并列拼装 A/B 选项与白话双骰点数门槛。
 // - 右栏一屏零滚动渐进披露支撑契约：
 //   右栏 `MarketPanel`（88u 微缩牌面）、单行法宝图标槽与单行职业功法条之所以能彻底省去滚动条，正是依托本浮层在鼠标悬停 0 延迟展开完整卡牌词条、法宝主动/被动详述以及 `upgradeHint` 三色战利品升级进度。
+// v0.3.5 跨区域绝对同色契约（根治“手牌紫色、悬停变蓝色”）：
+// - 本组件不再写死青蓝色面板背景，而是将顶层 `.xx-inspect-overlay` 的 `background` 与 `borderColor` 直接绑定到 `resolveCardVisualMeta(cfg)` 的
+//   `cardBgGradient` 与 `borderHex`（与 `CardView`、`CultivationDock` 装备槽完全同源）；
+// - 数据样例：悬停外圈 6 灵紫卡《万剑天来》-> 小卡与本 2.2× 大卡均渲染 `#c084fc` 紫晶边框 + 深紫底纹 + `📜 法术 · 珍品`；
+// - 悬停本人手牌时右上角标注 `免费打出 (🛒 4灵)`，既明确手牌 0 消耗打出规则，又完整保留该牌的原始商店身价信息。
+// v0.3.6 战利品用途透明化与三大分类减负契约：
+// - 凡悬停外圈妖兽卡（`cfg.monster` 非空）或卡面提及战利品材料，统一自动挂载 `bundle.keywords.trophy` 词典，
+//   并在正文下方渲染琥珀金高亮用途框（彻底移除混杂的英文 `EXP`，直白点明“打败后自动存进右下角【职业功法】栏用于升级与转职”）；
+// - 法宝顶层分类统一合并为 `🔮 法宝`（`Treasure`），不再让玩家在顶层分类上纠结“循环法宝 vs 消耗秘宝”，仅在卡底用一句话说明主动用掉后回弃牌堆还是本局销毁。
 import React from 'react';
 import {
-  getProceduralCardVisual,
+  formatCardActionCostSymbol,
   resolveCardArtUrl,
+  resolveCardVisualMeta,
   resolveLineageAvatarUrl,
 } from '../../data/asset-resolver';
 import { getBundle, getLocale } from '../../data/i18n';
@@ -121,20 +131,25 @@ export const CardInspectOverlay: React.FC = () => {
     const text = bundle.cards[target.cardId];
     if (!cfg || !text) return null;
 
-    // 组装大卡顶栏费用文案（区分灵力、法力、坊市灵石底价与 0 费手牌直接打出）
+    // 与 CardView 100% 共享同一套 resolveCardVisualMeta 六色稀有度（白->绿->蓝->紫->金->红）与四大标准分类：
+    // 保证同一张卡在手牌、仙市、装备槽与本 2.2× 悬停大卡中的底色渐变、边框色、分类徽章与符号费用分毫不差！
     const artUrl = resolveCardArtUrl(target.cardId);
-    const proc = getProceduralCardVisual(target.cardId, cfg.deckSource, cfg.category);
+    const visualMeta = resolveCardVisualMeta(cfg);
     const costVal = target.overrideCost ?? cfg.cost;
-    const costLabel =
-      cfg.costType === 'qi'
-        ? `${costVal} ${bundle.ui.labelQi}`
-        : cfg.costType === 'mana'
-          ? `${costVal} ${bundle.ui.labelMana}`
-          : cfg.costType === 'stone'
-            ? `${costVal} ${bundle.ui.labelStone}`
-            : isEn
-              ? '0 Cost'
-              : '0 费直接打出';
+    const costSymbolInfo = formatCardActionCostSymbol(cfg.costType, costVal, {
+      qi: bundle.ui.unitQi ?? '灵力',
+      mana: bundle.ui.unitMana ?? '法力',
+      stone: bundle.ui.unitStone ?? '灵石',
+    });
+    const costLabel = target.inHand
+      ? isEn
+        ? `Free Play${costSymbolInfo ? ` (${costSymbolInfo.text})` : ''}`
+        : `免费打出${costSymbolInfo ? ` (${costSymbolInfo.text})` : ''}`
+      : costSymbolInfo
+        ? costSymbolInfo.text
+        : isEn
+          ? 'Free Play'
+          : '免费打出';
 
     // 扫描卡面完整描述文本，自动提取涉及的六大核心机制关键词（中英双语词根双匹配），在检视卡底部附加小学生大白话规则词典：
     // 1) 放逐/删牌/销毁（解释删掉 1 点小牌精简牌库原理） 2) 弃置/弃牌堆（解释抽空重洗循环） 3) 基础牌（区分普通牌与职业专属牌）
@@ -175,31 +190,65 @@ export const CardInspectOverlay: React.FC = () => {
     if (cfg.category === 'treasure' && cfg.treasure?.kind === 'combat' && bundle.keywords.concealed) {
       matchedKeywords.push(bundle.keywords.concealed);
     }
+    if (
+      (Boolean(cfg.monster) ||
+        text.desc.includes('功法材料') ||
+        text.desc.includes('战利品') ||
+        lowerDesc.includes('trophy')) &&
+      bundle.keywords.trophy
+    ) {
+      matchedKeywords.push(bundle.keywords.trophy);
+    }
 
     return (
-      <div className="xx-inspect-overlay" style={{ borderColor: proc.accentHex }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div
+        className="xx-inspect-overlay"
+        style={{
+          borderColor: visualMeta.borderHex,
+          background: visualMeta.cardBgGradient,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <div>
             <div style={{ fontSize: '1.3em', fontWeight: 800, color: '#fffbeb', fontFamily: 'var(--font-serif)' }}>
               {text.name}
             </div>
-            <div style={{ fontSize: '0.9em', color: proc.accentHex, fontWeight: 700 }}>
-              {text.typeLabel} · {proc.rarityTierLabel}
+            <div style={{ fontSize: '0.9em', color: visualMeta.accentHex, fontWeight: 700 }}>
+              {isEn ? visualMeta.categoryBadgeEn : visualMeta.categoryBadgeZh} ·{' '}
+              {isEn ? visualMeta.rarityLabelEn : visualMeta.rarityLabelZh}
               {target.zoneLabel ? ` (${target.zoneLabel})` : ''}
             </div>
           </div>
           <span
             className="xx-tag"
             style={{
-              background: 'rgba(16, 62, 76, 0.9)',
-              border: `1px solid ${proc.accentHex}`,
+              background: 'rgba(12, 22, 30, 0.86)',
+              border: `1px solid ${visualMeta.borderHex}`,
               color: '#fef08a',
-              fontSize: '0.95em',
+              fontSize: '0.92em',
+              whiteSpace: 'nowrap',
             }}
           >
             {costLabel}
           </span>
         </div>
+
+        {/* 当鼠标悬停在商店暂未满足条件的卡牌上时，清晰温和地提示当前还差几点灵力/法力或前置条件 */}
+        {target.disabledHint && (
+          <div
+            style={{
+              fontSize: '0.88em',
+              fontWeight: 700,
+              color: '#fde68a',
+              background: 'rgba(12, 20, 28, 0.65)',
+              border: '1px solid rgba(251, 191, 36, 0.45)',
+              borderRadius: 7,
+              padding: '4px 9px',
+            }}
+          >
+            💡 {target.disabledHint}
+          </div>
+        )}
 
         {/* 高清大立绘展示窗（存在外部 4:3 手绘立绘时展开 204u 完整画幅，无外部图时保持 124u 紧凑纹章窗） */}
         <div
@@ -207,8 +256,8 @@ export const CardInspectOverlay: React.FC = () => {
             width: '100%',
             height: artUrl ? 'calc(204 * var(--u))' : 'calc(124 * var(--u))',
             borderRadius: 9,
-            background: artUrl ? '#185466' : proc.artBgGradient,
-            border: '1px solid rgba(255,255,255,0.14)',
+            background: artUrl ? '#14242e' : visualMeta.artBgGradient,
+            border: `1px solid ${visualMeta.borderHex}66`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -218,7 +267,7 @@ export const CardInspectOverlay: React.FC = () => {
           {artUrl ? (
             <img className="xx-card-art-img" src={artUrl} alt={text.name} />
           ) : (
-            <span style={{ fontSize: '3.2em' }}>{proc.emblem}</span>
+            <span style={{ fontSize: '3.2em' }}>{visualMeta.emblem}</span>
           )}
         </div>
 
@@ -228,31 +277,53 @@ export const CardInspectOverlay: React.FC = () => {
             fontSize: '1.06em',
             lineHeight: 1.5,
             color: '#f8fafc',
-            background: 'rgba(16, 62, 76, 0.78)',
+            background: 'rgba(10, 18, 26, 0.72)',
             padding: '10px 12px',
             borderRadius: 8,
-            border: '1px solid rgba(148, 163, 184, 0.22)',
+            border: `1px solid ${visualMeta.borderHex}44`,
           }}
         >
           {text.desc}
         </div>
 
-        {/* 妖兽战利品或常驻法宝生命周期补充标签 */}
+        {/* 妖兽战利品（职业功法升级材料）与法宝主动效果品性大白话补充说明框 */}
         {cfg.monster && (
-          <div style={{ fontSize: '0.92em', color: '#fda4af' }}>
-            {isEn ? 'Trophy' : '战利品素材'}：<strong>{cfg.monster.trophyExp} EXP</strong> + [
-            {cfg.monster.trophyMaterials.map((m) => bundle.materials[m]).join(' / ')}]
+          <div
+            style={{
+              fontSize: '0.92em',
+              lineHeight: 1.45,
+              color: '#fef3c7',
+              background: 'rgba(120, 53, 15, 0.42)',
+              border: '1px solid rgba(251, 191, 36, 0.48)',
+              borderRadius: 8,
+              padding: '7px 10px',
+            }}
+          >
+            <div>
+              🏆 {isEn ? 'Class Art Upgrade Trophy: ' : '职业功法升级战利品：'}
+              <strong style={{ color: '#fde047' }}>
+                {isEn
+                  ? `+${cfg.monster.trophyExp} Art Exp`
+                  : `+${cfg.monster.trophyExp}点功法经验`}
+              </strong>{' '}
+              + [{cfg.monster.trophyMaterials.map((m) => bundle.materials[m]).join(' / ')}]
+            </div>
+            <div style={{ fontSize: '0.88em', color: '#fde68a', marginTop: 2 }}>
+              {isEn
+                ? 'Stored automatically in your bottom-right Class Art bar to upgrade your Class Art to Lv2 & Lv3!'
+                : '用途：打败后自动存进右下角【职业功法】栏，凑够经验与对应材料就能给功法升级或转职！'}
+            </div>
           </div>
         )}
         {cfg.treasure && (
           <div style={{ fontSize: '0.9em', color: '#fde68a' }}>
             {cfg.treasure.lifecycle === 'once'
               ? isEn
-                ? 'Lifecycle: Once-per-match (Banished after active burst)'
-                : '法宝品性：一次性至宝（主动激发后永久放逐出局）'
+                ? 'Active Burst Note: Destroyed for the rest of the match when actively detonated'
+                : '💡 主动大招说明：平时穿在法宝栏持续生效；主动销毁放大招后本局移出游戏'
               : isEn
-                ? 'Lifecycle: Cycle Relic (Returns to your Discard after burst)'
-                : '法宝品性：循环法器（主动激发后归入个人弃牌堆，可洗回复用）'}
+                ? 'Active Burst Note: Returns to your Discard pile after active use (shuffles back!)'
+                : '💡 主动使用说明：平时穿在法宝栏持续生效；主动用掉后回到你的弃牌堆，洗牌后能反复再用'}
           </div>
         )}
 

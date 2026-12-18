@@ -63,13 +63,26 @@
 //    - 重伤损道（`injuries`）开放全部四座独立内圈宗门（`I-1..I-4`）任选退回：不仅能进入绝对禁武区喘息，还能在踏入宗门的瞬间白拿补满 `1` 枚【宗门遁令】！
 // 12. 渲染健壮性守卫：
 //    - 所有子分支入口均同时校验 `view.phase` 与对应上下文非空（`view.snatchWindow / view.tokenEscapeWindow / view.combat`），在极端网络帧切换间隙安全返回 `null` 零崩溃。
+// 13. 夺宝决策前瞻战力天平与决斗台赌注重宝陈列契约（v0.3.6）：
+//    - 为什么在 `INTERRUPT_SNATCH` 询问窗直接计算双方 `[0, 0]` 骰点下的固定保底战力：
+//      以往玩家面对“要不要押上下回合开抢”时，需要自己心算双方境界加值、流派基础战力、体修守方加成与护道分心减值，门槛偏高；
+//      调用引擎同源 `computeCombatPowerBreakdown(self, buyer, [0, 0], false, 0)` 与 `computeCombatPowerBreakdown(buyer, self, [0, 0], true, 0)` 后：
+//      * 本人视角包含本人全部已装备法宝（含本人暗藏纳戒法宝，因为 `self.treasures` 对本人明牌可见）；
+//      * 买家视角仅统计其已公开法宝（尚未翻开的暗藏战斗法宝在 `PlayerView` 中被投影为 `cardId: 'hidden_treasure'`，配表查无此卡自动计 0，不泄露底牌！）；
+//      * 同时单独统计 `buyer.treasures.filter(t => t.cardId === 'hidden_treasure').length` 作为显著黄字风险预警（“留神：买家纳戒暗藏 N 件未亮明的战斗法宝”），
+//        既帮玩家秒算公开面板优劣，又完整保留暗藏纳戒的心理博弈悬念！
+//    - 为什么在 `COMBAT_REACTION` 台面中央增设【本场争夺赌注重宝】悬停条：
+//      把本场正在争夺的 `cb.snatchCard` 按六色稀有度边框高光摆在攻守总分正上方，玩家在每一次决定交不交追魂雷、重不重投骰子时都能直观感受到“赢了这张紫卡/金卡就是我的”，大幅提升夺宝临场代入感。
 
 import React, { useEffect, useState } from 'react';
+import { resolveCardVisualMeta } from '../../data/asset-resolver';
 import { getBundle, getLocale } from '../../data/i18n';
+import { loadGameDatabase } from '../../data/loader';
 import { computeCombatPowerBreakdown, computeEscapeStoneCost } from '../../engine';
 import type { GameAction } from '../../shared/actions';
 import type { PlayerView } from '../../shared/types';
 import { CardView } from '../cards/CardView';
+import { setInspectedTarget } from '../state/inspect-context';
 
 const DICE_GLYPHS = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
 
@@ -117,6 +130,19 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
     const buyer = view.players.find((p) => p.id === sw.buyerId);
     const yesAct = view.legalActions.find((a) => a.type === 'DECLARE_SNATCH' && a.snatch);
     const noAct = view.legalActions.find((a) => a.type === 'DECLARE_SNATCH' && !a.snatch);
+    // 实时推演双方不含两颗骰子随机数的公开保底战力（让玩家一眼算清抢夺胜算，告别盲抢或不敢抢！）：
+    // - 算例：若本尊为筑基前期剑修 Lv2（功法 4 + 境界 2 + 青钢飞剑 1 = 保底 7），买家为练气后期丹修 Lv1（功法 2 + 境界 1 = 公开保底 3），
+    //   面板直接并列呈现 `你的保底战力：7 vs 买家公开保底：3`，玩家无需切屏查表即可直观判断己方占优 4 点；
+    // - 若买家装备了尚未亮剑的战斗法宝（投影层 `cardId === 'hidden_treasure'`），此处额外提取件数亮出黄字提醒，杜绝因漏看对手纳戒而轻敌翻车。
+    const myStaticBase = buyer
+      ? computeCombatPowerBreakdown(self, buyer, [0, 0], false, 0).total
+      : 0;
+    const buyerPublicBase = buyer
+      ? computeCombatPowerBreakdown(buyer, self, [0, 0], true, 0).total
+      : 0;
+    const buyerHiddenRelics = buyer
+      ? buyer.treasures.filter((t) => t.cardId === 'hidden_treasure').length
+      : 0;
 
     return (
       <div className="xx-modal-backdrop">
@@ -129,7 +155,7 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
             {buyer && (
               <span style={{ fontSize: '0.88em', color: '#fde68a' }}>
                 {isEn
-                  ? `Buyer Tokens: ${buyer.escapeTokens} · Treasures: ${buyer.treasures.length}`
+                  ? `Buyer Tokens: ${buyer.escapeTokens} · Relics: ${buyer.treasures.length}`
                   : `买家遁令: ${buyer.escapeTokens} 枚 · 在场法宝: ${buyer.treasures.length} 件`}
               </span>
             )}
@@ -137,7 +163,45 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
           <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
             {/* 夺宝目标新购卡牌高清展示与抢夺收益/败北代价透明清单 */}
             <CardView cardId={sw.purchasedCard.cardId} />
-            <div style={{ flex: 1, minWidth: 240, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ flex: 1, minWidth: 250, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {/* 双方公开保底战力天平：直接消除玩家“不知道自己能不能打赢”的决策门槛 */}
+              {buyer && (
+                <div
+                  style={{
+                    background: 'rgba(15, 23, 42, 0.72)',
+                    border: '1px solid rgba(251, 191, 36, 0.45)',
+                    borderRadius: 9,
+                    padding: '8px 12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 800 }}>
+                    <span style={{ color: '#fda4af' }}>
+                      🗡️ {isEn ? `Your Base: ${myStaticBase} (+2 dice)` : `你的保底战力：${myStaticBase}（+两颗骰子）`}
+                    </span>
+                    <span style={{ color: '#facc15' }}>VS</span>
+                    <span style={{ color: '#93c5fd' }}>
+                      🛡️ {isEn ? `Buyer Public: ${buyerPublicBase} (+2 dice)` : `买家公开保底：${buyerPublicBase}（+两颗骰子）`}
+                    </span>
+                  </div>
+                  {(buyerHiddenRelics > 0 || buyer.escapeTokens > 0) && (
+                    <div style={{ fontSize: '0.86em', color: '#fde68a' }}>
+                      {buyerHiddenRelics > 0
+                        ? isEn
+                          ? `⚠️ Caution: Buyer hides ${buyerHiddenRelics} concealed combat Treasure(s) in ring! `
+                          : `⚠️ 留神：买家纳戒暗藏 ${buyerHiddenRelics} 件未亮明的战斗法宝！ `
+                        : ''}
+                      {buyer.escapeTokens > 0
+                        ? isEn
+                          ? '🪙 Buyer holds 1 Escape Token (67% chance to dodge fight & keep card).'
+                          : '🪙 买家手握 1 枚宗门遁令（有 67% 概率化虹免战保牌）。'
+                        : ''}
+                    </div>
+                  )}
+                </div>
+              )}
               <div style={{ lineHeight: 1.55 }}>
                 <strong>{bundle.ui.snatchPrompt}</strong>
                 <div style={{ color: '#cbd5e1', marginTop: 6, lineHeight: 1.55 }}>
@@ -327,6 +391,58 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
               {isEn ? 'Tie-breaker: Higher Realm > Defender wins' : '平局仲裁：比小阶境界 -> 再平守方胜'}
             </span>
           </div>
+
+          {/* 夺宝战核心焦点赌注条：
+              - 仅当 `cb.kind === 'snatch'` 且存在涉案卡牌 `cb.snatchCard` 时挂载于五维战力对峙台正上方；
+              - 通过 `resolveCardVisualMeta` 同步提取该重宝的六阶稀有度边框色与高亮前景色，鼠标移入即刻联动左下 2.2× 高清大卡浮层。 */}
+          {cb.kind === 'snatch' && cb.snatchCard && (() => {
+            const db = loadGameDatabase();
+            const stakeCfg = db.cardById[cb.snatchCard.cardId];
+            const stakeMeta = stakeCfg ? resolveCardVisualMeta(stakeCfg) : undefined;
+            const stakeName = bundle.cards[cb.snatchCard.cardId]?.name ?? cb.snatchCard.cardId;
+            return (
+              <div
+                onMouseEnter={() =>
+                  setInspectedTarget({
+                    kind: 'card',
+                    cardId: cb.snatchCard!.cardId,
+                    zoneLabel: isEn ? 'Contested Prize' : '本场争夺重宝',
+                  })
+                }
+                onMouseLeave={() => setInspectedTarget(null)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 10,
+                  padding: '7px 14px',
+                  borderRadius: 9,
+                  background: 'linear-gradient(90deg, rgba(120,53,15,0.45), rgba(88,28,135,0.52), rgba(120,53,15,0.45))',
+                  border: `1.5px solid ${stakeMeta?.borderHex ?? '#fbbf24'}`,
+                  cursor: 'var(--cursor-inspect)',
+                }}
+              >
+                <span style={{ fontWeight: 800, color: '#fef08a' }}>
+                  🔥 {isEn ? 'Contested Treasure:' : '本场争夺赌注重宝：'}
+                </span>
+                <span
+                  style={{
+                    fontWeight: 900,
+                    fontSize: '1.08em',
+                    color: stakeMeta?.accentHex ?? '#fffbeb',
+                    textDecoration: 'underline',
+                  }}
+                >
+                  《{stakeName}》
+                </span>
+                <span style={{ fontSize: '0.86em', color: '#e2e8f0' }}>
+                  {isEn
+                    ? `(Attacker ${atk.name} seizes on win · Defender ${def.name} keeps on win)`
+                    : `（攻方【${atk.name}】赢则横刀截胡 ｜ 守方【${def.name}】赢则保住新牌）`}
+                </span>
+              </div>
+            );
+          })()}
 
           <div
             style={{

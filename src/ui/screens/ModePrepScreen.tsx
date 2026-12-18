@@ -296,12 +296,12 @@ export const ModePrepScreen: React.FC<ModePrepScreenProps> = ({
             </div>
             <div>
               <strong style={{ color: '#7dd3fc' }}>
-                {isZh ? '② 按顺序打牌与留牌蓄力' : '② Card Order & Pin 1 Card'}
+                {isZh ? '② 按顺序打牌与留牌蓄力' : '② Card Order & Hold 1 Card'}
               </strong>
               <div style={{ color: '#e2e8f0' }}>
                 {isZh
-                  ? '【蓝灵力】买好牌/连升境界，【紫法力】打怪拿金币；还能点手牌右上 📌 留 1 张牌到下回合凑 6 张爆发！'
-                  : 'Blue Qi buys cards/levels up, Purple Mana fights Monsters; pin 📌 1 card for a 6-card burst next turn!'}
+                  ? '【灵力】买好牌/连升境界，【法力】讨伐妖兽拿灵石；还能点手牌右上【留】字玉印留 1 张牌到下回合凑 6 张爆发！'
+                  : 'Qi buys cards/levels up, Mana fights Monsters; seal 1 card to hold for a 6-card burst next turn!'}
               </div>
             </div>
             <div>

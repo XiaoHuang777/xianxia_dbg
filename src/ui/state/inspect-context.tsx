@@ -16,6 +16,10 @@ export type InspectedTarget =
       cardId: string;
       overrideCost?: number;
       zoneLabel?: string;
+      /** 是否位于玩家本人手牌区（手牌打出恒为 0 消耗免费，同时在检视卡中保留原身价说明） */
+      inHand?: boolean;
+      /** 当卡牌在商店暂不满足购买/讨伐条件时的直白差额提示（如“还差 2 灵力可购买”） */
+      disabledHint?: string;
     }
   | {
       kind: 'node';

@@ -43,6 +43,15 @@
 //    - `OUTER_MAP_REFRESHED`   : 第 2 大轮起广播紫霄提示“天道轮转：外圈重新刷新 4 处奇遇迷雾与 3 株野生灵草”；
 //    - `CARDS_DRAWN`           : 本机玩家抽牌时播放清脆拂牌音效 `card_draw`；
 //    - `PLAYER_MOVED`          : 区分宗门 0 步原地静修、常规跨格逐站飞行动画（`animateTokenAlongPath`）与《缩地成寸》瞬移，地名片段挂 `nodeId` 悬停热区；
+//    - `MONSTER_SLAIN`（v0.3.6 升级）：不仅播报讨伐哪只妖兽，还从事件载荷 `stonesGained / herbsGained`（含剑修 Lv2 额外 +1 灵石被动实得值）与配表 `monster`
+//      同步拼出灵石/灵草落袋数及功法升级材料 `【+X经验 · 玄铁/妖丹/灵蕴】`，并在星盘棋子头顶飘出完整战利摘要；
+//    - 杀人夺宝三大完整结局战报闭环（v0.3.6 根治“夺宝在战报里看不到结果”痛点）：
+//      ① 抢夺者决斗胜出（`COMBAT_CONCLUDED` 且 `combatKind='snatch', snatchSucceeded=true`）：
+//        输出鎏金高光战报 `🔥【夺宝成功】战力 A : B！【抢夺者】击败【原买家】，横刀截胡夺走《卡名》收入囊中！`，卡名挂 `cardId` 支持六色稀有度悬停检视；
+//      ② 原买家决斗反杀（`COMBAT_CONCLUDED` 且 `combatKind='snatch', snatchSucceeded=false`）：
+//        输出鎏金高光战报 `🛡️【护宝反杀】战力 B : A！【原买家】击退【抢夺者】，稳稳保住新牌《卡名》！（抢夺者夺宝落空，下回合仍须跳过并承受败退）`；
+//      ③ 原买家开战前捏碎【宗门遁令】免战成功（`ESCAPE_TOKEN_USED` 且 `kind='snatch', succeeded=true`）：
+//        输出紫霄高光战报 `🪙【遁令护宝】【原买家】捏碎宗门遁令化虹免战，成功保住新牌《卡名》！（抢夺者扑空，下回合仍须休息跳过）`！
 //    - `RESOURCE_CHANGED`      : 采得灵草时播放玉石入袋音并在星盘节点上方弹出翡翠色 `+N 灵草` 描边飘字；
 //    - `CARD_PLAYED`           : 点亮本机藏经阁图鉴；区分施展普通法术、公开祭出资源法宝与对手暗藏秘宝入戒（`hidden_treasure`）；
 //    - `CARD_BOUGHT`           : 点亮本机图鉴，播放落袋音并生成带 `cardId` 悬停热区的购卡战报；
@@ -66,6 +75,7 @@
 //    - 若某名玩家在极端并发帧中尚未匹配到星宿节点，自动回退至 760×760 逻辑罗盘几何圆心 `{ x: 380, y: 380 }`，保证粒子发射器坐标恒为合法有限浮点数。
 
 import { getBundle } from '../data/i18n';
+import { loadGameDatabase } from '../data/loader';
 import { recordCardDiscovered } from '../data/profile-store';
 import type { GameEvent } from '../shared/events';
 import type { PlayerView } from '../shared/types';
@@ -245,14 +255,34 @@ export class PresentationDirector {
           if (ev.playerId === view.viewerId) {
             recordCardDiscovered(ev.monsterCardId);
           }
+          const db = loadGameDatabase();
+          const mCfg = db.cardById[ev.monsterCardId]?.monster;
           const mName = bundle.cards[ev.monsterCardId]?.name ?? ev.monsterCardId;
+          const stonesGain = ev.stonesGained ?? mCfg?.rewardStones ?? 0;
+          const herbsGain = ev.herbsGained ?? mCfg?.rewardHerbs ?? 0;
+          const matNames = mCfg
+            ? mCfg.trophyMaterials.map((k) => bundle.materials[k] ?? k).join('·')
+            : '';
           const pPos = nodePos(ev.playerId);
           board?.vfxLayer.playSwordSlash({ x: pPos.x - 45, y: pPos.y - 45 }, pPos, this.speedScale);
-          board?.vfxLayer.spawnFloatingLabel(pPos, `斩杀 ${mName}!`, 0xf87171);
+          board?.vfxLayer.spawnFloatingLabel(
+            pPos,
+            mCfg ? `斩妖 +${stonesGain}灵石 · +${mCfg.trophyExp}经验[${matNames}]` : `斩杀 ${mName}!`,
+            0xf87171,
+          );
+          const rewardParts: string[] = [];
+          if (stonesGain > 0) rewardParts.push(`+${stonesGain}灵石`);
+          if (herbsGain > 0) rewardParts.push(`+${herbsGain}灵草`);
+          const trophySuffix = mCfg
+            ? ` 与功法升级材料【+${mCfg.trophyExp}经验 · ${matNames}】`
+            : '';
           logs.push(
             this.makeLog(view.round, 'combat', [
-              { text: `【${nameOf(ev.playerId)}】斩杀大荒妖兽 ` },
-              { text: `【${mName}】`, cardId: ev.monsterCardId },
+              { text: `⚔️【${nameOf(ev.playerId)}】讨伐妖兽 ` },
+              { text: `《${mName}》`, cardId: ev.monsterCardId },
+              {
+                text: `${rewardParts.length > 0 ? `，获 ${rewardParts.join('、')}` : ''}${trophySuffix}！`,
+              },
             ]),
           );
           break;
@@ -351,15 +381,36 @@ export class PresentationDirector {
           const rollInfo = ev.guaranteed
             ? '持虚空挪移令必成'
             : `掷出 ${ev.roll} 点（${ev.succeeded ? '满3点免战成功' : '不足3点免战失败'}）`;
-          logs.push(
-            this.makeLog(view.round, ev.succeeded ? 'highlight' : 'combat', [
-              {
-                text: `🪙【${nameOf(ev.playerId)}】捏碎宗门遁令应对【${nameOf(ev.attackerId)}】（${rollInfo}）→ ${
-                  ev.succeeded ? '化虹远遁化解干戈！' : '遁光被截，拔剑迎战！'
-                }`,
-              },
-            ]),
-          );
+          // 夺宝结局分支 ③：原买家捏碎宗门遁令免战成功，必须在战报中明确播报“保住《某卡牌》且抢夺者下回合仍须休息跳过”！
+          if (ev.kind === 'snatch' && ev.succeeded && ev.snatchCardId) {
+            const cName = bundle.cards[ev.snatchCardId]?.name ?? ev.snatchCardId;
+            board?.vfxLayer.spawnFloatingLabel(
+              nodePos(ev.playerId),
+              `遁令保住《${cName}》!`,
+              0x5eead4,
+            );
+            logs.push(
+              this.makeLog(view.round, 'highlight', [
+                {
+                  text: `🪙【遁令护宝】【${nameOf(ev.playerId)}】捏碎宗门遁令（${rollInfo}）化虹免战，成功保住新牌 `,
+                },
+                { text: `《${cName}》`, cardId: ev.snatchCardId },
+                {
+                  text: `！（【${nameOf(ev.attackerId)}】抢夺扑空，下回合仍须休息跳过）`,
+                },
+              ]),
+            );
+          } else {
+            logs.push(
+              this.makeLog(view.round, ev.succeeded ? 'highlight' : 'combat', [
+                {
+                  text: `🪙【${nameOf(ev.playerId)}】捏碎宗门遁令应对【${nameOf(ev.attackerId)}】（${rollInfo}）→ ${
+                    ev.succeeded ? '化虹远遁化解干戈！' : '遁光被截，拔剑迎战！'
+                  }`,
+                },
+              ]),
+            );
+          }
           break;
         }
 
@@ -384,17 +435,71 @@ export class PresentationDirector {
           break;
         }
 
-        case 'COMBAT_CONCLUDED':
-          logs.push(
-            this.makeLog(view.round, 'combat', [
+        case 'COMBAT_CONCLUDED': {
+          // 统一判定本场对决是否为外圈“杀人夺宝”引发的争夺战：
+          // 优先读取显式 `ev.combatKind === 'snatch'`，同时向下兼容历史回放帧中仅携带 `snatchSucceeded` 或 `snatchCardId` 的旧快照事件；
+          // 夺宝战无论攻方截胡成功还是守方反杀护宝，均播放庆典编钟 `realm_up` 并以鎏金色（`tone: 'gold'`）在天机战报置顶醒目播报，
+          // 让玩家在激烈交锋后一眼看清《涉案重宝》最终落入谁的囊中，以及抢夺失败者需付出的跳回与败退代价。
+          const isSnatchBattle =
+            ev.combatKind === 'snatch' || ev.snatchSucceeded || Boolean(ev.snatchCardId);
+          if (isSnatchBattle && ev.snatchSucceeded) {
+            // 夺宝结局分支 ①：抢夺者决斗胜出，横刀截胡原买家刚购入的新牌归入抢夺者弃牌堆
+            audioBus.play('realm_up');
+            const cName = ev.snatchCardId
+              ? bundle.cards[ev.snatchCardId]?.name ?? ev.snatchCardId
+              : '重宝';
+            board?.vfxLayer.spawnFloatingLabel(
+              nodePos(ev.winnerId),
+              `夺宝截胡《${cName}》!`,
+              0xfbbf24,
+            );
+            const segs: BattleLogSegment[] = [
               {
-                text: `决斗落幕：【${nameOf(ev.winnerId)}】击败【${nameOf(ev.loserId)}】(${ev.attackerPower} vs ${ev.defenderPower})${
-                  ev.snatchSucceeded ? '，成功夺宝截胡！' : ''
-                }`,
+                text: `🔥【夺宝成功】战力 ${ev.attackerPower} : ${ev.defenderPower}！【${nameOf(ev.winnerId)}】击败【${nameOf(ev.loserId)}】，横刀截胡夺走 `,
               },
-            ]),
-          );
+            ];
+            if (ev.snatchCardId) {
+              segs.push({ text: `《${cName}》`, cardId: ev.snatchCardId });
+            } else {
+              segs.push({ text: `《${cName}》` });
+            }
+            segs.push({ text: ` 收入囊中！（【${nameOf(ev.loserId)}】免受额外战败惩罚）` });
+            logs.push(this.makeLog(view.round, 'gold', segs));
+          } else if (isSnatchBattle && !ev.snatchSucceeded) {
+            // 夺宝结局分支 ②：原买家决斗反杀护宝成功，新牌稳归原买家，抢夺者白跳过下回合并承受战败逃脱
+            audioBus.play('realm_up');
+            const cName = ev.snatchCardId
+              ? bundle.cards[ev.snatchCardId]?.name ?? ev.snatchCardId
+              : '重宝';
+            board?.vfxLayer.spawnFloatingLabel(
+              nodePos(ev.winnerId),
+              `护宝成功《${cName}》!`,
+              0x34d399,
+            );
+            const segs: BattleLogSegment[] = [
+              {
+                text: `🛡️【护宝反杀】战力 ${ev.defenderPower} : ${ev.attackerPower}！【${nameOf(ev.winnerId)}】击退【${nameOf(ev.loserId)}】，稳稳保住新牌 `,
+              },
+            ];
+            if (ev.snatchCardId) {
+              segs.push({ text: `《${cName}》`, cardId: ev.snatchCardId });
+            } else {
+              segs.push({ text: `《${cName}》` });
+            }
+            segs.push({ text: `！（【${nameOf(ev.loserId)}】夺宝落空，下回合仍须跳过并承受败退）` });
+            logs.push(this.makeLog(view.round, 'gold', segs));
+          } else {
+            board?.vfxLayer.spawnFloatingLabel(nodePos(ev.winnerId), '决斗胜出!', 0xfbbf24);
+            logs.push(
+              this.makeLog(view.round, 'combat', [
+                {
+                  text: `⚔️【决斗落幕】【${nameOf(ev.winnerId)}】击败【${nameOf(ev.loserId)}】（战力 ${ev.attackerPower} : ${ev.defenderPower}）！`,
+                },
+              ]),
+            );
+          }
           break;
+        }
 
         case 'PLAYER_DEFEAT_ESCAPED': {
           const destName = bundle.nodes[ev.toNodeId]?.name ?? ev.toNodeId;

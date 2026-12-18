@@ -19,8 +19,12 @@
 // - 指针交互提示：所有可悬停实体词条均附加 `cursor: help` 与金色微下划线（`textUnderlineOffset: 2px`），玩家一眼即可分辨哪些词条支持悬浮放大检视；
 // - 离开清理保障：每个热区 `<span>` 均绑定 `onMouseLeave={() => setInspectedTarget(null)}`，鼠标移出战报区瞬间左下高清检视浮层自动收起不挡手牌。
 
+// - 六色稀有度战报同源着色（v0.3.5）：凡携带 `seg.cardId` 的卡牌词条，直接通过 `resolveCardVisualMeta` 提取该卡的六阶稀有度高亮色
+//   （白/绿/蓝/紫/金/红）渲染文字与下划线，并绑定青玉灵眸检视光标（`--cursor-inspect`），使战报中的卡名颜色与手牌、悬停大卡 100% 一致。
 import React from 'react';
+import { resolveCardVisualMeta } from '../../data/asset-resolver';
 import { getBundle, getLocale } from '../../data/i18n';
+import { loadGameDatabase } from '../../data/loader';
 import type { BattleLogEntry, BattleLogSegment } from '../../presentation/director';
 import type { PlayerView } from '../../shared/types';
 import { setInspectedTarget } from '../state/inspect-context';
@@ -31,6 +35,7 @@ export interface ChronicleLogProps {
 }
 
 export const ChronicleLog: React.FC<ChronicleLogProps> = ({ logs, view }) => {
+  const db = loadGameDatabase();
   const bundle = getBundle();
   const isEn = getLocale() === 'en-US';
   // 截取最近 28 条并倒序置顶最新事件，避免千步长局 DOM 列表膨胀
@@ -110,15 +115,18 @@ export const ChronicleLog: React.FC<ChronicleLogProps> = ({ logs, view }) => {
                     if (!interactive) {
                       return <React.Fragment key={idx}>{seg.text}</React.Fragment>;
                     }
+                    const cardCfg = seg.cardId ? db.cardById[seg.cardId] : undefined;
+                    const cardMeta = cardCfg ? resolveCardVisualMeta(cardCfg) : undefined;
                     return (
                       <span
                         key={idx}
                         onMouseEnter={() => handleHoverSegment(seg)}
                         onMouseLeave={() => setInspectedTarget(null)}
                         style={{
-                          cursor: 'help',
+                          cursor: 'var(--cursor-inspect)',
+                          color: cardMeta?.accentHex,
                           textDecoration: 'underline',
-                          textDecorationColor: 'rgba(250, 204, 21, 0.72)',
+                          textDecorationColor: cardMeta ? cardMeta.borderHex : 'rgba(250, 204, 21, 0.72)',
                           textUnderlineOffset: '2px',
                           fontWeight: 700,
                         }}

@@ -226,6 +226,7 @@ export function resolveEscapeTokenDecision(
     roll,
     guaranteed,
     succeeded,
+    snatchCardId: win.snatchCard?.cardId,
   });
 
   if (!succeeded) {
@@ -732,6 +733,8 @@ function concludePvpCombat(state: FullGameState, events: GameEvent[]): void {
     attackerPower: atkPower,
     defenderPower: defPower,
     snatchSucceeded,
+    combatKind: combat.kind,
+    snatchCardId: combat.snatchCard?.cardId,
   });
 
   if (snatchSucceeded) {

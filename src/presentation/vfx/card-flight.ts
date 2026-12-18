@@ -101,7 +101,9 @@ export function launchCardFlightVfx(payload: CardFlightPayload): void {
   const startX = payload.fromRect.left + payload.fromRect.width / 2;
   const startY = payload.fromRect.top + payload.fromRect.height / 2;
 
-  // 分支 A：斩杀妖兽原地交叉剑痕爆发（不飞入牌库，直接在妖兽牌面上划出十字剑芒）
+  // 分支 A：斩杀妖兽原地交叉剑痕爆发 + 战利品金印化光飞入右下角【职业功法】栏（lineage-dock）：
+  // 为什么不仅原地斩击还要飞向 lineage-dock：很多新玩家打完怪不知道掉落的“经验 + 玄铁/妖丹/灵蕴”去哪了，
+  // 让战利品流光亲眼飞进右下角职业功法槽并点亮脉冲，玩家 1 秒就能建立“打妖兽 = 攒右下角职业功法升级材料”的直觉认知！
   if (payload.kind === 'slay_monster') {
     const slash = document.createElement('div');
     slash.style.cssText = `
@@ -128,6 +130,36 @@ export function launchCardFlightVfx(payload: CardFlightPayload): void {
       { duration: Math.round(280 / speed), easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
     );
     anim.onfinish = () => slash.remove();
+
+    // 使用浏览器原生 Web Animations API（Element.animate）驱动第二段战利品金印抛物线飞掠（零主线程 rAF 轮询，由合成器线程硬件加速）：
+    // - 关键帧 offset=0.45 处经过上方拱点 `(trophyMidX, trophyMidY)` 并微放大至 `scale(1.06)`，模拟玉印腾空跃起；
+    // - 终点精准落入右下 `[data-vfx-anchor="lineage-dock"]` 中心点并收缩至 `scale(0.45)`，动画结束回调立即回收临时 DOM 并点亮功法栏金光脉冲。
+    const lineageEnd = findAnchorCenter('lineage-dock');
+    const trophyMidX = (startX + lineageEnd.x) / 2 - 22;
+    const trophyMidY = Math.min(startY, lineageEnd.y) - 36;
+    const trophyOrb = document.createElement('div');
+    trophyOrb.style.cssText = `
+      position:absolute;left:0;top:0;padding:4px 10px;margin-left:-44px;margin-top:-14px;
+      border-radius:999px;border:1.5px solid #fde047;
+      background:linear-gradient(135deg, rgba(120,53,15,0.96), rgba(30,41,59,0.96));
+      box-shadow:0 0 18px rgba(250,204,21,0.75);
+      color:#fef08a;font-weight:800;font-size:12px;white-space:nowrap;
+      will-change:transform,opacity;
+    `;
+    trophyOrb.textContent = '🏆 功法材料';
+    layer.appendChild(trophyOrb);
+    const trophyAnim = trophyOrb.animate(
+      [
+        { transform: `translate3d(${startX}px, ${startY}px, 0) scale(0.85)`, opacity: 0.95 },
+        { transform: `translate3d(${trophyMidX}px, ${trophyMidY}px, 0) scale(1.06)`, opacity: 1, offset: 0.45 },
+        { transform: `translate3d(${lineageEnd.x}px, ${lineageEnd.y}px, 0) scale(0.45)`, opacity: 0.15 },
+      ],
+      { duration: Math.round(460 / speed), easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
+    trophyAnim.onfinish = () => {
+      trophyOrb.remove();
+      pulseVfxAnchor('lineage-dock', '#fde047');
+    };
     return;
   }
 
