@@ -12,8 +12,9 @@
 //    - 走棋：`I-1 太虚剑坪` -> `O-1 青云山门`，自动拾取 1 株野生灵草（`herbs: 0 -> 1`）；
 //    - 打牌顺序：先打《养剑术》（未战斗前额外奖 1 灵，得 `1灵+1法`）-> 打《凝神洗髓术》（`+1灵` 并永久放逐弱牌《御气术》）-> 穿戴《聚灵蒲团》-> 打《万剑天来》（`+5法` 并抽上《吞天纳灵大法》）-> 打《吞天纳灵大法》（`+5灵`，此时累计 `7灵+6法`）；
 //    - 法宝与仙市：激发《聚灵蒲团》（`+2灵 -> 9灵`）-> 花 `4法`（剑修首斩外圈大妖减 1 费）斩杀《玄铁剑傀》得玄铁战利品并抽上《紫气东来诀》-> 打出《紫气东来诀》（`+3灵 -> 12灵`）-> 花 `4灵` 购入《五气朝元功》进弃牌堆（剩 `8灵+1草`）；
-//    - 升剑诀与连破三阶：消耗玄铁战利品将《太白剑诀》升至 `Lv2` -> 凭剩余 `8灵+1草` 连续点击三次突破（练气前期->中期 `2灵`、中期->后期 `3灵`、后期->筑基前期 `3灵+1草`，恰好花光 `8灵+1草` 零冗余跨入筑基！）；
-//    - 掌门灌顶终章：跨入筑基瞬间由 `TutorialTransport.sendAction` 自动灌顶至第 21 阶最高境（`realmIndex=20` 问鼎后期，`10灵+2草`）并赐予《东皇残钟》，引导开启天劫并必胜飞升！
+//    - 升心法与连破三阶：消耗玄铁战利品将《太白剑诀》流派心法升至 `Lv2` -> 凭剩余 `8灵+1草` 连续点击三次突破（练气前期->中期 `2灵`、中期->后期 `3灵`、后期->筑基前期 `3灵+1草`，恰好花光 `8灵+1草` 零冗余跨入筑基！）；
+//    - 跨回合弃牌重洗闭环（第 7 步）：点击绿色【结束回合】 -> 陪练行动 -> 抽牌堆为空自动将刚买进弃牌堆的《五气朝元功》洗回第 2 回合手牌 -> 顺时针走 1 步至 `O-2 百草灵涧`；
+//    - 掌门灌顶终章（第 8 步）：第 2 回合走棋落定瞬间由 `TutorialTransport.sendAction` 自动灌顶至第 21 阶最高境（`realmIndex=20` 问鼎后期，`10灵+2草`）并赐予《东皇残钟》，引导开启天劫并必胜飞升！
 // 4. 强锁步合法动作过滤器（`filterTutorialLegalActions`）的安全防死锁原则：
 //    - 每一条阶段锁步规则均采用“先在 `rawLegal` 中筛选目标子集 -> 若子集非空（`filtered.length > 0`）才返回该子集，否则无条件回退返回完整 `rawLegal`”的防御式契约；
 //    - 为什么必须保留空集回退（Fallback）？即使未来调整了某张卡牌的费用或被动数值，过滤器也绝不会返回空数组 `[]` 把玩家彻底锁死在无按钮可点的僵局中！
@@ -306,6 +307,24 @@ export function filterTutorialLegalActions(
     return bellAct.length > 0 ? bellAct : rawLegal;
   }
 
+  // 第 8 步：掌门灌顶升至第 21 阶【问鼎后期 (realmIndex >= 20)】后，直接锁定右中【突破升级 → 问鼎天劫】按钮（避免要求玩家重复打第 2 回合新抽手牌）
+  if (p.realmIndex >= 20) {
+    const tribBt = rawLegal.filter((a) => a.type === 'BREAKTHROUGH' && a.burnHerbs === 0);
+    return tribBt.length > 0 ? tribBt : rawLegal;
+  }
+
+  // 第 7 步 A：第 1 回合连破三阶升至【筑基前期 (realmIndex >= 3)】后，锁定点击右下绿灯【结束回合】（无留牌直通）真实触发弃牌堆重洗
+  if (state.round === 1 && p.realmIndex >= 3 && state.phase === 'TURN_ACTION') {
+    const endAct = rawLegal.filter((a) => a.type === 'END_TURN' && !a.keepCardInstanceId);
+    return endAct.length > 0 ? endAct : rawLegal;
+  }
+
+  // 第 7 步 B：第 2 回合初走棋阶段，锁定沿外圈顺时针走 1 步至 O-2 百草灵涧（顺手再捡 1 株野生灵草）
+  if (state.round >= 2 && state.phase === 'TURN_MOVE') {
+    const stepO2 = rawLegal.filter((a) => a.type === 'MOVE' && a.targetNodeId === 'O-2');
+    return stepO2.length > 0 ? stepO2 : rawLegal;
+  }
+
   // 第 1 步：走棋阶段锁定走向正北 O-1 青云山门（屏蔽原地留守 I-1）
   if (state.phase === 'TURN_MOVE' && p.nodeId === 'I-1') {
     const outGate = rawLegal.filter((a) => a.type === 'MOVE' && a.targetNodeId === 'O-1');
@@ -376,6 +395,8 @@ export function evaluateTutorialProgress(
   const enNodes = getBundle('en-US').nodes;
   const gateO1Zh = zhNodes['O-1']?.name ?? '青云山门';
   const gateO1En = enNodes['O-1']?.name ?? 'Azure Gate';
+  const wildO2Zh = zhNodes['O-2']?.name ?? '百草灵涧';
+  const wildO2En = enNodes['O-2']?.name ?? 'Hundred-Herb Stream';
   const sectI1Zh = zhNodes['I-1']?.name ?? '太虚剑坪';
   const marketO3Zh = zhNodes['O-3']?.name ?? '东海云市';
   const marketO3En = enNodes['O-3']?.name ?? 'East Cloud Market';
@@ -384,43 +405,99 @@ export function evaluateTutorialProgress(
     // 分支 0：牌局已胜利终结（玩家通过东皇残钟成功渡过问鼎天劫），返回通关庆典提示并熄灭所有区域聚光框
     if (view.phase === 'GAME_OVER' && view.winnerId === self.id) {
       return {
-        stepIndex: 7,
-        totalSteps: 7,
+        stepIndex: 8,
+        totalSteps: 8,
         highlightZone: null,
         stepLabelZh: '🎉 新手教学圆满毕业',
         stepLabelEn: '🎉 Prologue Graduated!',
         instructionZh:
-          '恭喜毕业！你已完整掌握走棋捡草、出牌顺序、删弱牌、买牌打怪、穿法宝升剑诀与厚积薄发连升飞升，解锁称号【初问大道】与卡背【青锋剑韵】！',
+          '恭喜毕业！你已完整掌握走棋捡草、出牌顺序、删弱牌、买牌循环洗回手牌、穿法宝升流派心法与厚积薄发连升飞升，解锁称号【初问大道】与卡背【青锋剑韵】！',
         instructionEn:
           'Congratulations! You mastered every zone of First Step to Immortality and unlocked [Dao Initiate] & [Azure Sword]!',
         cleared: true,
       };
     }
-    // 分支 7C：轮回玩家回合初正式弹出终极天劫决断模态窗，聚光切至 `'modal'` 引导点击金色【放逐东皇残钟 → 100% 飞升获胜】
+    // 分支 8C：轮回玩家回合初正式弹出终极天劫决断模态窗，聚光切至 `'modal'` 引导点击金色【放逐东皇残钟 → 100% 飞升获胜】
     if (view.phase === 'TRIBULATION_DECISION') {
       return {
-        stepIndex: 7,
-        totalSteps: 7,
+        stepIndex: 8,
+        totalSteps: 8,
         highlightZone: 'modal',
-        stepLabelZh: '第 7/7 步 · 渡过问鼎天劫夺冠',
-        stepLabelEn: 'Step 7/7 · Pass Final Tribulation',
+        stepLabelZh: '第 8/8 步 · 渡过问鼎天劫夺冠',
+        stepLabelEn: 'Step 8/8 · Pass Final Tribulation',
         instructionZh:
-          '终极天劫已降临！平时掷两颗骰子加上功法与法宝凑够 9 点即可飞升；现在直接点击金色【放逐东皇残钟 → 100% 飞升获胜】！',
+          '终极天劫已降临！平时掷两颗骰子加上流派心法与法宝凑够 9 点即可飞升；现在直接点击金色【放逐东皇残钟 → 100% 飞升获胜】！',
         instructionEn:
           'Final Tribulation! Normally roll 2 dice + bonuses to reach 9; click [Banish Eastern Emperor Bell] for a 100% guaranteed win!',
         cleared: false,
       };
     }
-    // 分支 7B：已点击开启问鼎天劫，正处于 1 轮护道等待期（陪练木人将在 260ms~520ms 内自动走完回合把优先权交回玩家）
+    // 分支 8B：已点击开启问鼎天劫，正处于 1 轮护道等待期（陪练木人将在 260ms~520ms 内自动走完回合把优先权交回玩家）
     if (self.tribulationPending) {
       return {
-        stepIndex: 7,
-        totalSteps: 7,
+        stepIndex: 8,
+        totalSteps: 8,
         highlightZone: 'board',
-        stepLabelZh: '第 7/7 步 · 护道等待天劫降临',
-        stepLabelEn: 'Step 7/7 · Holding Ground for Tribulation',
+        stepLabelZh: '第 8/8 步 · 护道等待天劫降临',
+        stepLabelEn: 'Step 8/8 · Holding Ground for Tribulation',
         instructionZh: '你已开启问鼎天劫护道！陪练对手行动完回到你的回合初，即可迎接天劫飞升…',
         instructionEn: 'Tribulation started! Waiting a moment for your next turn start to ascend...',
+        cleared: false,
+      };
+    }
+    // 分支 8A：第 2 回合走棋完成后已触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex >= 20)】，引导开启终极问鼎天劫
+    if (self.realmIndex >= 20) {
+      return {
+        stepIndex: 8,
+        totalSteps: 8,
+        highlightZone: 'realm',
+        stepLabelZh: '第 8/8 步 · 终极境界开启问鼎天劫',
+        stepLabelEn: 'Step 8/8 · Trigger Final Ascendant Tribulation',
+        instructionZh:
+          '✨ 掌门已为你灌顶演示第 21 阶最高境【问鼎后期】并赐下至宝【东皇残钟】！点击右中金色【⚡ 突破升级 → 问鼎天劫】迈出飞升最后一步！',
+        instructionEn:
+          '✨ You are now at Stage 21 [Ascendant Late] with [Eastern Emperor Bell]! Click [⚡ Level Up Realm] on the right to start Final Tribulation!',
+        cleared: false,
+      };
+    }
+    // 分支 7C：第 2 回合初走棋阶段——刚结束第 1 回合把弃牌堆（含新买的《五气朝元功》）洗回了手牌！引导玩家观察手牌并在星盘走第 2 回合第一步
+    if (view.round >= 2 && view.phase === 'TURN_MOVE') {
+      return {
+        stepIndex: 7,
+        totalSteps: 8,
+        highlightZone: 'board',
+        stepLabelZh: '第 7/8 步 · 新买好牌洗回手里与跨回合走棋',
+        stepLabelEn: 'Step 7/8 · Reshuffled New Card & Round 2 Move',
+        instructionZh: `看下方手牌！刚才买进【弃牌堆】的《五气朝元功》因为【抽牌堆】摸空，已经自动洗回你手里啦（买过的牌整局反复免费用）！现在点星盘闪烁的【${wildO2Zh}】走 1 步捡灵草！`,
+        instructionEn: `Look at your hand! [Five Qi Convergence] from your Discard Pile just reshuffled into your hand! Now click pulsing [${wildO2En}] on the Star Board to move 1 step!`,
+        cleared: false,
+      };
+    }
+    // 分支 7B：第 1 回合末点击【结束回合】后陪练木人行动中的短暂过渡（约 0.5 秒）
+    if (view.round === 1 && view.priorityPlayerId !== self.id) {
+      return {
+        stepIndex: 7,
+        totalSteps: 8,
+        highlightZone: 'board',
+        stepLabelZh: '第 7/8 步 · 对手行动与自动洗牌抽牌',
+        stepLabelEn: 'Step 7/8 · Rival Turn & Auto-Reshuffle',
+        instructionZh: '正在观看陪练对手行动… 轮回你的第 2 回合时，系统会自动把【弃牌堆】洗匀为你摸满 5 张新牌！',
+        instructionEn: 'Rival is acting... At your Round 2 start, your Discard Pile automatically reshuffles to draw 5 cards!',
+        cleared: false,
+      };
+    }
+    // 分支 7A：第 1 回合已连破三阶跨入【筑基前期 (realmIndex >= 3)】，引导点击右下角绿灯【结束回合】亲身体验跨回合弃牌重洗
+    if (view.round === 1 && self.realmIndex >= 3 && view.phase === 'TURN_ACTION') {
+      return {
+        stepIndex: 7,
+        totalSteps: 8,
+        highlightZone: 'hand',
+        stepLabelZh: '第 7/8 步 · 点绿色结束回合体验牌袋循环',
+        stepLabelEn: 'Step 7/8 · Click Green End Turn to Reshuffle',
+        instructionZh:
+          '【牌袋自动循环秘诀】看左下角：刚买的《五气朝元功》和用过的牌都暂存在【弃牌堆】，而【抽牌堆】已剩 0 张！现在点击右下角亮绿色的【✅ 结束回合】，看它们自动洗回手里！',
+        instructionEn:
+          '[Deck Cycle Secret] Your bought & played cards sit in your Discard Pile while Draw Pile is 0! Click glowing green [✅ End Turn] to watch them reshuffle into your hand!',
         cleared: false,
       };
     }
@@ -428,12 +505,12 @@ export function evaluateTutorialProgress(
     if (view.phase === 'TURN_MOVE' && self.nodeId === 'I-1') {
       return {
         stepIndex: 1,
-        totalSteps: 7,
+        totalSteps: 8,
         highlightZone: 'board',
-        stepLabelZh: '第 1/7 步 · 认识大转盘与走棋',
-        stepLabelEn: 'Step 1/7 · Star Board & Movement',
-        instructionZh: `【手指点亮：左侧大转盘】你目前在安全宗门【${sectI1Zh}】。请点击正北放大闪烁的【${gateO1Zh}】（或上方金色按钮）走 1 步出山，自动白捡 1 株灵草！`,
-        instructionEn: `[Zone 1: Star Board] Click pulsing [${gateO1En}] at the north of the compass to step out of your safe Sect and pick up 1 free Herb!`,
+        stepLabelZh: '第 1/8 步 · 认识大转盘与走棋步数',
+        stepLabelEn: 'Step 1/8 · Star Board & Movement',
+        instructionZh: `【手指点亮：左侧大转盘】你目前在安全宗门【${sectI1Zh}】（进出宗门山门固定走 1 步，出山后外圈按你的步数每次走 1~3 步）。请点击正北闪烁的【${gateO1Zh}】走 1 步出山，自动白捡 1 株灵草！`,
+        instructionEn: `[Zone 1: Star Board] Click pulsing [${gateO1En}] at the north of the compass to step 1 space out of your safe Sect and pick up 1 free Herb!`,
         cleared: false,
       };
     }
@@ -442,12 +519,12 @@ export function evaluateTutorialProgress(
     if (hand.some((c) => c.cardId === 'sig_jian')) {
       return {
         stepIndex: 2,
-        totalSteps: 7,
+        totalSteps: 8,
         highlightZone: 'hand',
-        stepLabelZh: '第 2/7 步 · 出牌先后顺序诀窍',
-        stepLabelEn: 'Step 2/7 · Card Play Order Matters',
+        stepLabelZh: '第 2/8 步 · 出牌先后顺序诀窍',
+        stepLabelEn: 'Step 2/8 · Card Play Order Matters',
         instructionZh:
-          '【手指点亮：底部手牌与左下资源球】打牌要有先后顺序！请先点击放大闪烁的《养剑术》：在打怪前先打它能多赚 +1 灵力（共领 1 灵力 + 1 法力，看左下角资源球跳动）！',
+          '【手指点亮：底部手牌与左下资源球】手牌全部免费打出，但先后顺序很关键！请先点击闪烁的《养剑术》：在打怪前先打它能多赚 +1 灵力（共领 1 灵力 + 1 法力）！',
         instructionEn:
           '[Zone 2: Hand & Resource Orbs] Card order matters! Click [Sword Nurturing] first—playing it before fighting gives +1 bonus Qi!',
         cleared: false,
@@ -457,14 +534,14 @@ export function evaluateTutorialProgress(
     if (hand.some((c) => c.cardId === 'in_xisui') || view.phase === 'PENDING_CHOICE') {
       return {
         stepIndex: 2,
-        totalSteps: 7,
+        totalSteps: 8,
         highlightZone: view.phase === 'PENDING_CHOICE' ? 'modal' : 'hand',
-        stepLabelZh: '第 2/7 步 · 删掉弱牌提纯牌库',
-        stepLabelEn: 'Step 2/7 · Remove Weak Starter Cards',
+        stepLabelZh: '第 2/8 步 · 删掉弱牌让好牌更快上手',
+        stepLabelEn: 'Step 2/8 · Remove Weak Starter Cards',
         instructionZh:
           view.phase === 'PENDING_CHOICE'
-            ? '【牌库变强秘诀】在弹窗中点击选中只加 1 点的普通《御气术》，再点确认永久删掉！删掉前期弱牌，以后每把抽到的就全是猛牌！'
-            : '接着点击手牌《凝神洗髓术》：它不仅加 1 灵力，还能让你永久删掉 1 张弱牌！（正式对局中不想打的牌也可点右上【留】字玉印留到下回合憋大招）',
+            ? '【牌袋瘦身秘诀】你的所有牌就像一个循环摸牌袋：点击选中只加 1 点的普通《御气术》永久删掉，袋子变小，以后每回合摸到强牌的概率直接翻倍！'
+            : '接着点击手牌《凝神洗髓术》：它不仅加 1 灵力，还能让你永久删掉 1 张弱牌！（平时不想打的牌也可点右上【留】字玉印留到下回合凑 6 张爆发）',
         instructionEn:
           view.phase === 'PENDING_CHOICE'
             ? 'Select the weak +1 [Qi Strike] card and confirm to permanently remove it so you draw stronger cards faster!'
@@ -476,10 +553,10 @@ export function evaluateTutorialProgress(
     if (hand.some((c) => c.cardId === 'in_putuan')) {
       return {
         stepIndex: 2,
-        totalSteps: 7,
+        totalSteps: 8,
         highlightZone: 'hand',
-        stepLabelZh: '第 2/7 步 · 穿戴常驻法宝',
-        stepLabelEn: 'Step 2/7 · Equip a Treasure Card',
+        stepLabelZh: '第 2/8 步 · 穿戴常驻法宝',
+        stepLabelEn: 'Step 2/8 · Equip a Treasure Card',
         instructionZh:
           '点击手牌中的法宝《聚灵蒲团》！法宝牌打出后会穿戴进【右中法宝图标栏】，不会在回合结束弃掉，每回合自动送你点数！',
         instructionEn:
@@ -491,12 +568,12 @@ export function evaluateTutorialProgress(
     if (hand.some((c) => c.cardId === 'out_wanjian' || c.cardId === 'out_tuntian')) {
       return {
         stepIndex: 2,
-        totalSteps: 7,
+        totalSteps: 8,
         highlightZone: 'hand',
-        stepLabelZh: '第 2/7 步 · 连抽大牌攒满点数',
-        stepLabelEn: 'Step 2/7 · Chain Draw & Gather Power',
+        stepLabelZh: '第 2/8 步 · 连抽大牌攒满点数',
+        stepLabelEn: 'Step 2/8 · Chain Draw & Gather Power',
         instructionZh:
-          '继续点击放大闪烁的《万剑天来》（+5 法力并新抽 1 张牌）以及抽上来的《吞天纳灵大法》（+5 灵力），为买牌打怪做好准备！',
+          '继续点击放大闪烁的《万剑天来》（+5 法力并从抽牌堆摸 1 张牌）以及摸上来的《吞天纳灵大法》（+5 灵力），为买牌打怪做好准备！',
         instructionEn:
           'Click [Ten Thousand Swords] (+5 Mana & draw 1) and the drawn [Sky-Devouring Art] (+5 Qi)!',
         cleared: false,
@@ -506,12 +583,12 @@ export function evaluateTutorialProgress(
     if (self.treasures.some((t) => t.cardId === 'in_putuan') && self.realmIndex === 0) {
       return {
         stepIndex: 3,
-        totalSteps: 7,
+        totalSteps: 8,
         highlightZone: 'treasure',
-        stepLabelZh: '第 3/7 步 · 认识右中法宝图标栏',
-        stepLabelEn: 'Step 3/7 · Right Treasure Icon Bar',
+        stepLabelZh: '第 3/8 步 · 认识右中法宝图标栏',
+        stepLabelEn: 'Step 3/8 · Right Treasure Icon Bar',
         instructionZh:
-          '【手指点亮：右中法宝栏】法宝栏只用清爽图标显示基本信息，鼠标移上去就能看完整说明！现在点击《聚灵蒲团》上的【激发】小按钮，立刻爆发 +2 灵力！',
+          '【手指点亮：右中法宝栏】法宝栏用清爽图标显示基本信息，鼠标移上去就能看完整说明！现在点击《聚灵蒲团》上的【激发】小按钮，立刻爆发 +2 灵力（用完暂回弃牌堆，洗牌后还能再穿）！',
         instructionEn:
           '[Zone 3: Treasure Icon Bar] Hover any Relic icon to inspect full details! Click [Activate] on Spirit Cushion for +2 burst Qi!',
         cleared: false,
@@ -521,14 +598,14 @@ export function evaluateTutorialProgress(
     if (view.outerRow.some((c) => c.instanceId === 'mon_jiankui#tut')) {
       return {
         stepIndex: 4,
-        totalSteps: 7,
+        totalSteps: 8,
         highlightZone: 'market',
-        stepLabelZh: '第 4/7 步 · 右上商店用法力打怪',
-        stepLabelEn: 'Step 4/7 · Fight Monsters in Top-Right Shop',
+        stepLabelZh: '第 4/8 步 · 右上商店用法力打怪',
+        stepLabelEn: 'Step 4/8 · Fight Monsters in Top-Right Shop',
         instructionZh:
-          '【手指点亮：右上仙市商店】法力专门用来讨伐标着【👹 妖兽】的牌！请点击放大闪烁的《玄铁剑傀》（剑修自动少花 1 法力），打败它立得灵石、抽 1 张牌和职业升级材料！',
+          '【手指点亮：右上仙市商店】法力专门用来讨伐标着【👹 妖兽】的牌！请点击闪烁的《玄铁剑傀》（剑修少花 1 法力），打败它立得灵石、摸 1 张牌和升级【流派心法】的材料！',
         instructionEn:
-          '[Zone 4: Market Shop] Spend Mana to defeat [👹 Monster] cards like [Dark Iron Sword Golem] for Stones, 1 card & class upgrade Trophy!',
+          '[Zone 4: Market Shop] Spend Mana to defeat [👹 Monster] cards like [Dark Iron Sword Golem] for Stones, 1 card & Heart Art upgrade Trophy!',
         cleared: false,
       };
     }
@@ -536,71 +613,56 @@ export function evaluateTutorialProgress(
     if (hand.length > 0) {
       return {
         stepIndex: 4,
-        totalSteps: 7,
+        totalSteps: 8,
         highlightZone: 'hand',
-        stepLabelZh: '第 4/7 步 · 打出战利抽牌',
-        stepLabelEn: 'Step 4/7 · Play Newly Drawn Spell',
-        instructionZh: '打败剑傀奖励你多抽了 1 张《紫气东来诀》，点击底部这张新抽到的手牌再领 +3 灵力！',
+        stepLabelZh: '第 4/8 步 · 打出战利抽牌',
+        stepLabelEn: 'Step 4/8 · Play Newly Drawn Spell',
+        instructionZh: '打败剑傀奖励你摸到了抽牌堆最后 1 张《紫气东来诀》，点击底部这张手牌再领 +3 灵力！',
         instructionEn: 'Defeating the golem drew [Purple Qi from East]—click it in your hand for +3 more Qi!',
         cleared: false,
       };
     }
-    // 分支 4C：右上仙市商店买牌构筑循环教学——花 4 点蓝灵力购入《五气朝元功》，讲透 DBG 核心循环：“买来的新牌先入弃牌堆，抽牌堆抽空后自动洗回手牌”
+    // 分支 4C：右上仙市商店买牌构筑循环教学——花 4 点蓝灵力购入《五气朝元功》，讲透 DBG 核心循环：“买来的新牌先入弃牌堆，抽牌堆摸空后自动洗回手牌”
     if (view.outerRow.some((c) => c.instanceId === 'out_wuqi#tut')) {
       return {
         stepIndex: 4,
-        totalSteps: 7,
+        totalSteps: 8,
         highlightZone: 'market',
-        stepLabelZh: '第 4/7 步 · 右上商店用灵力买强牌',
-        stepLabelEn: 'Step 4/7 · Spend Qi to Buy New Cards',
+        stepLabelZh: '第 4/8 步 · 右上商店用灵力买强牌',
+        stepLabelEn: 'Step 4/8 · Spend Qi to Buy New Cards',
         instructionZh:
-          '【右上商店买牌循环】灵力既能买新牌也能升境界！请点击放大闪烁的《五气朝元功》（🛒 4灵力）把它买进你的弃牌堆——等抽牌堆抽空就会自动洗回你手里！',
+          '【买牌去哪儿了？】请点击闪烁的《五气朝元功》（🛒 4灵力）买下它！注意看它飞向了左下角【弃牌堆（打完/新买）】暂存——等【抽牌堆】摸完就会自动洗回你手里反复免费用！',
         instructionEn:
-          'Click pulsing [Five Qi Convergence] (🛒 4 Qi) in the Shop to buy it into your Discard pile—it shuffles into your hand once your Deck empties!',
+          'Click pulsing [Five Qi Convergence] (🛒 4 Qi) in the Shop! Newly bought cards go into your Discard Pile first and reshuffle into your hand once Draw Pile empties!',
         cleared: false,
       };
     }
-    // 分支 5：右下单行职业功法条升级教学——点亮 `highlightZone: 'lineage'`，消耗刚打怪掉落的玄铁战利品将《太白剑诀》永久升至 Lv2
+    // 分支 5：右下单行流派心法条升级教学——点亮 `highlightZone: 'lineage'`，消耗刚打怪掉落的玄铁战利品将《太白剑诀》永久升至 Lv2
     if (self.lineageLevel === 1) {
       return {
         stepIndex: 5,
-        totalSteps: 7,
+        totalSteps: 8,
         highlightZone: 'lineage',
-        stepLabelZh: '第 5/7 步 · 认识右下职业剑诀升级',
-        stepLabelEn: 'Step 5/7 · Upgrade Your Sword Class Art',
+        stepLabelZh: '第 5/8 步 · 认识右下流派心法升级',
+        stepLabelEn: 'Step 5/8 · Upgrade Your Sword Heart Art',
         instructionZh:
-          '【手指点亮：右下职业功法条】鼠标移到《太白剑诀》条上可随时查看各级被动与 3 级转职路线！现在点击条右侧亮起的金色【升Lv2】按钮，消耗战利品永久升级剑诀！',
+          '【手指点亮：右下流派心法条】流派心法是你的常驻被动（不同于手牌里的功法牌），鼠标移上去可看 3 级转职路线！点击右侧金色【升Lv2】按钮，消耗心法材料永久升级！',
         instructionEn:
-          '[Zone 5: Class Art Bar] Hover your Sword Art bar anytime for full details! Click gold [Lv2] on the right to upgrade using your Trophy!',
+          '[Zone 5: Heart Art Bar] Hover your Heart Art bar anytime for full details! Click gold [Lv2] on the right to upgrade using your Heart Art Trophy!',
         cleared: false,
       };
     }
     // 分支 6：右中七大境 21 阶厚积薄发连续突破教学——点亮 `highlightZone: 'realm'`，让玩家亲手连点 3 次突破按钮（练气前期 -> 中期 -> 后期 -> 筑基前期）
-    if (self.realmIndex < 20) {
-      return {
-        stepIndex: 6,
-        totalSteps: 7,
-        highlightZone: 'realm',
-        stepLabelZh: `第 6/7 步 · 厚积薄发连续升级（当前 ${self.realmIndex + 1}/21 阶）`,
-        stepLabelEn: `Step 6/7 · Continuous Realm Level-Up (${self.realmIndex + 1}/21)`,
-        instructionZh:
-          '【手指点亮：右中境界栏】从练气到问鼎共 21 小阶，只要灵力与灵草够，大小境界都能连续升级！请连续点击右中金色【⚡ 突破升级】按钮，一口气从练气前期冲上【筑基前期】！',
-        instructionEn:
-          '[Zone 6: 21-Stage Realm Bar] Both minor and major Realms can level up continuously! Click [⚡ Level Up Realm] 3 times in a row to reach Foundation Early!',
-        cleared: false,
-      };
-    }
-    // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
     return {
-      stepIndex: 7,
-      totalSteps: 7,
+      stepIndex: 6,
+      totalSteps: 8,
       highlightZone: 'realm',
-      stepLabelZh: '第 7/7 步 · 终极境界开启问鼎天劫',
-      stepLabelEn: 'Step 7/7 · Trigger Final Ascendant Tribulation',
+      stepLabelZh: `第 6/8 步 · 厚积薄发连续升级（当前 ${self.realmIndex + 1}/21 阶）`,
+      stepLabelEn: `Step 6/8 · Continuous Realm Level-Up (${self.realmIndex + 1}/21)`,
       instructionZh:
-        '✨ 掌门已为你灌顶演示第 21 阶最高境【问鼎后期】并赐下至宝【东皇残钟】！点击右中金色【⚡ 突破升级 → 问鼎天劫】迈出飞升最后一步！',
+        '【手指点亮：右中境界栏】从练气到问鼎共 21 小阶，只要灵力与灵草够，大小境界都能连续升级！请连续点击右中金色【⚡ 突破升级】按钮，一口气从练气前期冲上【筑基前期】！',
       instructionEn:
-        '✨ You are now at Stage 21 [Ascendant Late] with [Eastern Emperor Bell]! Click [⚡ Level Up Realm] on the right to start Final Tribulation!',
+        '[Zone 6: 21-Stage Realm Bar] Both minor and major Realms can level up continuously! Click [⚡ Level Up Realm] 3 times in a row to reach Foundation Early!',
       cleared: false,
     };
   }
@@ -651,7 +713,7 @@ export function evaluateTutorialProgress(
       stepLabelEn: cleared ? '🎉 Trial III Cleared' : 'Trial III · Dual-Branch Ascension',
       instructionZh: cleared
         ? '剑意通神！你已集齐 4 点妖兽经验与两件核心材料，成功完成 3 级终极分支转职！'
-        : '提示：① 打出全部手牌攒够法力；② 在右上商店打败《玄铁剑傀》（凑双玄铁转诛仙剑狂）或《木灵树妖》（凑玄铁+灵蕴转御剑谪仙）；③ 在右下功法条点击金色转职按钮！',
+        : '提示：① 打出全部手牌攒够法力；② 在右上商店打败《玄铁剑傀》（凑双玄铁转诛仙剑狂）或《木灵树妖》（凑玄铁+灵蕴转御剑谪仙）；③ 在右下流派心法条点击金色转职按钮！',
       instructionEn: cleared
         ? 'Cleared! You assembled 4 EXP + 2 core materials and mastered your Lv3 Sword Branch!'
         : 'Hint: 1) Play hand cards for Mana; 2) Defeat an Outer Monster with Iron/Essence; 3) Click the gold Ascend button in your Sword Art bar!',
@@ -749,26 +811,37 @@ export class TutorialTransport implements GameTransport {
     const res = applyAction(this.state, action);
     this.state = res.nextState;
 
-    // 序章第 6 步连破三阶跨入【筑基前期 (realmIndex === 3)】并关闭洗髓框后，自动触发掌门灌顶升至第 21 阶【问鼎后期】衔接终极飞升体验！
-    if (
-      this.stageId === 'prologue' &&
-      !this.prologueEmpowered &&
-      this.state.phase === 'TURN_ACTION' &&
-      this.state.players[0].realmIndex >= 3
-    ) {
-      this.prologueEmpowered = true;
+    // 序章跨回合闭环编排：
+    // 1) 第 2 轮开启瞬间清空随机奇遇迷雾并在 O-2 百草灵涧固定放置 1 株野生灵草，同时确保刚从商店买下的《五气朝元功》必定洗入第 2 回合 5 张手牌中，让零基础新手 100% 亲眼见证“买进弃牌堆 -> 摸空洗回手里”；
+    // 2) 第 2 回合玩家走完 1 步进入 TURN_ACTION 瞬间，自动触发一次性掌门灌顶升至第 21 阶【问鼎后期】衔接第 8 步终极天劫体验！
+    if (this.stageId === 'prologue' && this.state.round >= 2 && !this.prologueEmpowered) {
       const p = this.state.players[0];
-      p.realmIndex = 20;
-      p.qi = 10;
-      p.herbs = 2;
-      p.treasures = [
-        {
-          instanceId: 'auc_donghuang#tut_peak',
-          cardId: 'auc_donghuang',
-          usedThisTurn: false,
-          revealed: true,
-        },
-      ];
+      if (this.state.phase === 'TURN_MOVE') {
+        this.state.nodeEncounters = {};
+        this.state.nodeHerbs = { 'O-2': 1 };
+        if (!p.hand.some((c) => c.cardId === 'out_wuqi')) {
+          const deckIdx = p.deck.findIndex((c) => c.cardId === 'out_wuqi');
+          if (deckIdx >= 0 && p.hand.length > 0) {
+            const [wuqi] = p.deck.splice(deckIdx, 1);
+            const swapped = p.hand.pop()!;
+            p.deck.push(swapped);
+            p.hand.push(wuqi);
+          }
+        }
+      } else if (this.state.phase === 'TURN_ACTION') {
+        this.prologueEmpowered = true;
+        p.realmIndex = 20;
+        p.qi = 10;
+        p.herbs = 2;
+        p.treasures = [
+          {
+            instanceId: 'auc_donghuang#tut_peak',
+            cardId: 'auc_donghuang',
+            usedThisTurn: false,
+            revealed: true,
+          },
+        ];
+      }
     }
 
     this.version += 1;

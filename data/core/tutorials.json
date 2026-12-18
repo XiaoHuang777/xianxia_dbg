@@ -4,8 +4,8 @@
     "kind": "prologue",
     "titleZh": "序章 · 初入仙门（全功能手把手引导）",
     "titleEn": "Prologue · First Step (Full Guided Tour)",
-    "subtitleZh": "3 分钟零死角学会：核心逻辑 → 星盘出青云山门 → 出牌顺序与删弱牌 → 买牌打怪 → 穿法宝升剑诀 → 连破三阶与问鼎飞升！",
-    "subtitleEn": "3-min step-locked tour covering every zone: Star Board → Card Order & Thinning → Shop & Monsters → Relics & Sword Art → Continuous Breakthroughs!",
+    "subtitleZh": "3 分钟零死角学会：星盘出青云山门 → 出牌顺序与删弱牌 → 买牌打怪 → 穿法宝升流派心法 → 连破三阶 → 结束回合弃牌重洗新牌上手与问鼎飞升！",
+    "subtitleEn": "3-min step-locked tour covering every zone: Star Board → Card Order & Thinning → Shop & Monsters → Relics & Heart Art → Chain Level-Ups → Cross-Turn Reshuffle!",
     "rewardDescZh": "通关奖励：成就【初入仙门】+ 称号【初问大道】+ 限定卡背【青锋剑韵】",
     "rewardDescEn": "Reward: Achievement + Title [Dao Initiate] + Card Back [Azure Sword]"
   },
@@ -34,8 +34,8 @@
     "kind": "trial",
     "titleZh": "试炼三 · 猎妖夺材双途转职",
     "titleEn": "Trial III · Monster Hunt & Dual-Branch Ascension",
-    "subtitleZh": "残局目标：打出手牌攒够法力打败外圈对应材料大妖兽，凑齐 4 点经验与两件材料，将《太白剑诀》升满 3 级终极分支！",
-    "subtitleEn": "Goal: Defeat the matching Outer monster to gather 4 EXP + 2 materials and master a Lv3 Sword branch!",
+    "subtitleZh": "残局目标：打出手牌攒够法力打败外圈对应材料大妖兽，凑齐 4 点心法经验与两件材料，将《太白剑诀》流派心法升满 3 级终极分支！",
+    "subtitleEn": "Goal: Defeat the matching Outer monster to gather 4 Heart Art EXP + 2 materials and master a Lv3 Sword branch!",
     "rewardDescZh": "核心技巧：3 级转职称号将在全桌顶栏公开亮出，永久改变职业打法！",
     "rewardDescEn": "Key Tip: Lv3 Dual-Branch titles broadcast to all players and unlock ultimate passives!"
   },

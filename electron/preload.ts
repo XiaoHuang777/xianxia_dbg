@@ -39,10 +39,13 @@ contextBridge.exposeInMainWorld('xianxiaBridge', {
   // 查询 Steam 客户端连接状态与当前登录玩家昵称/SteamID（未开 Steam 时返回离线可用态）
   getSteamStatus: (): Promise<{ available: boolean; playerName: string; steamId: string }> =>
     ipcRenderer.invoke('steam:status'),
-  // 单局中途自动存档与生涯道果档案的本地文件 + Steam Cloud 双轨读写通道
-  saveGame: (json: string): Promise<boolean> => ipcRenderer.invoke('steam:save', json),
-  loadGame: (): Promise<string | null> => ipcRenderer.invoke('steam:load'),
-  clearSave: (): Promise<boolean> => ipcRenderer.invoke('steam:clear-save'),
+  // 单局中途自动存档（支持 'solo' 单机秘境与 'ranked' 天梯补位双独立槽）与生涯道果档案的本地文件 + Steam Cloud 双轨读写通道
+  saveGame: (json: string, slot?: 'solo' | 'ranked'): Promise<boolean> =>
+    ipcRenderer.invoke('steam:save', json, slot),
+  loadGame: (slot?: 'solo' | 'ranked'): Promise<string | null> =>
+    ipcRenderer.invoke('steam:load', slot),
+  clearSave: (slot?: 'solo' | 'ranked'): Promise<boolean> =>
+    ipcRenderer.invoke('steam:clear-save', slot),
   saveProfile: (json: string): Promise<boolean> => ipcRenderer.invoke('steam:save-profile', json),
   loadProfile: (): Promise<string | null> => ipcRenderer.invoke('steam:load-profile'),
   quitApp: (): Promise<boolean> => ipcRenderer.invoke('app:quit'),

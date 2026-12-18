@@ -33,13 +33,22 @@
 // - 宝船坐标悬停检视联动：鼠标移至首行右侧 `⛵ [星宿名]` 胶囊时，直接向 `inspect-context` 写入 `{ kind: 'node', hasBoat: true }`，方便随时核对下一次万宝盛会开拍位置。
 // - 触控与高倍率无折行保障：首行采用 `flex-wrap: wrap` 配合紧凑胶囊间距，在 1280×720 窗口 + 130% 字号下依然保持清晰双行层级而不挤压下方星盘。
 // - 纯展示无状态约束：除联机快捷传音下拉开关 `chatMenuOpen` 外，本组件不持有任何游戏逻辑副本，100% 由传入 `view` 纯函数派生。
+// v0.3.8 跨回合走位导航增强契约：
+// 1. 宝船开拍倒计时常驻：首行右侧 `⛵ [星宿名]` 直接追加 `（再 K 回抵 [坊市名] 开拍）`，使攒够灵石的玩家提前 2~3 回合向目标坊市靠拢；
+// 2. 步数边界前置披露：走棋阶段第二行首枚天青胶囊明确区分“宗门内（闭关剩余回数 / 1步出山）”与“外圈（可走 1~X 步）”；
+// 3. 目的地标签一步看全：每个快捷落点按钮直接内联 `步数 + 地形特权（🛡️禁武 / 🪙补遁令 / 🏮坊市-1灵石 / ⛩️山门）+ 场上资源（🌿有灵草 / ❓有奇遇）+ ⚔️有对手`。
 
 import React, { useState } from 'react';
 import { getBundle } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
+import {
+  analyzeBoardRouteForPlayer,
+  computeNextMarketBoatEta,
+  computePlayerMoveBreakdown,
+} from '../../engine';
 import type { GameAction } from '../../shared/actions';
 import type { LocaleCode, PlayerView } from '../../shared/types';
-import { setInspectedTarget } from '../state/inspect-context';
+import { buildNodeInspectTarget, setInspectedTarget } from '../state/inspect-context';
 import { QUICK_CHAT_EMOTES } from './TopSeatsBar';
 import { deriveTurnGuidance, type TurnCanDoChip } from './turn-advisor';
 
@@ -85,6 +94,12 @@ export const PhaseSpotlightBanner: React.FC<PhaseSpotlightBannerProps> = ({
   const moveActions = view.legalActions.filter(
     (a): a is Extract<GameAction, { type: 'MOVE' }> => a.type === 'MOVE',
   );
+  // 计算万宝楼船顺时针驶入下一座外圈坊市（O-3/O-8/O-12）的精确剩余玩家回合数（样例：宝船在 O-12 -> 距 O-3 东海云市还差 3 个玩家回合）
+  const boatEta = computeNextMarketBoatEta(view.auctionTokenNodeId);
+  const nextMarketName =
+    bundle.nodes[boatEta.nextMarketNodeId]?.name ?? boatEta.nextMarketNodeId;
+  // 拆解本人当前步数上限与内外圈驻留约束（用于走棋横幅左侧展示“宗门闭关剩余次数/1步出山”或“外圈可走 1~X 步”）
+  const selfMoveInfo = self ? computePlayerMoveBreakdown(self) : null;
 
   // 组装左上回合归属与步骤主印章：严格区分本人常规两步、本人场外弹窗决断与等待其他席位落子四种状态
   let stepBadge = '';
@@ -159,11 +174,19 @@ export const PhaseSpotlightBanner: React.FC<PhaseSpotlightBannerProps> = ({
               border: '1px solid rgba(250, 204, 21, 0.42)',
               color: '#fde68a',
               fontWeight: 700,
-              fontSize: '0.88em',
+              fontSize: '0.86em',
+              cursor: 'var(--cursor-inspect)',
             }}
+            onMouseEnter={() =>
+              setInspectedTarget(buildNodeInspectTarget(view, view.auctionTokenNodeId))
+            }
+            onMouseLeave={() => setInspectedTarget(null)}
           >
             {(bundle.ui.roundFmt ?? '第 {n} 轮').replace('{n}', String(view.round))} ·{' '}
-            {bundle.ui.boatLabel}：{bundle.nodes[view.auctionTokenNodeId]?.name}
+            ⛵{bundle.nodes[view.auctionTokenNodeId]?.name}
+            {isEn
+              ? ` (${boatEta.turnsUntilNextMarket}t → ${nextMarketName})`
+              : `（再${boatEta.turnsUntilNextMarket}回抵${nextMarketName}开拍）`}
           </span>
 
           {onSendQuickChat && (
@@ -214,46 +237,81 @@ export const PhaseSpotlightBanner: React.FC<PhaseSpotlightBannerProps> = ({
         </div>
       </div>
 
-      {/* 第二行（走棋阶段）：平铺可达目的地按钮，直观标出灵草、奇遇与回宗补遁令 */}
+      {/* 第二行（走棋阶段）：显式展示当前步数上限/山门限制，并平铺带【步数 + 地形特殊点 + 风险】的可达目的地按钮：
+          - 步数计算：引擎下发的 `mv.path` 含起点与终点（如 `['O-1', 'O-2', 'O-3']` -> `stepCount = path.length - 1 = 2 步`），原地闭关则标 `0步`；
+          - 补遁令判定：仅当玩家当前 `escapeTokens < 1` 且目标格为内圈宗门（非原地闭关，即从外圈山门退入宗门）时才高亮 `🪙补遁令`；
+          - 坊市开拍预警：当目标格是坊市且宝船距该坊市 `<= 2` 个玩家回合时追加 `⛵将开拍!`，提醒有灵石的玩家提前踩点享 -1 灵石优惠；
+          - 悬停联动：滑过任一快捷去处按钮同步向 `inspect-context` 推送 `buildNodeInspectTarget`，在左下唤醒完整跨回合路线与对抗态势卡。 */}
       {isMyTurn && moveActions.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+          {selfMoveInfo && (
+            <span
+              className="xx-tag"
+              style={{
+                background: 'rgba(56, 189, 248, 0.16)',
+                border: '1px solid rgba(125, 211, 252, 0.45)',
+                color: '#bae6fd',
+                fontSize: '0.82em',
+                fontWeight: 700,
+              }}
+            >
+              👣{' '}
+              {selfMoveInfo.inInner
+                ? isEn
+                  ? `In Sect: Stay (${selfMoveInfo.remainingStayChoices} left) or 1-step out (Outer 1~${selfMoveInfo.maxOuterMove})`
+                  : `宗门走法：闭关(还可待${selfMoveInfo.remainingStayChoices}回) 或 1步出山（外圈步数 1~${selfMoveInfo.maxOuterMove}）`
+                : isEn
+                  ? `Move Range: Outer 1~${selfMoveInfo.maxOuterMove} step(s)`
+                  : `本回步数：外圈可走 1~${selfMoveInfo.maxOuterMove} 步`}
+            </span>
+          )}
           <span style={{ fontSize: '0.86em', color: '#fde68a', fontWeight: 700 }}>
-            {isEn ? 'Can Move To:' : '现在可去：'}
+            {isEn ? 'Destinations:' : '可选去处：'}
           </span>
           {moveActions.map((mv) => {
             const selfNodeId = priorityPlayer?.nodeId;
-            // 当目标格等于自身当前所在宗门格时，代表 0 步原地闭关留守（最多连待 2 回合，第 3 回合引擎强制出山）
+            const targetCfg = db.mapById[mv.targetNodeId];
             const isStay = mv.targetNodeId === selfNodeId;
-            const targetInInner = db.mapById[mv.targetNodeId]?.ring === 'inner';
-            // 当玩家从外圈山门退回对应内圈宗门且当前遁令已耗尽（`escapeTokens < 1`）时，醒目标注 `🪙补遁令` 提示免费回令收益
+            const stepCount = Math.max(0, (mv.path?.length ?? 2) - 1);
+            const targetInInner = targetCfg?.ring === 'inner';
             const refillsToken = !isStay && targetInInner && (self?.escapeTokens ?? 1) < 1;
             const herbs = view.nodeHerbs[mv.targetNodeId] ?? 0;
             const hasEnc = Boolean(view.nodeEncounters?.[mv.targetNodeId]);
+            const isMarket = targetCfg?.type === 'market';
+            const isGate = targetCfg?.type === 'gate';
+            const marketEta = isMarket ? boatEta.turnsByMarketId[mv.targetNodeId] : undefined;
+            const routeInfo = analyzeBoardRouteForPlayer(view, mv.targetNodeId);
+            const hasDuelRival = routeInfo.nearbyDuelRivalIds.length > 0;
+
             return (
               <button
                 key={mv.targetNodeId}
                 className={`xx-btn ${isStay ? 'xx-btn-jade' : 'xx-btn-gold'}`}
-                style={{ padding: '4px 10px', fontSize: '0.9em' }}
+                style={{ padding: '4px 9px', fontSize: '0.88em' }}
                 onMouseEnter={() =>
-                  setInspectedTarget({
-                    kind: 'node',
-                    nodeId: mv.targetNodeId,
-                    herbCount: herbs,
-                    hasEncounter: hasEnc,
-                    hasBoat: view.auctionTokenNodeId === mv.targetNodeId,
-                  })
+                  setInspectedTarget(buildNodeInspectTarget(view, mv.targetNodeId))
                 }
                 onMouseLeave={() => setInspectedTarget(null)}
                 onClick={() => onAction(mv)}
               >
                 {isStay
                   ? isEn
-                    ? `🧘 Stay at ${bundle.nodes[mv.targetNodeId]?.name}`
-                    : `🧘 原地留守 · ${bundle.nodes[mv.targetNodeId]?.name}`
-                  : `→ ${bundle.nodes[mv.targetNodeId]?.name}`}
+                    ? `🧘 Stay (0st) · ${bundle.nodes[mv.targetNodeId]?.name} 🛡️Safe`
+                    : `🧘 原地闭关(0步) · ${bundle.nodes[mv.targetNodeId]?.name} 🛡️禁武`
+                  : isEn
+                    ? `→ ${bundle.nodes[mv.targetNodeId]?.name} (${stepCount}st)`
+                    : `→ ${bundle.nodes[mv.targetNodeId]?.name}(${stepCount}步)`}
+                {!isStay && targetInInner ? (isEn ? ' 🛡️Safe' : ' 🛡️禁武') : ''}
+                {refillsToken ? (isEn ? ' 🪙+Token' : ' 🪙补遁令') : ''}
+                {isMarket
+                  ? isEn
+                    ? ` 🏮Market(-1💎${marketEta && marketEta <= 2 ? '·⛵Soon!' : ''})`
+                    : ` 🏮坊市(-1灵石${marketEta && marketEta <= 2 ? '·⛵将开拍!' : ''})`
+                  : ''}
+                {isGate ? (isEn ? ' ⛩️Gate' : ' ⛩️山门') : ''}
                 {herbs > 0 ? (isEn ? ' 🌿Herb' : ' 🌿有灵草') : ''}
                 {hasEnc ? (isEn ? ' ❓Event' : ' ❓有奇遇') : ''}
-                {refillsToken ? (isEn ? ' 🪙+Token' : ' 🪙补遁令') : ''}
+                {hasDuelRival ? (isEn ? ' ⚔️Rival' : ' ⚔️有对手') : ''}
               </button>
             );
           })}

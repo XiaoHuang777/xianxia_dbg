@@ -585,7 +585,7 @@ export const MainHubScreen: React.FC<MainHubScreenProps> = ({
           style={{ fontSize: 'calc(12 * var(--u))', color: '#94a3b8' }}
           onClick={onOpenCredits}
         >
-          ✦ v0.3.7 · {isZh ? '鸣谢名录' : 'Credits'}
+          ✦ v0.3.8 · {isZh ? '鸣谢名录' : 'Credits'}
         </button>
       </div>
     </div>

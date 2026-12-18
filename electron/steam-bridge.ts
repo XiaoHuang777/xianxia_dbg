@@ -40,12 +40,19 @@ interface RawSteamClient {
   };
 }
 
-// 存档文件名固定为带 schema 版本后缀的单文件，便于后续大版本升级存档结构时按文件名平滑迁移。
-// 双轨存储映射示例：
-// - 本地必写路径：%APPDATA%/WendingYuanying/saves/xianxia_dbg_autosave_v1.json
-// - Steam Cloud 镜像键名：steamClient.cloud.writeFile('xianxia_dbg_autosave_v1.json', jsonPayload)
+// 存档文件名固定为带 schema 版本后缀的独立槽位文件（普通单机秘境 vs 论道天梯拟真补位局物理隔离，互不覆盖）：
+// - 普通单机槽（默认 'solo'）：xianxia_dbg_autosave_v1.json（100% 兼容既有单机存档，供太虚主殿右上角【继续上次对局】读取）
+// - 天梯补位槽（'ranked'）：xianxia_dbg_ranked_autosave_v1.json（供论道天梯界面顶部【继续未完天梯对局】独立读取）
+// - 跨端防回档优先级：同一 `matchId` 下比较整数 `stateVersion` 取较大值，不同 `matchId` 下比较 ISO 时间戳 `savedAt` 取较新值；
+// - 离线容错保证：当 Steam Cloud 未启用或云端尚无对应槽位文件时，`readFile` 异常在内部静默吞吐并平滑降级至本地 `userData/saves` 原子 JSON。
 const CLOUD_SAVE_FILENAME = 'xianxia_dbg_autosave_v1.json';
+const CLOUD_RANKED_SAVE_FILENAME = 'xianxia_dbg_ranked_autosave_v1.json';
 const CLOUD_PROFILE_FILENAME = 'xianxia_dbg_profile_v1.json';
+
+/** 按存档槽位解析对应的磁盘与 Steam Cloud 文件名（未传或传 'solo' 时均指向原默认单机文件名） */
+function resolveSaveFilename(slot?: string): string {
+  return slot === 'ranked' ? CLOUD_RANKED_SAVE_FILENAME : CLOUD_SAVE_FILENAME;
+}
 
 /**
  * 原子文件覆写原语：先将完整 UTF-8 字符串写入同目录 `.tmp` 临时文件再执行 `fs.renameSync` 原子替换，
@@ -176,14 +183,15 @@ export class SteamPlatformBridge {
     };
   }
 
-  /** 保存进度：本地磁盘原子落盘保底 + Steam Cloud 云存档同步 */
-  saveGame(jsonContent: string): boolean {
-    const filePath = path.join(this.localSaveDir, CLOUD_SAVE_FILENAME);
+  /** 保存进度（支持 'solo' 与 'ranked' 双独立槽位）：本地磁盘原子落盘保底 + Steam Cloud 云存档同步 */
+  saveGame(jsonContent: string, slot?: 'solo' | 'ranked'): boolean {
+    const filename = resolveSaveFilename(slot);
+    const filePath = path.join(this.localSaveDir, filename);
     writeFileAtomicSync(filePath, jsonContent);
 
     if (this.available && this.client?.cloud?.isEnabledForAccount?.()) {
       try {
-        this.client.cloud.writeFile?.(CLOUD_SAVE_FILENAME, jsonContent);
+        this.client.cloud.writeFile?.(filename, jsonContent);
       } catch {
         // 云存档写入偶发失败不阻断本地已落盘存档
       }
@@ -266,19 +274,20 @@ export class SteamPlatformBridge {
     return cloudText ?? diskText;
   }
 
-  /** 读取单局自动存档：比对 Steam Cloud 与本地磁盘存档的 stateVersion / savedAt 时间戳，始终返回进度更新的一份防旧云档回档 */
-  loadGame(): string | null {
+  /** 读取指定槽位的单局自动存档：比对 Steam Cloud 与本地磁盘存档的 stateVersion / savedAt 时间戳，始终返回进度更新的一份防旧云档回档 */
+  loadGame(slot?: 'solo' | 'ranked'): string | null {
+    const filename = resolveSaveFilename(slot);
     let cloudText: string | null = null;
     if (this.available && this.client?.cloud?.isEnabledForAccount?.()) {
       try {
-        const raw = this.client.cloud.readFile?.(CLOUD_SAVE_FILENAME);
+        const raw = this.client.cloud.readFile?.(filename);
         if (raw && raw.length > 10) cloudText = raw;
       } catch {
         // 云端尚未建档时回退读取本地文件
       }
     }
 
-    const filePath = path.join(this.localSaveDir, CLOUD_SAVE_FILENAME);
+    const filePath = path.join(this.localSaveDir, filename);
     const diskText = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : null;
 
     const cMeta = extractSaveRecency(cloudText);
@@ -298,14 +307,15 @@ export class SteamPlatformBridge {
    * 清除已完成对局的自动存档（当对局进入 GAME_OVER 终局结算时调用，避免主菜单仍提示“继续已结束的旧局”）。
    * 同步清理本地 saves 目录与 Steam Cloud 云端同名快照文件。
    */
-  clearSave(): boolean {
-    const filePath = path.join(this.localSaveDir, CLOUD_SAVE_FILENAME);
+  clearSave(slot?: 'solo' | 'ranked'): boolean {
+    const filename = resolveSaveFilename(slot);
+    const filePath = path.join(this.localSaveDir, filename);
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
     }
     if (this.available && this.client?.cloud) {
       try {
-        this.client.cloud.deleteFile?.(CLOUD_SAVE_FILENAME);
+        this.client.cloud.deleteFile?.(filename);
       } catch {
         // 忽略云端不存在该文件的删除警告
       }

@@ -24,6 +24,13 @@
 //    - JSX 子节点裸斜杠防线：同步检测 `.tsx` 标签文本区内不存在裸写的 `//` 注释行，从测试门禁根绝页面意外渲染裸注释字符的视觉事故；
 //    - 双语词条完备防线：同时加载 `zh-CN` 与 `en-US` 语言包核验关键 UI 标题、卡片描述与无黑话约束，确保 Steam 海内外双语发行品质如一；
 //    - 架构单向依赖与纯净度：全部测试仅经由各层公开导出入口调用，不侵入私有状态字段，保证测试套件长期具备高抗重构韧性。
+// 6. v0.3.8 八步跨回合洗牌序章、零基础导航纯函数、双存档槽隔离与「流派心法」消歧防线：
+//    - 序章《初入仙门》升级为 8 步完整 DBG 循环：第 6 步连破两阶入筑基前期后，第 7 步引导点击【结束回合】体验对手行动、空抽牌堆自动重洗弃牌堆（把刚买的《五气朝元功》洗入第 2 轮 5 张新摸手牌！）并再走 1 步至百草灵涧，第 8 步掌门灌顶渡劫通关；
+//    - 路线规划纯函数三重校验：核验 `computePlayerMoveBreakdown`（心法+元婴+飞行法宝步数汇总）、`computeNextMarketBoatEta`（宝船顺时针进港回合预测）与 `analyzeBoardRouteForPlayer`（遵守进出山门固定限走 1 步铁律的最短回合 BFS 及 1 格挑战/2~3 格夺宝威胁识别）；
+//    - 阵符修温和补强校验：核验 `sig_zhen`（《卜算天机》）打出后精确获得 `+2 灵力` 并压入 `DISCARD_HAND` 过牌抉择；
+//    - 双存档槽物理隔离校验：核验单机秘境（`'solo'`）与排位天梯补位局（`'ranked'`）分别持久化至独立存储键，清理其一绝不误删另一模式的未完残局；
+//    - 裸渡成就严密性校验：核验 `ACH_NAKED_TRIBULATION`（「身外无物」）仅在 `passedNakedTribulation === true`（未用东皇钟、未献祭法宝、场上 0 法宝）时解锁，杜绝献祭光法宝后的假空槽误触发；
+//    - 「流派心法」命名消歧校验：核验顶层三大卡牌分类（功法/法宝/妖兽）不变的前提下，双语 UI 词条已将右下职业被动升级系统统一切换为 `流派心法 / Heart Art`。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,12 +50,25 @@ import {
   saveProfile,
   settleFinishedMatchToProfile,
 } from '../src/data/profile-store';
-import { applyAction, createGame, getLegalActions, projectPlayerView } from '../src/engine';
+import {
+  analyzeBoardRouteForPlayer,
+  applyAction,
+  computeNextMarketBoatEta,
+  computePlayerMoveBreakdown,
+  createGame,
+  getLegalActions,
+  projectPlayerView,
+} from '../src/engine';
 import {
   evaluateTutorialProgress,
   TUTORIAL_STAGES,
   TutorialTransport,
 } from '../src/engine/tutorial-controller';
+import {
+  clearSinglePlayerSnapshot,
+  loadSinglePlayerSnapshot,
+  persistSinglePlayerSnapshot,
+} from '../src/net/local-transport';
 import { RoomController } from '../src/net/room-controller';
 import { audioBus } from '../src/presentation/audio/audio-bus';
 import {
@@ -113,6 +133,9 @@ describe('v0.3.0 商业化系统：联机防烧绳、快捷传音、试炼残局
     room.dispose();
   });
 
+  // 教学关卡可启动性冒烟验证：
+  // - 覆盖 1 个八步序章（`prologue`）+ 4 个机制专项残局（`trial_snatch` / `trial_herb_burn` / `trial_auction` / `trial_tribulation`）；
+  // - 验证每个关卡经过 `filterTutorialLegalActions` 过滤后在首帧至少保有 1 条合法推进动作，防止教学白名单锁死玩家。
   it('序章《初入仙门》与全部 4 道《问道试炼》残局均可正常初始化并通过真实引擎动作推进', async () => {
     expect(TUTORIAL_STAGES.length).toBe(5);
     for (const stage of TUTORIAL_STAGES) {
@@ -126,6 +149,9 @@ describe('v0.3.0 商业化系统：联机防烧绳、快捷传音、试炼残局
     }
   });
 
+  // 生涯道果与荣誉成就一次性联动验证：
+  // - 验证序章通关奖励幂等发放 `ACH_PROLOGUE_CLEAR` 与限定卡背 `back_qingfeng`；
+  // - 验证天梯魁首（第 1 名）结算同时更新道星（`+2`）、道果经验、藏经阁已发现图鉴频次与多项高光对局成就。
   it('生涯道果结算正确计算论道天梯升星、解锁新成就与点亮藏经阁卡牌', () => {
     saveProfile(createDefaultProfile('测试道尊'));
 
@@ -305,7 +331,7 @@ describe('v0.3.0 商业化系统：联机防烧绳、快捷传音、试炼残局
   // 1. 验证第 1 步文案动态对齐真实地图名“青云山门”（绝不出现“苍梧山门”），且强锁步过滤屏蔽了“原地留守”；
   // 2. 验证玩家顺着唯一解锁动作一路点击（含引动问鼎天劫后等待陪练 AI 260ms 自动过回合），100% 确定性毕业通关，绝不卡死在第 2 步循环；
   // 3. 扫描 UI 模态窗、战报导演与教学控制器源码，拦截任何 `2D6`、`1D6`、`≥`、`≤`、`苍梧山门` 回潮。
-  it('《初入仙门》7 步强锁步引导与地图地名 100% 一致、全流程零死循环通关，且 UI 源码零 2D6>=2 黑话残留', async () => {
+  it('《初入仙门》8 步强锁步跨回合洗牌闭环与地图地名 100% 一致、新买卡牌洗回第 2 回合手牌并零死循环通关，且 UI 源码零 2D6>=2 黑话残留', async () => {
     const tut = new TutorialTransport('prologue');
     let latestEnv = tut.buildInitialEnvelope();
     tut.onSync((env) => {
@@ -313,17 +339,24 @@ describe('v0.3.0 商业化系统：联机防烧绳、快捷传音、试炼残局
     });
 
     const step1 = evaluateTutorialProgress('prologue', latestEnv.view);
+    expect(step1.totalSteps).toBe(8);
     expect(step1.instructionZh).toContain('青云山门');
     expect(step1.instructionZh).not.toContain('苍梧山门');
     expect(latestEnv.view.legalActions).toHaveLength(1);
     expect(latestEnv.view.legalActions[0]).toMatchObject({ type: 'MOVE', targetNodeId: 'O-1' });
 
-    // 模拟零基础新手玩家完全顺着强锁步白名单（每次仅点击 `legalActions[0]` 唯一放行动作）实操推进：
-    // - 当 `priorityPlayerId !== 'human_0'`（第 7 步开启问鼎天劫后轮到陪练木人过回合）时，等待 310ms 让 `TutorialTransport` 内部的 260ms 异步陪练定时器自然走完；
-    // - 循环上限 `guard < 25` 严格约束整套 7 步序章必须在 25 次点击/等待内确定性抵达 `GAME_OVER`，一旦重现旧版“第 2 步无限打牌死循环”立即超时标红失败！
+    // 模拟零基础新手顺着强锁步唯一放行动作推进，并断言在第 2 回合走棋期亲眼见证第 1 回合买进弃牌堆的《五气朝元功》洗回手牌！
+    let sawRound2ReshuffledWuqi = false;
     let guard = 0;
-    while (latestEnv.view.phase !== 'GAME_OVER' && guard < 25) {
+    while (latestEnv.view.phase !== 'GAME_OVER' && guard < 34) {
       guard += 1;
+      if (
+        latestEnv.view.round === 2 &&
+        latestEnv.view.phase === 'TURN_MOVE' &&
+        (latestEnv.view.players[0].hand ?? []).some((c) => c.cardId === 'out_wuqi')
+      ) {
+        sawRound2ReshuffledWuqi = true;
+      }
       if (latestEnv.view.priorityPlayerId !== 'human_0') {
         await new Promise((r) => setTimeout(r, 310));
         continue;
@@ -333,6 +366,7 @@ describe('v0.3.0 商业化系统：联机防烧绳、快捷传音、试炼残局
     }
     tut.disconnect();
 
+    expect(sawRound2ReshuffledWuqi).toBe(true);
     const finalPrompt = evaluateTutorialProgress('prologue', latestEnv.view);
     expect(finalPrompt.cleared).toBe(true);
     expect(latestEnv.view.winnerId).toBe('human_0');
@@ -719,5 +753,203 @@ describe('v0.3.0 商业化系统：联机防烧绳、快捷传音、试炼残局
         ).toBeGreaterThanOrEqual(0.15);
       }
     }
+  });
+
+  // v0.3.8 专项回归测试集（覆盖引擎接缝、持久化隔离、成就严密性与双语命名消歧五大契约）：
+  // - 接缝 1（阵符修温和补强）：验证 `sig_zhen`（《卜算天机》）打出后立即产出 `+2 灵力`（原为 +1）并正确压入 `DISCARD_HAND` 过牌抉择；
+  // - 接缝 2（移动步数与跨回合路线规划器）：验证 `computePlayerMoveBreakdown` 汇总心法/元婴/飞行法宝步数，`computeNextMarketBoatEta` 推演宝船顺时针抵港回合，
+  //   以及 `analyzeBoardRouteForPlayer` 在内圈宗门起点严格遵守“出山门固定占 1 回合”铁律并精准识别目标格周边的 1 格挑战威胁与 2~3 格夺宝威胁；
+  // - 接缝 3（双模式存档槽物理隔离）：验证单机秘境（`'solo'`）与排位天梯 AI 补位局（`'ranked'`）各自独立读写与清理，启动天梯绝不覆盖未打完的单机存档；
+  // - 接缝 4（「身外无物」成就防误判）：验证献祭光法宝或捏碎《东皇残钟》导致结算时 `treasures.length === 0` 但 `passedNakedTribulation === false` 时绝不误发成就；
+  // - 接缝 5（「流派心法」消歧）：验证三大顶层卡牌分类保持 `功法 / 法宝 / 妖兽` 不变，同时右下职业被动体系在双语词包中已全面切换为 `流派心法 / Heart Art`。
+  it('v0.3.8 跨回合路线导航、卜算天机 +2 灵力、单机/天梯双存档槽隔离、裸渡防误解锁与流派心法消歧全部达标', async () => {
+    // 1. 阵符修本命功法《卜算天机》(sig_zhen) 产出 +2 灵力并抽 1 弃 1（对齐其余五脉本命卡首轮 2 点有效价值基准）
+    let zhenState = createGame({
+      matchId: 'zhen_buff_v038',
+      seed: 202608,
+      seats: [
+        { id: 'p1', name: '天机子', lineageId: 'zhen' },
+        { id: 'p2', name: '韩立', lineageId: 'dan', isBot: true },
+      ],
+    });
+    const p1 = zhenState.players[0];
+    zhenState.phase = 'TURN_ACTION';
+    p1.qi = 0;
+    p1.hand = [
+      { instanceId: 'sig_zhen_test', cardId: 'sig_zhen' },
+      { instanceId: 'tuna_keep', cardId: 'starter_tuna' },
+    ];
+    p1.deck = [{ instanceId: 'tuna_draw', cardId: 'starter_tuna' }];
+    zhenState = applyAction(zhenState, {
+      type: 'PLAY_CARD',
+      playerId: 'p1',
+      instanceId: 'sig_zhen_test',
+    }).nextState;
+    expect(zhenState.players[0].qi).toBe(2);
+    expect(zhenState.pendingChoices[0]?.kind).toBe('DISCARD_HAND');
+
+    // 2. 步数拆解、拍卖宝船到港倒计时与跨回合 BFS 路线规划（含山门固定 1 步铁律 + 邻近抢牌预警）：
+    //    - 构造样本：玩家身处内圈 `I-1 太虚剑坪`、心法 Lv2（基础 2 步）且穿戴《神行纸鹤》（+1 步） -> 外圈移动上限 `maxOuterMove = 3`；
+    //    - 验证跨环约束：尽管外圈能走 3 步，从 `I-1` 跨出山门 `O-1` 仍严格消耗整整第 1 回合，第 2 回合才能从 `O-1` 走 2 步抵 `O-3 东海云市`（`estimatedTurns === 2`）；
+    //    - 验证宝船航期：宝船当前位于 `O-12 南疆鬼市`，每回合末顺时针走 1 格（`O-12 -> O-1 -> O-2 -> O-3`），故距 `O-3` 精确剩余 `3` 个玩家回合，距 `O-8` 剩余 `8` 个玩家回合。
+    const routeState = createGame({
+      matchId: 'route_plan_v038',
+      seed: 31415,
+      seats: [
+        { id: 'p1', name: '问路散修', lineageId: 'dan' },
+        { id: 'p2', name: '血影魔尊', lineageId: 'mo', isBot: true },
+      ],
+    });
+    // 丹修升至 Lv2（心法基础 2 步）+ 穿戴神行纸鹤（+1 步） -> 外圈最多走 3 步，但身处 I-1 出青云山门 O-1 仍固定占 1 回合！
+    routeState.players[0].nodeId = 'I-1';
+    routeState.players[0].lineageLevel = 2;
+    routeState.players[0].treasures = [
+      { instanceId: 'crane_1', cardId: 'in_zhihe', usedThisTurn: false, revealed: true },
+    ];
+    routeState.players[1].nodeId = 'O-4';
+    routeState.auctionTokenNodeId = 'O-12';
+    const routeView = projectPlayerView(routeState, 'p1', 1);
+
+    const mv = computePlayerMoveBreakdown(routeView.players[0]);
+    expect(mv.maxOuterMove).toBe(3);
+    expect(mv.inInner).toBe(true);
+
+    const eta = computeNextMarketBoatEta('O-12');
+    expect(eta.nextMarketNodeId).toBe('O-3');
+    expect(eta.turnsUntilNextMarket).toBe(3);
+    expect(eta.turnsByMarketId['O-8']).toBe(8);
+
+    // 从 I-1 前往 O-3 东海云市：第 1 回合只能走 1 步出 O-1，第 2 回合凭 3 步移动力直接走 2 步停在 O-3（共 2 回合）；且 O-4 的对手距 O-3 仅 1 格，同时命中挑战圈与夺宝圈！
+    const toMarket = analyzeBoardRouteForPlayer(routeView, 'O-3');
+    expect(toMarket.estimatedTurns).toBe(2);
+    expect(toMarket.routeNodeIds).toEqual(['I-1', 'O-1', 'O-3']);
+    expect(toMarket.firstStepNodeId).toBe('O-1');
+    expect(toMarket.nearbyDuelRivalIds).toEqual(['p2']);
+    expect(toMarket.nearbySnatchRivalIds).toEqual(['p2']);
+
+    // 3. 单机秘境 ('solo') 与天梯补位 ('ranked') 双自动存档槽物理隔离、互不覆盖：
+    //    - 在 Node 测试环境下挂载内存态 `window.localStorage` 替身（属于系统外部存储边界），验证：
+    //      a) 先存 `'solo'` 再存 `'ranked'`，两份快照分别落入 `xianxia_dbg_autosave_v1` 与 `xianxia_dbg_ranked_autosave_v1`；
+    //      b) 天梯完赛调用 `clearSinglePlayerSnapshot('ranked')` 后，天梯槽清空为 `null`，而单机槽的 `solo_slot_match` 完好无损！
+    const fakeStore = new Map<string, string>();
+    const prevWin = (globalThis as unknown as { window?: unknown }).window;
+    (globalThis as unknown as { window: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => fakeStore.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          fakeStore.set(k, v);
+        },
+        removeItem: (k: string) => {
+          fakeStore.delete(k);
+        },
+      },
+    };
+    try {
+      const soloGame = createGame({
+        matchId: 'solo_slot_match',
+        seed: 101,
+        seats: [
+          { id: 'human_0', name: '散修', lineageId: 'jian' },
+          { id: 'ai_1', name: '韩立', lineageId: 'dan', isBot: true },
+        ],
+      });
+      const rankedGame = createGame({
+        matchId: 'ranked_slot_match',
+        seed: 202,
+        seats: [
+          { id: 'human_0', name: '散修', lineageId: 'ti' },
+          { id: 'ai_1', name: '厉飞雨', lineageId: 'mo', isBot: true },
+        ],
+      });
+      await persistSinglePlayerSnapshot({
+        schemaVersion: 1,
+        savedAt: '2026-12-18T10:00:00.000Z',
+        humanPlayerId: 'human_0',
+        stateVersion: 3,
+        fullState: soloGame,
+        matchMeta: { mode: 'solo', seed: 101, difficulty: 'normal', tribulationTier: 0 },
+      });
+      await persistSinglePlayerSnapshot({
+        schemaVersion: 1,
+        savedAt: '2026-12-18T10:05:00.000Z',
+        humanPlayerId: 'human_0',
+        stateVersion: 7,
+        fullState: rankedGame,
+        matchMeta: { mode: 'ranked', seed: 202, difficulty: 'hard', tribulationTier: 0 },
+      });
+
+      const loadedSolo = await loadSinglePlayerSnapshot('solo');
+      const loadedRanked = await loadSinglePlayerSnapshot('ranked');
+      expect(loadedSolo?.fullState.matchId).toBe('solo_slot_match');
+      expect(loadedRanked?.fullState.matchId).toBe('ranked_slot_match');
+
+      await clearSinglePlayerSnapshot('ranked');
+      expect(await loadSinglePlayerSnapshot('ranked')).toBeNull();
+      expect((await loadSinglePlayerSnapshot('solo'))?.fullState.matchId).toBe('solo_slot_match');
+    } finally {
+      if (prevWin === undefined) {
+        delete (globalThis as unknown as { window?: unknown }).window;
+      } else {
+        (globalThis as unknown as { window?: unknown }).window = prevWin;
+      }
+    }
+
+    // 4. 「身外无物」(ACH_NAKED_TRIBULATION) 防误解锁：
+    //    - 业务契约：唯有渡劫结算全程既未放逐《东皇残钟》、也未献祭任何法宝、且场上原本就 0 法宝（`passedNakedTribulation === true`）才算真正的裸装渡劫；
+    //    - 反例样本：场上原本穿了 1 件法宝但在天劫弹窗里献祭自毁换 +2 点数，结算瞬间 `treasures` 虽然也是空数组 `[]`，但 `passedNakedTribulation` 为 `false`，必须拦截！
+    saveProfile(createDefaultProfile('裸渡核验尊者'));
+    const endGame = createGame({
+      matchId: 'false_naked_match',
+      seed: 555,
+      seats: [
+        { id: 'human_0', name: '裸渡核验尊者', lineageId: 'ti' },
+        { id: 'ai_1', name: '韩立', lineageId: 'dan', isBot: true },
+      ],
+    });
+    endGame.phase = 'GAME_OVER';
+    endGame.winnerId = 'human_0';
+    endGame.victoryReason = 'nascent_soul_ascension';
+    endGame.players[0].realmIndex = 20;
+    endGame.players[0].treasures = [];
+    const falseNakedRes = settleFinishedMatchToProfile({
+      view: projectPlayerView(endGame, 'human_0', 9),
+      mode: 'solo',
+      seed: 555,
+      difficulty: 'normal',
+      tribulationTier: 0,
+      matchSnatchWins: 0,
+      usedEscapeTokenSuccess: false,
+      passedNakedTribulation: false,
+    });
+    expect(falseNakedRes.newlyUnlockedAchievementIds).not.toContain('ACH_NAKED_TRIBULATION');
+
+    endGame.matchId = 'true_naked_match';
+    const trueNakedRes = settleFinishedMatchToProfile({
+      view: projectPlayerView(endGame, 'human_0', 10),
+      mode: 'solo',
+      seed: 556,
+      difficulty: 'normal',
+      tribulationTier: 0,
+      matchSnatchWins: 0,
+      usedEscapeTokenSuccess: false,
+      passedNakedTribulation: true,
+    });
+    expect(trueNakedRes.newlyUnlockedAchievementIds).toContain('ACH_NAKED_TRIBULATION');
+
+    // 5. 「流派心法」消歧（卡牌顶层分类保持功法/法宝/妖兽，右下被动材料称流派心法）与联机大厅零开发者命令行提示
+    const zh = getBundle('zh-CN');
+    expect(zh.cards.in_yinqi.typeLabel).toBe('功法');
+    expect(zh.keywords.trophy).toContain('流派心法');
+    expect(zh.cards.mon_shanzhu.desc).toContain('流派心法材料');
+
+    const lobbySrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/ui/screens/LobbyBrowser.tsx'),
+      'utf8',
+    );
+    const lobbyNonComment = lobbySrc
+      .split(/\r?\n/)
+      .filter((line) => !/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(line))
+      .join('\n');
+    expect(lobbyNonComment).not.toContain('npm run dev:relay');
   });
 });

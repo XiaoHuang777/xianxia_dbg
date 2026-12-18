@@ -596,6 +596,41 @@ export class PixiStarBoard {
         nodeWrap.addChild(encOrb, encLabel);
       }
 
+      // 走棋阶段可达落点步数角标（锚定圆盘正下缘 `(0, radius + 1)`，与左上棋子、右上灵草、右下奇遇四象分区零重叠）：
+      // 无需鼠标逐个试探，一眼看清全盘哪些格子是 0 步原地闭关、哪些是 1 步可达、哪些是 2~3 步远途可达！
+      if (clickable?.action.type === 'MOVE') {
+        const steps = Math.max(0, (clickable.path?.length ?? 2) - 1);
+        const stepText =
+          steps === 0
+            ? isEn
+              ? 'Stay'
+              : '闭关'
+            : isEn
+              ? `${steps}st`
+              : `${steps}步`;
+        const stepW = (isEn ? 32 : 31) * metrics.zoom;
+        const stepH = 15.5 * metrics.zoom;
+        const stepY = radius + 1 * metrics.zoom;
+        const stepBg = new Graphics();
+        stepBg
+          .roundRect(-stepW / 2, stepY - stepH / 2, stepW, stepH, stepH / 2)
+          .fill({ color: steps === 0 ? 0x065f46 : 0xb45309, alpha: 0.96 });
+        stepBg
+          .roundRect(-stepW / 2, stepY - stepH / 2, stepW, stepH, stepH / 2)
+          .stroke({ width: 1.5, color: 0xfef08a });
+        const stepLbl = new Text({
+          text: stepText,
+          style: {
+            fontSize: Math.max(9.2, metrics.orbFontSize * 0.88),
+            fontWeight: 'bold',
+            fill: 0xfffbeb,
+          },
+        });
+        stepLbl.anchor.set(0.5);
+        stepLbl.position.set(0, stepY);
+        nodeWrap.addChild(stepBg, stepLbl);
+      }
+
       // 所有节点均支持悬停触发侧边高清地理详情检视；可落子节点额外放大并绘出行进路径金线。
       // PixiJS v8 事件系统调用契约（对比旧版 interactive = true）：
       // - v8 统一使用 `eventMode = 'static'` 声明不随每帧物理移动的静态命中容器，避免每帧全树包围盒重算；
@@ -713,7 +748,7 @@ export class PixiStarBoard {
       .roundRect(-halfBw, -halfBh, metrics.boatWidth, metrics.boatHeight, 6 * metrics.zoom)
       .stroke({ width: 2, color: 0xfbbf24 });
     const boatLabel = new Text({
-      text: bundle.ui.boatLabel ?? '拍卖宝船',
+      text: `${bundle.ui.boatLabel ?? '拍卖宝船'}↻`,
       style: { fontSize: metrics.boatFontSize, fontWeight: 'bold', fill: 0xfef3c7 },
     });
     boatLabel.anchor.set(0.5);

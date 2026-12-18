@@ -49,6 +49,7 @@ import React from 'react';
 import { resolveLineageAvatarUrl } from '../../data/asset-resolver';
 import { getBundle } from '../../data/i18n';
 import { COSMETIC_AVATAR_FRAMES, getProfileSync } from '../../data/profile-store';
+import { computePlayerMoveBreakdown } from '../../engine';
 import {
   formatTokenShortName,
   hexToCss,
@@ -149,6 +150,18 @@ export const BoardSideSeats: React.FC<BoardSideSeatsProps> = ({
           p.lineageLevel === 3
             ? `${linText?.name}·${p.lineageBranch === 'B' ? linText?.lv3BName : linText?.lv3AName}`
             : `${linText?.name} Lv${p.lineageLevel}`;
+        // 实时拆解该席位修士的外圈最大步数来源（流派心法基础步数 + 元婴境起永久 +1 步 + 在场飞行法宝加成）：
+        // - 既让本人一眼看清“我每次外圈能走几步、为什么进出山门只能走 1 步”；
+        // - 也让全桌在多人对抗时无需背诵对手流派等级表，直接看对手名牌上的 `👣X步` 就能预判其下回合追击半径或夺宝覆盖圈；
+        // - 数据样例：丹修 Lv2（心法 2 步）+ 元婴前期（+1 步）+ 穿戴神行纸鹤（+1 步）-> 显示 `👣4步` 且悬停展开三项分项拆解。
+        const mvInfo = computePlayerMoveBreakdown(p);
+        const moveTooltip = isEn
+          ? `Outer Move: 1~${mvInfo.maxOuterMove} step(s) (Heart Art ${mvInfo.lineageMove}${
+              mvInfo.realmBonus > 0 ? ` + Realm ${mvInfo.realmBonus}` : ''
+            }${mvInfo.treasureBonus > 0 ? ` + Relic ${mvInfo.treasureBonus}` : ''}; entering/exiting Sects is fixed to 1 step)`
+          : `外圈每次可走 1~${mvInfo.maxOuterMove} 步（心法${mvInfo.lineageMove}${
+              mvInfo.realmBonus > 0 ? `+元婴境${mvInfo.realmBonus}` : ''
+            }${mvInfo.treasureBonus > 0 ? `+飞行法宝${mvInfo.treasureBonus}` : ''}；进出宗门山门固定 1 步）`;
 
         return (
           <div
@@ -333,8 +346,30 @@ export const BoardSideSeats: React.FC<BoardSideSeatsProps> = ({
                 </span>
                 <strong style={{ color: '#facc15', whiteSpace: 'nowrap', flexShrink: 0 }}>{rName}</strong>
               </div>
-              <div style={{ color: '#cbd5e1', fontSize: '0.9em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                📍 {nodeName}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 4,
+                  color: '#cbd5e1',
+                  fontSize: '0.9em',
+                }}
+              >
+                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  📍 {nodeName}
+                </span>
+                <span
+                  title={moveTooltip}
+                  style={{
+                    color: '#bae6fd',
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                  }}
+                >
+                  👣 {isEn ? `${mvInfo.maxOuterMove}Mv` : `${mvInfo.maxOuterMove}步`}
+                </span>
               </div>
             </div>
 

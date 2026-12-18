@@ -358,7 +358,7 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
     // 将五维战力结构格式化为单行算式（样例：`"功法 4 ｜ 境界 +4 ｜ 双骰 +8 ｜ 法宝常驻 +3 ｜ 特性 +1"`），零值修饰项自动省略防干扰
     const formatBreakdownLine = (b: ReturnType<typeof computeCombatPowerBreakdown>): string => {
       const parts = [
-        `${isEn ? 'Art' : '功法'} ${b.lineageBase}`,
+        `${isEn ? 'Heart Art' : '心法'} ${b.lineageBase}`,
         `${isEn ? 'Realm' : '境界'} +${b.realmBonus}`,
         `${isEn ? 'Dice' : '两颗骰子'} +${b.diceSum}`,
         `${isEn ? 'Relics' : '法宝常驻'} +${b.treasurePassive}`,

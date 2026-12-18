@@ -64,6 +64,17 @@
 // - 凡悬停外圈妖兽卡（`cfg.monster` 非空）或卡面提及战利品材料，统一自动挂载 `bundle.keywords.trophy` 词典，
 //   并在正文下方渲染琥珀金高亮用途框（彻底移除混杂的英文 `EXP`，直白点明“打败后自动存进右下角【职业功法】栏用于升级与转职”）；
 // - 法宝顶层分类统一合并为 `🔮 法宝`（`Treasure`），不再让玩家在顶层分类上纠结“循环法宝 vs 消耗秘宝”，仅在卡底用一句话说明主动用掉后回弃牌堆还是本局销毁。
+// v0.3.8 零桌游基础牌袋循环图解（`kind='pile'`）、跨回合长线走位路线导航（`kind='node'`）与「流派心法」消歧升级说明：
+// 1. 新增第五类检视目标 `kind='pile'`（悬停左下抽牌堆 / 弃牌堆 / 已删牌按钮零点击触发）：
+//    - 实时核算个人循环牌袋总容量 `cycleTotal = deckCount + handCount + discardCount`，绘出 `抽牌堆 ➔ 手牌 ➔ 弃牌堆 ↺ 摸空重洗` 三步循环框；
+//    - 当 `deckCount === 0 && discardCount > 0` 时高亮提示“下次摸牌立刻把弃牌堆洗回来”，彻底消除新手对买牌去向与弃牌是否消失的困惑；
+// 2. 星宿节点检视 `kind='node'` 升级为全景跨回合导航仪（消费 `buildNodeInspectTarget` 注入的引擎同源 BFS 分析结果）：
+//    - 路程与走法框：显示 `estimatedTurns`（按当前 `maxOuterMove` 与“进出宗门山门固定 1 步”法则算出的最少抵达回合数）及 `routeNodeIds` 中文站点链（样例：`太虚剑坪 → 青云山门 → 东海云市`）；
+//    - 步数来源透明化：直接拆解展示 `外圈每次可走 1~M 步（心法A + 元婴境B + 飞行法宝C；进出宗门固定 1 步）`；
+//    - 四大地形战略要点与禁忌：点明待在内圈宗门虽绝对安全、入山免费补遁令，但【无法参加外圈坊市拍卖与引动终极天劫】；坊市格直接打印 `⛵宝船再过 K 个玩家回合开到这里开拍` 与东道主 `-1 灵石` 特权；历练格强调必须【最终停在格上】才采草/触发奇遇；
+//    - 周边对抗态势：分列该格 `1 格挑战圈` 与 `2~3 格买牌抢夺圈` 内的存活对手姓名，无人时绿字确认“在此买外圈好牌不怕被抢”；
+// 3. 「流派心法」术语消歧：
+//    - 卡牌顶层维持 `📜 功法 / 🔮 法宝 / 👹 妖兽` 不变，而妖兽掉落与右下角职业升级统一改称【流派心法 / 心法材料 / 心法经验】，杜绝将升级职业被动误解为升级手牌功法。
 import React from 'react';
 import {
   formatCardActionCostSymbol,
@@ -192,6 +203,7 @@ export const CardInspectOverlay: React.FC = () => {
     }
     if (
       (Boolean(cfg.monster) ||
+        text.desc.includes('心法材料') ||
         text.desc.includes('功法材料') ||
         text.desc.includes('战利品') ||
         lowerDesc.includes('trophy')) &&
@@ -286,7 +298,7 @@ export const CardInspectOverlay: React.FC = () => {
           {text.desc}
         </div>
 
-        {/* 妖兽战利品（职业功法升级材料）与法宝主动效果品性大白话补充说明框 */}
+        {/* 妖兽战利品（流派心法升级材料）与法宝主动效果品性大白话补充说明框 */}
         {cfg.monster && (
           <div
             style={{
@@ -300,18 +312,18 @@ export const CardInspectOverlay: React.FC = () => {
             }}
           >
             <div>
-              🏆 {isEn ? 'Class Art Upgrade Trophy: ' : '职业功法升级战利品：'}
+              🏆 {isEn ? 'Heart Art Upgrade Trophy: ' : '流派心法升级材料：'}
               <strong style={{ color: '#fde047' }}>
                 {isEn
-                  ? `+${cfg.monster.trophyExp} Art Exp`
-                  : `+${cfg.monster.trophyExp}点功法经验`}
+                  ? `+${cfg.monster.trophyExp} Heart Art Exp`
+                  : `+${cfg.monster.trophyExp}点心法经验`}
               </strong>{' '}
               + [{cfg.monster.trophyMaterials.map((m) => bundle.materials[m]).join(' / ')}]
             </div>
             <div style={{ fontSize: '0.88em', color: '#fde68a', marginTop: 2 }}>
               {isEn
-                ? 'Stored automatically in your bottom-right Class Art bar to upgrade your Class Art to Lv2 & Lv3!'
-                : '用途：打败后自动存进右下角【职业功法】栏，凑够经验与对应材料就能给功法升级或转职！'}
+                ? 'Stored automatically in your bottom-right Heart Art bar to upgrade your Heart Art to Lv2 & Lv3!'
+                : '用途：打败后自动存进右下角【流派心法】栏，凑够心法经验与对应材料就能给心法升级或转职！'}
             </div>
           </div>
         )}
@@ -349,70 +361,280 @@ export const CardInspectOverlay: React.FC = () => {
     );
   }
 
-  // 模式 2：悬停星图罗盘节点，展示完整地形机制、动态灵草/奇遇刷新状态与双向山门补令说明
+  // 模式 1.5：悬停左下三枚牌堆按钮，零门槛可视化讲清「抽牌堆 ➔ 手牌 ➔ 弃牌堆 ↺ 摸空重洗」循环与删牌瘦身原理：
+  // - 痛点根因（Why）：零卡牌桌游背景的玩家常把“弃牌堆”当成永久作废区，或疑惑刚从商店买的新卡为何没直接进手牌；
+  // - 循环分母契约（数据样例）：`cycleTotal = deckCount + handCount + discardCount`（如待摸 3 + 手牌 5 + 弃牌 2 -> `共 10 张牌在袋中循环`），
+  //   已穿在身上的常驻法宝（`equippedCount`）与永久移除区（`banishedCount`）不参与洗牌分母，故删掉 1 点初始小牌会缩小分母、提高每轮摸到大招的概率；
+  // - 即将重洗提示：当 `deckCount === 0 && discardCount > 0` 时显式预告“下次摸牌立刻把弃牌堆洗回来”，消除“牌摸空会不会输”的焦虑。
+  if (target.kind === 'pile') {
+    const cycleTotal = target.deckCount + target.handCount + target.discardCount;
+    const isDeck = target.pileType === 'deck';
+    const isDiscard = target.pileType === 'discard';
+    const headerZh = isDeck
+      ? `📥 抽牌堆（还有 ${target.deckCount} 张待摸）`
+      : isDiscard
+        ? `♻️ 弃牌堆（暂存 ${target.discardCount} 张打完/新买的牌）`
+        : `🔥 已删牌（本局已永久移除 ${target.banishedCount} 张）`;
+    const headerEn = isDeck
+      ? `📥 Draw Pile (${target.deckCount} waiting to draw)`
+      : isDiscard
+        ? `♻️ Discard Pile (${target.discardCount} played / newly bought)`
+        : `🔥 Removed Pile (${target.banishedCount} permanently removed)`;
+
+    return (
+      <div className="xx-inspect-overlay" style={{ borderColor: '#facc15' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: '1.18em', fontWeight: 800, color: '#fffbeb' }}>
+            {isEn ? headerEn : headerZh}
+          </span>
+          <span className="xx-tag" style={{ background: 'rgba(250,204,21,0.2)', color: '#fef08a' }}>
+            {isEn ? 'Click to View' : '点击可翻看'}
+          </span>
+        </div>
+
+        {/* 零桌游基础一眼秒懂的三步循环流程图解框 */}
+        <div
+          style={{
+            background: 'rgba(10, 24, 34, 0.78)',
+            border: '1px solid rgba(250, 204, 21, 0.42)',
+            borderRadius: 8,
+            padding: '8px 10px',
+            fontSize: '0.92em',
+            lineHeight: 1.5,
+            color: '#fef3c7',
+          }}
+        >
+          <div style={{ fontWeight: 800, color: '#fde047', marginBottom: 3 }}>
+            {isEn
+              ? '🔄 How Your Card Bag Loops (Never Runs Out!):'
+              : '🔄 你的牌是怎么循环的？（永远不会没牌摸！）'}
+          </div>
+          <div>
+            {isEn
+              ? `📥 Draw Pile (${target.deckCount}) ➔ 🤚 Hand (${target.handCount}, Free Play) ➔ ♻️ Discard (${target.discardCount})`
+              : `📥 抽牌堆(${target.deckCount}) ➔ 🤚 手牌(${target.handCount}·免费打) ➔ ♻️ 弃牌堆(${target.discardCount})`}
+          </div>
+          <div style={{ color: '#a7f3d0', marginTop: 3 }}>
+            {isEn
+              ? '✨ Whenever Draw Pile hits 0, your Discard Pile (including newly bought Shop cards!) shuffles back into a fresh Draw Pile automatically!'
+              : '✨ 只要【抽牌堆】摸完，【弃牌堆】里打过的牌和刚从商店买来的新牌就会自动洗匀变回抽牌堆，整局反复免费用！'}
+          </div>
+        </div>
+
+        <div style={{ fontSize: '0.94em', lineHeight: 1.48, color: '#e2e8f0' }}>
+          {isDeck
+            ? isEn
+              ? `Every turn you draw 5 cards from here. Currently ${cycleTotal} cards cycle in your bag${target.equippedCount > 0 ? ` (+${target.equippedCount} equipped Relics on board)` : ''}.`
+              : `每回合自动从这里摸 5 张牌上手（你当前共有 ${cycleTotal} 张牌在袋中循环${target.equippedCount > 0 ? `，另有 ${target.equippedCount} 件法宝穿在身上` : ''}）。${
+                  target.deckCount === 0 && target.discardCount > 0
+                    ? '⚡ 现在已剩 0 张，下次摸牌立刻把弃牌堆洗回来！'
+                    : ''
+                }`
+            : isDiscard
+              ? isEn
+                ? 'Cards you play, unplayed cards at turn end, and cards bought from the Shop rest here temporarily — NOT lost! They shuffle back into your hand soon.'
+                : '你打出去的牌、回合末没打的牌，以及刚从商店买来的新牌都暂存在这儿——它们没有消失！等左边抽牌堆摸空就会洗回手里。'
+              : isEn
+                ? 'Cards deleted by Cleanse spells or Major Realm level-ups stay here permanently. Deleting weak +1 starter cards makes your bag smaller so you draw big cards every turn!'
+                : '被洗髓功法或升大境界永久扔掉的牌（及一次性仙丹）。把开局只加 1 点的小弱牌扔进这里，循环牌袋变精简，每把都能摸到强力大牌！'}
+        </div>
+      </div>
+    );
+  }
+
+  // 模式 2：悬停星图罗盘节点，展示完整跨回合路线规划、当前步数约束、特殊地形战略价值、宝船到港倒计时与抢牌预警：
+  // - 路线数据上游：由 `buildNodeInspectTarget` 调用 `src/engine/rules/map-logic.ts` 的无状态纯函数算出 `route`、`moveBreakdown` 与 `boatEta`；
+  // - 最短路径链展示样例：`routeNodeIds = ['I-1', 'O-1', 'O-3']` -> 渲染为 `青云剑宗 → 青云山门 → 东海云市`（自动遵守山门进出固定限走 1 步铁律）；
+  // - 坊市开拍联动：仅当目标格为 `market`（O-3/O-8/O-12）时从 `boatEta.turnsByMarketId` 读取万宝楼船顺时针航行至此格所需的玩家回合数；
+  // - 周边对抗态势区分：将 `1 格主动挑战圈`（`nearbyDuelRivalIds`）与 `2~3 格买牌杀人夺宝圈`（`nearbySnatchRivalIds`，已剔除休息态与 0 手牌无威胁者）分列预警，
+  //   若两项皆空则给出翠绿“2 格内暂无对手，买外圈好牌不怕被抢”的定心丸提示。
   if (target.kind === 'node') {
     const nodeCfg = db.mapById[target.nodeId];
     const nodeText = bundle.nodes[target.nodeId];
     if (!nodeCfg || !nodeText) return null;
 
+    const route = target.route;
+    const mv = target.moveBreakdown;
+    const namesById = target.playerNamesById ?? {};
+    const marketTurns =
+      nodeCfg.type === 'market' ? target.boatEta?.turnsByMarketId[nodeCfg.id] : undefined;
+    const routeChainText =
+      route && route.routeNodeIds.length >= 2
+        ? route.routeNodeIds.map((nid) => bundle.nodes[nid]?.name ?? nid).join(' → ')
+        : '';
+    const duelNames = (route?.nearbyDuelRivalIds ?? []).map((id) => namesById[id] ?? id);
+    const snatchNames = (route?.nearbySnatchRivalIds ?? []).map((id) => namesById[id] ?? id);
+
     return (
       <div className="xx-inspect-overlay" style={{ borderColor: '#38bdf8' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: '1.22em', fontWeight: 800, color: '#fffbeb' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+          <span style={{ fontSize: '1.2em', fontWeight: 800, color: '#fffbeb' }}>
             {nodeText.name} ({nodeCfg.id})
           </span>
           <span className="xx-tag" style={{ background: 'rgba(56,189,248,0.2)', color: '#7dd3fc' }}>
             {nodeCfg.ring === 'inner'
               ? isEn
-                ? 'Independent Safe Sect'
-                : '独立禁武宗门'
+                ? 'Safe Sect'
+                : '🏯 安全宗门'
               : nodeCfg.type === 'gate'
                 ? isEn
                   ? 'Sect Gate'
-                  : '外圈山门要冲'
+                  : '⛩️ 外圈山门'
                 : nodeCfg.type === 'market'
                   ? isEn
                     ? 'Auction Market'
-                    : '万宝坊市'
+                    : '🏮 拍卖坊市'
                   : isEn
                     ? 'Outer Wilds'
-                    : '外圈大荒险境'}
+                    : '🌲 外圈历练格'}
           </span>
         </div>
-        <div style={{ fontSize: '1.02em', lineHeight: 1.5, color: '#e2e8f0' }}>{nodeText.desc}</div>
-        {nodeCfg.type === 'gate' && (
-          <div style={{ fontSize: '0.92em', color: '#7dd3fc' }}>
-            {isEn
-              ? '⛩️ Sect Gate: Spend 1-step move to enter the paired Inner Sect and refill Escape Token to 1.'
-              : '⛩️ 宗门门户：在此可走 1 步退入对应内圈宗门避战休整，并立即补满 1 枚【宗门遁令】！'}
+
+        {/* 跨回合路程、推荐走法与当前个人移动步数构成框 */}
+        {route && (
+          <div
+            style={{
+              background: 'rgba(10, 28, 38, 0.78)',
+              border: '1px solid rgba(56, 189, 248, 0.42)',
+              borderRadius: 8,
+              padding: '7px 10px',
+              fontSize: '0.91em',
+              lineHeight: 1.46,
+              color: '#e0f2fe',
+            }}
+          >
+            <div style={{ fontWeight: 800, color: '#fde047' }}>
+              🗺️{' '}
+              {route.estimatedTurns === 0
+                ? isEn
+                  ? 'You are currently on this space'
+                  : '你当前正站在这格'
+                : isEn
+                  ? `Reachable in ~${route.estimatedTurns} turn(s)${
+                      route.outerStepDistance !== null ? ` (${route.outerStepDistance} outer spaces away)` : ''
+                    }`
+                  : `按你当前步数约 ${route.estimatedTurns} 回合可停在此格${
+                      route.outerStepDistance !== null ? `（外圈相距 ${route.outerStepDistance} 格）` : ''
+                    }`}
+            </div>
+            {route.estimatedTurns >= 1 && routeChainText && (
+              <div style={{ color: '#bae6fd', marginTop: 2 }}>
+                {isEn ? `Shortest Route: ${routeChainText}` : `最短路线：${routeChainText}`}
+              </div>
+            )}
+            {mv && (
+              <div style={{ color: '#cbd5e1', fontSize: '0.92em', marginTop: 2 }}>
+                👣{' '}
+                {isEn
+                  ? `Your Outer Move: 1~${mv.maxOuterMove} step(s) (Heart Art ${mv.lineageMove}${
+                      mv.realmBonus > 0 ? ` + Realm ${mv.realmBonus}` : ''
+                    }${mv.treasureBonus > 0 ? ` + Relic ${mv.treasureBonus}` : ''}; entering/exiting Sects is always 1 step)`
+                  : `你的外圈步数：每次可走 1~${mv.maxOuterMove} 步（心法${mv.lineageMove}${
+                      mv.realmBonus > 0 ? `+元婴境${mv.realmBonus}` : ''
+                    }${mv.treasureBonus > 0 ? `+飞行法宝${mv.treasureBonus}` : ''}；进出宗门山门固定限走 1 步）`}
+              </div>
+            )}
           </div>
         )}
+
+        <div style={{ fontSize: '0.98em', lineHeight: 1.46, color: '#e2e8f0' }}>{nodeText.desc}</div>
+
+        {/* 四大地形各自的战略特殊点与隐藏禁忌提醒：
+            - 内圈宗门（inner）：强调“最多连待 3 回合”与“宗门内不可参拍、不可开启终极天劫”两条新手最易踩坑的隐藏禁忌；
+            - 外圈山门（gate）：强调“身处外圈享受买大牌/参拍/打怪红利，下回合又能 1 步退回对应宗门免费补遁令”的进退枢纽价值；
+            - 拍卖坊市（market）：结合宝船实时倒计时提示提前卡位省 1 灵石（东道主优惠）且拍得神装直放抽牌堆顶；
+            - 灵草与奇遇：强调常规规则必须“最终停在该格”才能采草或翻奇遇（唯一例外为剑修 Lv3-A 御剑谪仙路过可顺手采草）。 */}
         {nodeCfg.ring === 'inner' && (
-          <div style={{ fontSize: '0.92em', color: '#2dd4bf' }}>
+          <div style={{ fontSize: '0.9em', color: '#5eead4', lineHeight: 1.45 }}>
             {isEn
-              ? '🏯 Inner Sect: May stay 0 steps in place (up to 3 turns); 4 sects do not connect directly.'
-              : '🏯 独立宗门：可在宗门内保持 0 步原地闭关（最多原地待 3 回合），出宗门仅能走 1 步踏入对应山门。'}
+              ? '🏯 Sect Strategy: 100% immune to attacks & Snatch; entering refills 1 Escape Token; stay up to 3 turns. Note: While inside a Sect you CANNOT join Outer Market Auctions or trigger Final Tribulation!'
+              : '🏯 宗门要点：绝对安全禁武、进来免费补满 1 枚保命遁令、可买宗门牌（最多连待 3 回合）。注意：待在宗门里不能参加外圈坊市拍卖，也不能开启终极天劫！'}
+          </div>
+        )}
+        {nodeCfg.type === 'gate' && (
+          <div style={{ fontSize: '0.9em', color: '#7dd3fc', lineHeight: 1.45 }}>
+            {isEn
+              ? '⛩️ Gate Strategy: Counts as Outer Ring (buy big cards, slay Monsters, join Auctions), AND lets you retreat 1 step into the paired safe Sect next turn to refill your Escape Token!'
+              : '⛩️ 山门要点：进可买外圈大牌、打妖兽、参加拍卖，退可在下回合走 1 步回安全宗门避战并免费补满 1 枚【宗门遁令】！'}
+          </div>
+        )}
+        {nodeCfg.type === 'market' && (
+          <div style={{ fontSize: '0.9em', color: '#fbbf24', lineHeight: 1.45 }}>
+            {isEn
+              ? `🏮 Market Strategy: ${
+                  target.hasBoat
+                    ? 'Auction Boat is docked here right now!'
+                    : marketTurns
+                      ? `Auction Boat arrives here in ${marketTurns} player turn(s) to open bidding!`
+                      : 'Opens rare Relic Auction when Boat arrives!'
+                } Standing on any Market gives -1 Stone Host discount, and won Relics go straight on TOP of your Draw Pile!`
+              : `🏮 坊市卡点秘诀：${
+                  target.hasBoat
+                    ? '⛵ 万宝楼船当前正停泊在此！'
+                    : marketTurns
+                      ? `⛵ 拍卖宝船再过 ${marketTurns} 个玩家回合就会开到这里触发神装竞拍！`
+                      : '宝船抵达时开启神装竞拍！'
+                }开拍时站在此格成交少付 1 枚灵石，拍得神装直接放【抽牌堆】最上面下回必摸到！`}
           </div>
         )}
         {target.herbCount > 0 && (
-          <div style={{ fontSize: '0.92em', color: '#34d399' }}>
+          <div style={{ fontSize: '0.9em', color: '#34d399' }}>
             {isEn
-              ? `🌿 Wild Herbs active: ${target.herbCount} (Stop or teleport here to harvest)`
-              : `🌿 本轮刷有野生灵草：${target.herbCount} 株（停留或瞬移至此自动采摘）`}
+              ? `🌿 Wild Herb (${target.herbCount}): Must STOP on this space to harvest (only Sword Immortal picks up while passing)!`
+              : `🌿 刷有野生灵草 ${target.herbCount} 株：必须最终【停在这格】才能采摘（仅剑修转职御剑谪仙路过也能顺手捡）！`}
           </div>
         )}
         {target.hasEncounter && (
-          <div style={{ fontSize: '0.92em', color: '#d8b4fe' }}>
+          <div style={{ fontSize: '0.9em', color: '#d8b4fe' }}>
             {isEn
-              ? '❓ Encounter Mist active: Stopping here on normal Move flips 1 random Encounter!'
-              : '❓ 本轮笼罩奇遇迷雾：常规走位最终停步于此将暗翻触发 1 桩大荒奇遇机缘！'}
+              ? '❓ Encounter Mist: Stopping here on normal Move flips 1 random Encounter (Option A safe / Option B dice roll)!'
+              : '❓ 笼罩奇遇迷雾：常规走棋最终【停在这格】即触发 1 桩奇遇机缘（选项 A 稳拿保底 / 选项 B 掷骰搏大奖）！'}
           </div>
         )}
-        {target.hasBoat && (
-          <div style={{ fontSize: '0.92em', color: '#fbbf24' }}>
+        {target.hasBoat && nodeCfg.type !== 'market' && (
+          <div style={{ fontSize: '0.9em', color: '#fbbf24' }}>
             {isEn
-              ? '⛵ Treasure Boat docked here (3-5-4 irregular Market cycle along outer ring)'
-              : '⛵ 万宝楼船当前停泊于此（每回合末顺时针巡航 1 格，逢 O-3/O-8/O-12 开拍）'}
+              ? `⛵ Auction Boat passing here (sails clockwise 1 space per turn; ${
+                  target.boatEta ? `${target.boatEta.turnsUntilNextMarket} turn(s) to next Market` : ''
+                })`
+              : `⛵ 拍卖宝船当前航行至此（每回合末顺时针走 1 格${
+                  target.boatEta
+                    ? `，再过 ${target.boatEta.turnsUntilNextMarket} 个玩家回合抵【${
+                        bundle.nodes[target.boatEta.nextMarketNodeId]?.name ?? target.boatEta.nextMarketNodeId
+                      }】开拍`
+                    : ''
+                }）`}
+          </div>
+        )}
+
+        {/* 周边驻留修士与 1 格挑战圈 / 2~3 格买牌夺宝圈态势提示 */}
+        {nodeCfg.ring === 'outer' && route && (
+          <div
+            style={{
+              fontSize: '0.88em',
+              lineHeight: 1.42,
+              paddingTop: 5,
+              borderTop: '1px solid rgba(148,163,184,0.24)',
+              color: duelNames.length > 0 || snatchNames.length > 0 ? '#fda4af' : '#86efac',
+            }}
+          >
+            {duelNames.length === 0 && snatchNames.length === 0
+              ? isEn
+                ? '🛡️ Safe Surroundings: No rivals within 2 spaces — safe to buy Outer Shop cards without Snatch risk!'
+                : '🛡️ 周边安全：2 格内暂无对手，停在这里买外圈好牌不怕被抢！'
+              : isEn
+                ? `⚠️ Nearby Rivals:${
+                    duelNames.length > 0 ? ` Duel range (within 1 space): [${duelNames.join(', ')}];` : ''
+                  }${
+                    snatchNames.length > 0 ? ` Snatch range when buying: [${snatchNames.join(', ')}]` : ''
+                  }`
+                : `⚠️ 对抗预警：${
+                    duelNames.length > 0 ? `1格挑战圈内有【${duelNames.join('、')}】；` : ''
+                  }${
+                    snatchNames.length > 0
+                      ? `在此买外圈新牌时【${snatchNames.join('、')}】处于抢牌射程内`
+                      : '买牌抢夺圈内暂无未休息对手'
+                  }`}
           </div>
         )}
       </div>
@@ -507,7 +729,7 @@ export const CardInspectOverlay: React.FC = () => {
         )}
         <div>
           <div style={{ fontSize: '1.2em', fontWeight: 800, color: '#fef3c7' }}>
-            {linText.name} · {isEn ? linText.artName : `《${linText.artName}》`}
+            {linText.name} · {isEn ? `${linText.artName} (Heart Art)` : `流派心法《${linText.artName}》`}
           </div>
           <div style={{ fontSize: '0.88em', color: '#fde68a' }}>
             {linText.tag ? `${linText.tag} · ` : ''}Lv{target.level} {target.branch ? `(${target.branch})` : ''}

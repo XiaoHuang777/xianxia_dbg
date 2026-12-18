@@ -121,7 +121,7 @@ import { ModalRouter } from '../modals/ModalRouter';
 import { PauseMenuModal } from '../modals/PauseMenuModal';
 import { PlayerInspectModal } from '../modals/PlayerInspectModal';
 import type { DisplayPreferences } from '../state/display-prefs';
-import { setInspectedTarget } from '../state/inspect-context';
+import { buildNodeInspectTarget, setInspectedTarget } from '../state/inspect-context';
 
 export interface MatchMetaContext {
   mode: 'solo' | 'ranked' | 'online' | 'tutorial';
@@ -210,9 +210,10 @@ export const GameTable: React.FC<GameTableProps> = ({
   // 终局两段式道果结算汇总数据（含道途经验增量、天梯星级升降与本局新解锁的成就及外观奖励）
   const [settlement, setSettlement] = useState<PostMatchSettlementSummary | null>(null);
 
-  // 单局成就追踪计数器（本局成功杀人夺宝次数、是否成功靠宗门遁令脱身、是否已结算归档防重入）
+  // 单局成就追踪计数器（本局成功杀人夺宝次数、是否成功靠宗门遁令脱身、是否真正零留场零献祭裸装渡劫、是否已结算归档防重入）
   const matchSnatchWinsRef = useRef(0);
   const usedEscapeTokenSuccessRef = useRef(false);
+  const passedNakedTribulationRef = useRef(false);
   const settledMatchIdRef = useRef<string | null>(null);
 
   const latestViewRef = useRef<PlayerView | null>(view);
@@ -254,13 +255,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             setInspectedTarget(null);
             return;
           }
-          setInspectedTarget({
-            kind: 'node',
-            nodeId: hoveredNodeId,
-            herbCount: cur.nodeHerbs[hoveredNodeId] ?? 0,
-            hasEncounter: Boolean(cur.nodeEncounters?.[hoveredNodeId]),
-            hasBoat: cur.auctionTokenNodeId === hoveredNodeId,
-          });
+          setInspectedTarget(buildNodeInspectTarget(cur, hoveredNodeId));
         },
       )
       .then(() => {
@@ -345,6 +340,16 @@ export const GameTable: React.FC<GameTableProps> = ({
           }
           if (ev.type === 'ESCAPE_TOKEN_USED' && ev.playerId === myId && ev.succeeded) {
             usedEscapeTokenSuccessRef.current = true;
+          }
+          if (
+            ev.type === 'TRIBULATION_ROLLED' &&
+            ev.playerId === myId &&
+            ev.succeeded &&
+            !ev.usedDonghuang &&
+            (ev.sacrificedCount ?? 0) === 0 &&
+            (ev.remainingTreasureCount ?? 0) === 0
+          ) {
+            passedNakedTribulationRef.current = true;
           }
 
           if (ev.type === 'ESCAPE_TOKEN_USED' && ev.kind === 'snatch' && ev.succeeded) {
@@ -469,6 +474,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             tribulationTier: curMeta?.tribulationTier ?? 0,
             matchSnatchWins: matchSnatchWinsRef.current,
             usedEscapeTokenSuccess: usedEscapeTokenSuccessRef.current,
+            passedNakedTribulation: passedNakedTribulationRef.current,
           });
           setSettlement(summary);
         }
@@ -591,8 +597,8 @@ export const GameTable: React.FC<GameTableProps> = ({
         setSmartTipToast({
           id: 'coach_turn1',
           text: isZh
-            ? '👆 新手第 1 步（走棋）：点击左边棋盘上发光的金色圆圈（或棋盘上方的金色目的地按钮），走出第一步！'
-            : '👆 First Turn Step 1 (Move): Click a glowing gold circle on the Star Board (or gold button above it) to step!',
+            ? '👆 新手第 1 步（走棋）：点击左边棋盘上标着【1步】的金圈格子走出宗门（鼠标移到棋盘任意格子都能看几回合能到和特殊好处）！'
+            : '👆 First Turn Step 1 (Move): Click a gold circle marked with step count on the Star Board (hover any space to see route & perks)!',
         });
         return;
       }
@@ -612,8 +618,8 @@ export const GameTable: React.FC<GameTableProps> = ({
           setSmartTipToast({
             id: 'coach_turn1',
             text: isZh
-              ? '🛒 新手第 3 步（花点数买牌）：看右上仙市商店！点击可买的新牌就能用灵力买进你的牌库（灵力回合结束会清零哦）。'
-              : '🛒 First Turn Step 3 (Buy a Card): Click any affordable card in the top-right Shop to spend your Qi!',
+              ? '🛒 新手第 3 步（花灵力买牌）：点右上仙市商店可买的牌！买来的新牌先存进左下【弃牌堆(打完/新买)】，等【抽牌堆】摸完就会自动洗回手里反复免费用！'
+              : '🛒 First Turn Step 3 (Buy a Card): Click an affordable Shop card! Bought cards go into your Discard Pile and reshuffle into your hand once Draw Pile hits 0!',
           });
         } else {
           setSmartTipToast({
@@ -685,15 +691,15 @@ export const GameTable: React.FC<GameTableProps> = ({
       return;
     }
 
-    // 情境锦囊 4：生涯首次踏入外圈进入行动阶段，点明“紫色法力专打红框妖兽牌，当场掉金灵石与升级职业功法的战利品”
+    // 情境锦囊 4：生涯首次踏入外圈进入行动阶段，点明“法力专打妖兽牌，当场掉灵石与升级流派心法的材料”
     if (
       db.mapById[self.nodeId]?.ring === 'outer' &&
       view.priorityPlayerId === self.id &&
       view.phase === 'TURN_ACTION' &&
       tryPopupTip(
         'tip_outer_monsters',
-        '💡 外圈打怪指南：右上商店里标着【👹 妖兽】的牌用法力就能打败它，当场拿灵石和升级职业功法的材料！',
-        '💡 Outer Ring Tip: [👹 Monster] cards in the Shop are defeated with Mana for Stones & Class upgrade trophies!',
+        '💡 外圈打怪指南：右上商店里标着【👹 妖兽】的牌用法力就能打败它，当场拿灵石和升级右下【流派心法】的材料！',
+        '💡 Outer Ring Tip: [👹 Monster] cards in the Shop are defeated with Mana for Stones & Heart Art upgrade trophies!',
       )
     ) {
       return;

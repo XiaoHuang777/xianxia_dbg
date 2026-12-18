@@ -32,6 +32,32 @@ export function computeTribulationTargetScore(
   return 9 + (state?.challengeModifiers?.tribulationTargetBonus ?? 0);
 }
 
+/**
+ * 计算终极问鼎天劫掷骰前确定的保底固定加值（流派心法等级 + 未献祭留场法宝渡劫被动 + 不灭武神 +2 + 献祭法宝数 × 2）。
+ * 导出供引擎 `resolveTribulationRoll` 与前端 `TribulationVictoryModal` 100% 同源共用，杜绝两处手写公式脱节。
+ * 数据样例：Lv3-A 不灭武神（3+2=5），留场 1 件玄龟镇海盾（+2），勾选献祭 1 件聚灵蒲团（1×2=2） -> 返回保底加值 `9`。
+ */
+export function computeTribulationFixedBonus(
+  player: Pick<PlayerFullState, 'lineageId' | 'lineageLevel' | 'lineageBranch' | 'treasures'>,
+  sacrificeTreasureIds: ReadonlyArray<string> = [],
+): number {
+  const db = loadGameDatabase();
+  const sacSet = new Set(sacrificeTreasureIds);
+  let passiveBonus = 0;
+  let validSacCount = 0;
+  for (const eq of player.treasures) {
+    if (sacSet.has(eq.instanceId)) {
+      validSacCount += 1;
+    } else {
+      passiveBonus += db.cardById[eq.cardId]?.treasure?.passiveTribulation ?? 0;
+    }
+  }
+  if (player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'A') {
+    passiveBonus += 2;
+  }
+  return player.lineageLevel + passiveBonus + validSacCount * 2;
+}
+
 /** 三大坊市破境仙丹在对应大境瓶颈处配套冲关时的灵草与灵力抵扣规格（支持 21 阶七大境界全覆盖） */
 interface PillDiscountSpec {
   cardId: string;
@@ -318,6 +344,9 @@ export function resolveTribulationRoll(
       dice: [6, 6],
       totalScore: 99,
       succeeded: true,
+      usedDonghuang: true,
+      sacrificedCount: 0,
+      remainingTreasureCount: player.treasures.length,
     });
     events.push({ type: 'GAME_WON', winnerId: player.id, reason: 'nascent_soul_ascension' });
     return { gameEnded: true, playerDied: false };
@@ -350,18 +379,11 @@ export function resolveTribulationRoll(
     });
   }
 
-  // 计算留场未献祭法宝的被动渡劫加值 + 不灭武神（体修 Lv3-A）常驻渡劫加值（+2）
-  // 数值校验：紫府破婴丹若留场不服用提供 +2，玄龟镇海盾留场 +2，东皇残钟留场 +3，宗门护身玉牌留场 +1。
-  let passiveBonus = 0;
-  for (const eq of player.treasures) {
-    passiveBonus += db.cardById[eq.cardId].treasure?.passiveTribulation ?? 0;
-  }
-  if (player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'A') {
-    passiveBonus += 2;
-  }
-
+  // 同源调用 computeTribulationFixedBonus 计算留场法宝渡劫加值 + 不灭武神加成 + 已献祭法宝数 × 2 + 流派心法等级
+  // （此时献祭法宝已从 player.treasures 剥离，传空献祭集合再叠回 sacrificedCount * 2 即严格等价）
+  const fixedWithoutSac = computeTribulationFixedBonus(player, []);
   const dice = rng.roll2D6();
-  const totalScore = dice[0] + dice[1] + player.lineageLevel + passiveBonus + sacrificedCount * 2;
+  const totalScore = dice[0] + dice[1] + fixedWithoutSac + sacrificedCount * 2;
   const targetScore = computeTribulationTargetScore(state);
   const succeeded = totalScore >= targetScore;
 
@@ -372,6 +394,9 @@ export function resolveTribulationRoll(
       dice,
       totalScore,
       succeeded: true,
+      usedDonghuang: false,
+      sacrificedCount,
+      remainingTreasureCount: player.treasures.length,
     });
     state.phase = 'GAME_OVER';
     state.winnerId = player.id;
@@ -398,6 +423,9 @@ export function resolveTribulationRoll(
       dice,
       totalScore: Math.max(totalScore, targetScore),
       succeeded: true,
+      usedDonghuang: true,
+      sacrificedCount,
+      remainingTreasureCount: player.treasures.length,
     });
     state.phase = 'GAME_OVER';
     state.winnerId = player.id;
@@ -412,6 +440,9 @@ export function resolveTribulationRoll(
     dice,
     totalScore,
     succeeded: false,
+    usedDonghuang: false,
+    sacrificedCount,
+    remainingTreasureCount: player.treasures.length,
   });
 
   // 常规渡劫失败惩罚：扣 1 点道基并解除引劫（保留问鼎后期境界，下回合可重攒灵力灵草再次引劫）；

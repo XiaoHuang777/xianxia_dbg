@@ -348,9 +348,34 @@ export function mountStarBoardCanvas2D(
         ctx.font = `bold ${metrics.orbFontSize}px sans-serif`;
         ctx.fillText(isEn ? '?' : '奇', ex, ey);
       }
+
+      if (hit?.action.type === 'MOVE') {
+        const steps = Math.max(0, (hit.path?.length ?? 2) - 1);
+        const stepText =
+          steps === 0
+            ? isEn
+              ? 'Stay'
+              : '闭关'
+            : isEn
+              ? `${steps}st`
+              : `${steps}步`;
+        const stepW = (isEn ? 32 : 31) * metrics.zoom;
+        const stepH = 15.5 * metrics.zoom;
+        const sy = pos.y + r + 1 * metrics.zoom;
+        ctx.beginPath();
+        ctx.roundRect(pos.x - stepW / 2, sy - stepH / 2, stepW, stepH, stepH / 2);
+        ctx.fillStyle = steps === 0 ? '#065f46' : '#b45309';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#fef08a';
+        ctx.stroke();
+        ctx.fillStyle = '#fffbeb';
+        ctx.font = `bold ${Math.max(9.2, metrics.orbFontSize * 0.88)}px sans-serif`;
+        ctx.fillText(stepText, pos.x, sy);
+      }
     }
 
-    // 5. 绘制万宝楼船木牌：外推距离与木牌尺寸随字号倍率同步伸缩，完整容纳 4 字“拍卖宝船”
+    // 5. 绘制万宝楼船木牌：外推距离与木牌尺寸随字号倍率同步伸缩，附顺时针巡航符号 ↻
     const boatNodePos = getPos(view.auctionTokenNodeId);
     const bAng = Math.atan2(boatNodePos.y - CENTER, boatNodePos.x - CENTER);
     const bx = boatNodePos.x + Math.cos(bAng) * metrics.boatRadialOffset;
@@ -370,7 +395,7 @@ export function mountStarBoardCanvas2D(
     ctx.stroke();
     ctx.fillStyle = '#fef3c7';
     ctx.font = `bold ${metrics.boatFontSize}px "Microsoft YaHei", sans-serif`;
-    ctx.fillText(bundle.ui.boatLabel ?? '拍卖宝船', bx, by);
+    ctx.fillText(`${bundle.ui.boatLabel ?? '拍卖宝船'}↻`, bx, by);
 
     // 6. 绘制四席位高辨识度角色头像玉座棋子（带流派卡通头像、底部黑金铭牌与本人专属「★我」皇冠标）：
     const occupantsByNode = new Map<string, string[]>();

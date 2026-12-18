@@ -132,13 +132,23 @@
     5. **表现层内存安全与全双语补齐**：修复 `PixiStarBoard` 重绘时不误毁共享立绘纹理并彻底释放 `Text/Graphics` 显存、交互式法宝献祭勾选清单替代 `2^N` 按钮爆炸、暂收卷轴保留多选草稿态，以及补齐全部弹窗与战报导演的 `en-US` 双语支持。
   - **验收方式**：`90/90` 模块中文注释率 `>= 15%`（`0` JSX 泄漏）；`typecheck` 0 错误；`39/39` 自动化测试全绿；1,000 局蒙特卡洛模拟 `0` 死锁（平均 `20.79` 轮，6 流派胜率 `17.1% ~ 32.2%`）；`npm run build:steam` 重打包 `WendingYuanying.exe` 就绪。
 
+- [x] 任务 21（v0.3.8 二轮审查缺陷清零、流派心法消歧、八步跨回合洗牌序章、零桌游基础牌袋循环图解与跨回合路线规划导航） — 依赖「任务 20」
+  - **涉及路径**：`index.html`、`vite.config.ts`、`package.json`、`electron/{main,preload,steam-bridge}.ts`、`data/core/tutorials.json`、`data/csv/*.csv`、`locales/{zh-CN,en-US}.json`、`src/shared/events.ts`、`src/data/profile-store.ts`、`src/engine/{index,tutorial-controller,rules/{breakthrough,auction,map-logic},effects/starter-sect-effects}.ts`、`src/ai/evaluator.ts`、`src/net/{local-transport,steam-sdr-transport}.ts`、`src/presentation/{director.ts,vfx/card-flight.ts,board/{board-geometry,pixi-board,canvas2d-fallback}.ts}`、`src/ui/{App.tsx,state/inspect-context.tsx,cards/CardInspectOverlay.tsx,hud/{HandFanBar,TopSeatsBar,PhaseSpotlightBanner,turn-advisor,CultivationDock,MarketPanel}.tsx,modals/{DeckPileModal,CleanseDiscardModal,TribulationVictoryModal,RulebookModal,CombatDuelModal,CreditsModal}.tsx,screens/{GameTable,RankedMatchScreen,CompendiumScreen,MainHubScreen,LobbyBrowser}.tsx}`、`tests/{net-multiplayer-migration,v03-commercial-systems}.test.ts`
+  - **功能规格**：
+    1. **二轮全仓审查缺陷清零**：修复 `SteamSdrTransport` 3~4 人局非继承席位在 `latestCheckpoint === null` 时拒收新房主同步包的故障（缓存公开 `latestSeats` 独立推演继承顺位）；修复 `src/ai/evaluator.ts` 三处实战估值盲区（非练气前期 `daoBase === 1` 重伤致死漏判、`COMBAT_REACT` 攻守角色布尔参数传反及同境守方平局稳赢防浪费、空法宝槽有免费武器先穿再发起挑战）；改为由 `vite.config.ts` 构建插件仅在 `vite build` 生产产物注入严格 CSP（解除对 `npm run dev` React HMR 内联脚本的误拦）；将单机秘境（`'solo'`）与天梯 AI 补位局（`'ranked'`）拆分为物理隔离双存档槽并在天梯页提供独立断点续战横幅；收紧 `ACH_NAKED_TRIBULATION`（「身外无物」）仅在未用东皇钟、未献祭法宝且场上 0 法宝时解锁；导出 `computeTribulationFixedBonus` 统一天劫固加计算；心法升级/魔修祭炼按钮明示具体被消耗的战利品；二次确认过回合按钮显示具体保留《卡名》；移除联机离线提示中的开发者命令 `npm run dev:relay`。
+    2. **「流派心法」术语消歧与阵符修温和补强**：保留顶层三大卡牌分类 **`📜 功法`、`🔮 法宝`、`👹 妖兽`** 不变，将右下职业被动升级系统与妖兽掉落全面改称 **`流派心法 / 心法材料 / 心法经验`**（`Heart Art / Heart Art Trophy / Heart Art Exp`）；将阵符修初始本命卡 `sig_zhen`（《卜算天机》）产出由 `+1 灵力` 温和上调为 **`+2 灵力`**（仍抽 1 弃 1）。
+    3. **《初入仙门》升级为 8 步跨回合洗牌闭环**：在第 6 步连破两阶入筑基前期后，新增第 7 步引导点击【结束回合】亲历对手行动、空抽牌堆自动重洗弃牌堆（把刚从商店买进弃牌堆的《五气朝元功》洗入第 2 轮 5 张新摸手牌！）并再走 1 步至 `O-2 百草灵涧`，第 8 步掌门灌顶渡劫飞升。
+    4. **面向零卡牌桌游基础玩家的「循环摸牌袋」自解释引导**：左下三枚牌堆按钮升级为双行白话胶囊（`抽牌堆 · 待摸的牌` / `弃牌堆 · 打完/新买↺` / `已删牌 · 永久移除`，抽空时高亮 `摸空待洗!`），悬停即刻在左下 `2.2×` 浮层展开三步循环流程图解；`DeckPileModal` 升级为三页签自由切换 + 循环总牌数分母公示；仙市买牌副标、洗髓弹窗、删牌飘字与规则书第一章同步加入零术语大白话说明。
+    5. **每次步数拆解、地形红利/禁忌与跨回合长线走位导航**：在 `map-logic.ts` 导出无状态纯函数 `computePlayerMoveBreakdown`、`computeNextMarketBoatEta` 与 `analyzeBoardRouteForPlayer`；两侧角色名牌常驻显示 `👣 X步`（悬停拆解心法+元婴+法宝加成与进出山门固定 1 步铁律）；顶栏宝船常驻显示 `（再 K 回抵 [坊市] 开拍）`，走棋阶段展开步数边界胶囊与带 `步数 + 地形特权 + 场上资源 + 对手预警` 的去处按钮；星盘可达节点渲染底部居中 `闭关 / 1步 / 2步` 药丸角标与宝船 `↻` 顺时针航向；悬停星盘任一星宿在左下 `2.2×` 大卡直显跨回合预计到达回合数、最短路径链、四大地形要点/隐藏禁忌与 1 格挑战/2~3 格夺宝态势预警；`turn-advisor.ts` 新增抢坊市东道主、跨回合追草与 0 遁令靠山门三条长线走位建议。
+  - **验收方式**：`90/90` 模块中文注释率 `>= 15%`（`0` JSX 泄漏）；`typecheck` 0 错误；`42/42` 自动化测试全绿；1,000 局蒙特卡洛模拟 `0` 死锁（平均 `20.59` 轮，6 流派胜率 `17.3% ~ 29.0%`，其中阵符修 `25.8%`）；`npm run build:steam` 重打包 `WendingYuanying.exe`（`v0.3.8`）就绪。
+
 ## 最近一次交接
 
-- **做到哪里**：已完成 **v0.3.7 全仓代码深度体检修复与 7 项围桌沉浸式界面升级（任务 1 ~ 任务 20）**；全工程 **90 个** `.ts`/`.tsx` 文件 100% 满足有效简体中文注释行占比 **`>= 15%`**（受 `tests/v03-commercial-systems.test.ts` 自动化门禁守护）。
+- **做到哪里**：已完成 **v0.3.8 二轮审查缺陷清零、流派心法消歧、八步洗牌序章、零基础牌袋循环与跨回合路线规划导航（任务 1 ~ 任务 21）**；全工程 **90 个** `.ts`/`.tsx` 文件 100% 满足有效简体中文注释行占比 **`>= 15%`**（受 `tests/v03-commercial-systems.test.ts` 自动化门禁守护）。
 - **实测结果**：
   - `npm run typecheck`：0 错误；
   - `npm run export-csv`：`158 + 4 = 162` 张印卡 CSV 零断链更新；
-  - `npm test`：7 个测试套件共 **39 项**自动化测试全部通过（新增引擎防伪造与边界、联机反透视与 SDR 鉴权、AI 保命估值、生涯幂等与对称合并、围桌席位与 7 项 UI 门禁及全仓中文注释率回归测试）；
-  - `npm run simulate`：1,000 局 4 人蒙特卡洛模拟 `0` 死锁，平均完局 `20.79` 轮，6 大流派胜率全部落入健康区间（`17.1% ~ 32.2%`）；
-  - Steam 独立桌面版最新构建（`npm run build:steam`）：`release/win-unpacked/WendingYuanying.exe` 已重打包更新至 `v0.3.7`。
-- **接手动作**：v0.3.7 全部修复与 7 项围桌沉浸式界面升级已完成全量测试、千局模拟、注释门禁及桌面打包验证，并已提交同步至 `origin/main`；后续任务建议开启新会话从 `main` 最新提交接力。
+  - `npm test`：7 个测试套件共 **42 项**自动化测试全部通过（新增 4P SDR 无检查点席位顺位迁移、AI 三大实战估值修复、8 步序章跨回合洗回新买卡、跨回合 BFS 路线与宝船航期、阵符修 `sig_zhen` +2 灵力、单机/天梯双存档槽隔离、「身外无物」防误解锁及全仓中文注释率门禁）；
+  - `npm run simulate`：1,000 局 4 人蒙特卡洛模拟 `0` 死锁，平均完局 `20.59` 轮，6 大流派胜率全部落入健康区间（剑 `29.0%`、丹 `27.8%`、阵 `25.8%`、体 `25.0%`、魔 `25.0%`、器 `17.3%`）；
+  - Steam 独立桌面版最新构建（`npm run build:steam`）：`dist/index.html` 生产期自动注入严格 CSP（源码 `index.html` 保持开发态 HMR 畅通），`release/win-unpacked/WendingYuanying.exe` 已重打包更新至 `v0.3.8`。
+- **接手动作**：v0.3.8 全部修复、零基础牌袋循环引导与长线走位导航已完成全量测试、千局模拟、注释门禁及桌面打包验证，并已提交同步至 `origin/main`；后续任务建议开启新会话从 `main` 最新提交接力。

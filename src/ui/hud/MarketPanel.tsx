@@ -181,8 +181,8 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
         <div>
           <div style={{ fontSize: '0.8em', color: '#cbd5e1', marginBottom: 4 }}>
             {isEn
-              ? `Sect Shop (${view.innerDeckCount}) · 🛒 Qi to buy | Hover any card to inspect`
-              : `宗门商店(余${view.innerDeckCount}) · 🛒灵力买牌 ｜ 悬停看完整牌面`}
+              ? `Sect Shop (${view.innerDeckCount}) · 🛒 Qi buys into Discard (auto-reshuffles into hand!)`
+              : `宗门商店(余${view.innerDeckCount}) · 🛒灵力买牌（新牌先存左下弃牌堆，摸空自动洗回手里）`}
           </div>
           <div className="xx-market-grid">
             {view.innerRow.map((item) => {
@@ -212,8 +212,8 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
         <div>
           <div style={{ fontSize: '0.8em', color: '#cbd5e1', marginBottom: 4 }}>
             {isEn
-              ? `Wilds Shop (${view.outerDeckCount})${inInner ? ' · Exit Sect first' : ' · 🛒 Qi=Buy | ⚔️ Mana=Slay Monster'}`
-              : `外圈商店(余${view.outerDeckCount})${inInner ? ' · 走出山门后可买/打' : ' · 🛒灵力买牌｜⚔️法力打妖兽(悬停看详)'}`}
+              ? `Wilds Shop (${view.outerDeckCount})${inInner ? ' · Exit Sect first' : ' · 🛒 Qi=Buy to Discard | ⚔️ Mana=Slay for Stones & Heart Art Trophy'}`
+              : `外圈商店(余${view.outerDeckCount})${inInner ? ' · 走出山门后可买/打' : ' · 🛒买牌存弃牌堆循环｜⚔️法力打怪掉灵石与心法材料'}`}
           </div>
           <div className="xx-market-grid">
             {view.outerRow.map((item) => {

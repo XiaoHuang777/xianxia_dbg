@@ -265,8 +265,8 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
           >
             💡{' '}
             {isEn
-              ? 'Why remove cards? Deleting weak +1 starter cards (especially from Discard) thins your deck so you draw your strong cards much more often! You can also click "Keep All".'
-              : '为什么要删自己的牌？删掉前期只加 1 点的小牌（优先删【弃牌堆】里的牌最不亏当回合点数），你的牌库就变薄了，以后每回合更容易抽到刚买的强力大牌！不想删也可以点“一张不删”。'}
+              ? 'Why remove your own cards? Think of your cards as a looping draw bag: deleting weak +1 starter cards (especially from Discard!) shrinks the bag so you draw your newly bought strong cards almost every turn! You can also click "Keep All".'
+              : '为什么要删自己的牌？你的所有牌就像一个反复循环的摸牌袋：把开局只加 1 点的小弱牌永久扔掉（优先删【弃牌堆】里的最不亏当回点数），袋子变精简了，以后每回合摸到新买强牌的几率直接翻倍！不想删也可点“一张不删”。'}
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>

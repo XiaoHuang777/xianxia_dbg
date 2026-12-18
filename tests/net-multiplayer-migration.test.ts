@@ -30,7 +30,17 @@
 //     - 场景 2（30s 托管阈值）：`p2` 在 `t = 10_000` 断线 -> `t = 25_000` 检查仍等待真人 -> `t = 41_000` 检查翻转 `aiTakeover = true` 并自动代走完回合；
 //     - 场景 3（顺位房主接管）：原房主崩溃退出 -> `electNextHostPlayerId` 选出顺位真人 -> `RoomController.fromMigration` 承接原 `stateVersion` 与未超时断线计时器无缝续跑；
 //     - 场景 4（AI 理性止损）：满道基非护道期战败面临逃脱抉择 -> `payEscapeScore > burnDonghuangScore`，保护孤品飞升神钟不被浪费在普通小战中；
-//     - 场景 5（SDR 鉴权拒包）：非房主节点伪造 `STATE_SYNC` 或重放过期 `stateVersion` -> 客户端传输层直接静默丢弃，本地状态零污染。
+//     - 场景 5（SDR 鉴权拒包）：非房主节点伪造 `STATE_SYNC` 或重放过期 `stateVersion` -> 客户端传输层直接静默丢弃，本地状态零污染；
+//     - 场景 6（v0.3.8 3~4 人局非继承席位迁移放行）：3 号客机首帧 `checkpoint === undefined`，原房主 `steam_p1` 掉线后：
+//       • 非顺位 4 号客机 `steam_p4` 越位伪造 `stateVersion=2` -> 3 号客机凭 `latestSeats` 算出顺位继承人应为 `steam_p2`，果断拒包；
+//       • 合法继承人 `steam_p2` 接管广播 `stateVersion=2` -> 3 号客机验权通过，切换 `currentHostPeerId = 'steam_p2'` 并投递状态帧；
+//     - 场景 7（v0.3.8 AI 三大实战估值盲区修正）：
+//       • 筑基中期（`realmIndex=4`）仅剩 `daoBase=1` 且 `0 灵石` 战败 -> 重伤同样扣 1 道基致死，故 `prevent_treasure(东皇残钟)` 评分严格高于 `heavy_injury`；
+//       • 同境界 `12:12` 平局（按铁律守方胜）进入守方反应期 -> `pass` 评分严格高于自毁一次性法宝 `treasure(子母追魂雷)`；
+//       • 主阶段空法宝槽且手握免费《子母追魂雷》面朝 1 道基残血邻敌 -> `PLAY_CARD(子母追魂雷)` 评分严格高于裸装急冲 `INITIATE_PVP`。
+// 22. 为什么不在本套件里 Mock `scoreLegalAction` 或 `electNextHostPlayerId`：
+//     - 这两个函数本身是项目内部核心纯逻辑协作者，直接向它们喂入经由 `createGame + projectPlayerView` 产出的真实脱敏玩家视图，
+//       才能在后续卡牌配表或规则字段演进时第一时间捕获攻守身份传反、境界索引偏移或座位字段缺失等跨模块集成回归。
 
 import { describe, expect, it } from 'vitest';
 import { scoreLegalAction } from '../src/ai/evaluator';
@@ -298,6 +308,7 @@ describe('规则 9：联机权威房间防透视、30s 掉线托管重连与房�
       );
       expect(rejectionPkt).toBeDefined();
       host.disconnect();
+    // 清理全局 window 注入桩，防止污染同进程后续测试文件对浏览器/Node 环境的嗅探判断
     } finally {
       if (prevWindow === undefined) {
         delete (globalThis as unknown as { window?: unknown }).window;
@@ -391,5 +402,269 @@ describe('规则 9：联机权威房间防透视、30s 掉线托管重连与房�
     );
     expect(payEscapeScore).toBeGreaterThan(burnDonghuangScore);
     expect(heavyInjuryScore).toBeGreaterThan(burnDonghuangScore);
+  });
+
+  // 回归测试（v0.3.8 缺陷修复 1）：
+  // 为什么必须测 4 人房的第 3/4 号席位：
+  // - 权威房主在每帧 SYNC 中仅向当前第一顺位在线人类客机（2 号位）附带 `checkpoint` 灾备密文，3 号位与 4 号位客机的 `latestCheckpoint` 全程为 `null`；
+  // - 修复前 `SteamSdrTransport` 仅从 `latestCheckpoint` 推导继承顺位，导致 1 号原房主掉线、2 号新房主接管广播后，3/4 号客机因算不出预期继承人而把合法新房主的包当伪造包丢弃；
+  // - 修复后客机缓存每帧公开 `latestSeats`，即使 `latestCheckpoint === null` 也能独立算出 `expectedHeir === 'steam_p2'`，同时继续拒绝非顺位 `steam_p4` 的越位伪造帧！
+  it('4 人联机 SteamSdrTransport 中无 checkpoint 的第 3/4 号席位凭公开 seats 正常接纳顺位新房主同步帧，且继续拦截越位冒充', async () => {
+    let sdrHandler: ((fromPeerId: string, raw: string) => void) | null = null;
+    const prevWindow = (globalThis as unknown as { window?: unknown }).window;
+    // 注入最小沙箱化的 `window.xianxiaBridge` 桩对象：仅截获底层 `onSdrMessage` 回调句柄以模拟 Steam SDR P2P 帧投递，不 Mock 任何项目内部类
+    (globalThis as unknown as { window: unknown }).window = {
+      xianxiaBridge: {
+        isElectron: true,
+        getSteamStatus: async () => ({ available: true, playerName: 'P3', steamId: 'steam_p3' }),
+        saveGame: async () => true,
+        loadGame: async () => null,
+        clearSave: async () => true,
+        unlockAchievement: async () => true,
+        lobbyCreate: async () => ({ lobbyId: 'L4' }),
+        lobbyList: async () => [],
+        lobbyJoin: async () => ({ lobbyId: 'L4', hostSteamId: 'steam_p1' }),
+        lobbyLeave: async () => {},
+        sdrSend: async () => {},
+        onSdrMessage: (cb: (fromPeerId: string, payload: string) => void) => {
+          sdrHandler = cb;
+          return () => {
+            sdrHandler = null;
+          };
+        },
+      },
+    };
+
+    try {
+      const seat3Guest = new SteamSdrTransport('steam_p3', 'steam_p1');
+      const received: StateSyncEnvelope[] = [];
+      seat3Guest.onSync((env) => received.push(env));
+      await seat3Guest.attachToLobby('lobby_4p_mig');
+
+      const seatsInput = [
+        { id: 'steam_p1', name: '一号原房主', lineageId: 'jian' as const },
+        { id: 'steam_p2', name: '二号顺位继承人', lineageId: 'dan' as const },
+        { id: 'steam_p3', name: '三号客机', lineageId: 'mo' as const },
+        { id: 'steam_p4', name: '四号客机', lineageId: 'qi' as const },
+      ];
+      const st = createGame({ matchId: 'lobby_4p_mig', seed: 88, seats: seatsInput });
+      const publicSeats = seatsInput.map((s, idx) => ({
+        seatIndex: idx,
+        playerId: s.id,
+        name: s.name,
+        lineageId: s.lineageId,
+        isBot: false,
+        connected: true,
+        aiTakeover: false,
+      }));
+
+      // 1. 原房主下发首帧：三号客机按最小权限原则未收到 checkpoint（checkpoint 为 undefined），但收到了完整公开 seats：
+      //    验证客机即使不持有全量权威明文快照，也能从公开 `seats` 列表记住全桌席位次序与 `isBot / connected` 状态。
+      sdrHandler!(
+        'steam_p1',
+        JSON.stringify({
+          type: 'SYNC',
+          envelope: {
+            stateVersion: 1,
+            view: projectPlayerView(st, 'steam_p3', 1),
+            events: [],
+            seats: publicSeats,
+            hostPlayerId: 'steam_p1',
+          },
+        }),
+      );
+      expect(received).toHaveLength(1);
+
+      // 2. 非第一顺位的四号客机妄图在房主掉线时越位冒充新房主广播，必须被三号客机拦截丢弃：
+      //    由于 `steam_p2` 仍在线，顺位选举算法 `electNextHostPlayerId` 唯一合法继承人为 `steam_p2`，任何来自 `steam_p4` 的 `SYNC` 均属越权伪造。
+      sdrHandler!(
+        'steam_p4',
+        JSON.stringify({
+          type: 'SYNC',
+          envelope: {
+            stateVersion: 2,
+            view: projectPlayerView(st, 'steam_p3', 2),
+            events: [],
+            seats: publicSeats,
+            hostPlayerId: 'steam_p4',
+          },
+        }),
+      );
+      expect(received).toHaveLength(1);
+
+      // 3. 合法第一顺位继承人 steam_p2 接管房间后广播 stateVersion=2，三号客机凭 latestSeats 验权放行并切换认主：
+      //    放行后 `received.length` 递增为 2 且 `hostPlayerId` 变更为 `'steam_p2'`，后续三号客机的上行操作也将自动发往新房主。
+      sdrHandler!(
+        'steam_p2',
+        JSON.stringify({
+          type: 'SYNC',
+          envelope: {
+            stateVersion: 2,
+            view: projectPlayerView(st, 'steam_p3', 2),
+            events: [],
+            seats: publicSeats,
+            hostPlayerId: 'steam_p2',
+          },
+        }),
+      );
+      expect(received).toHaveLength(2);
+      expect(received[1].hostPlayerId).toBe('steam_p2');
+      seat3Guest.disconnect();
+    // 清理全局 window 注入桩，防止污染同进程后续测试文件对浏览器/Node 环境的嗅探判断
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as unknown as { window?: unknown }).window;
+      } else {
+        (globalThis as unknown as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
+
+  // 回归测试（v0.3.8 缺陷修复 2 —— `src/ai/evaluator.ts` 三处实战估值盲区）：
+  // 1) `CHOOSE_DEFEAT_OUTCOME` 重伤致死盲区：
+  //    - 游戏规则在 `realmIndex === 0`（练气前期无法再跌小境界）时重伤扣 2 道基，其余境界（`realmIndex >= 1`）跌 1 小境并扣 1 道基；
+  //    - 修复前 AI 误把 `daoBase === 1 && realmIndex > 0` 当成“不会死”，导致残血 1 点道基且无灵石破财免灾时宁可重伤自杀也不交《东皇残钟》免死！
+  // 2) `COMBAT_REACT` 攻守角色布尔参数传反与平局铁律盲区：
+  //    - `calcFixedCombat(db, p, isDefender)` 第 3 个参数代表“该修士是否为守方”；修复前对敌我双方传反，导致《玄龟铁甲盾》（守方+2）、《血煞魔幡》（攻方+2）与体修守方+1 被算反；
+  //    - 同时决斗规则规定“高小境界胜平局，同境界守方胜平局”，当守方在 `12:12` 平局已稳赢时，绝不应浪费一次性自毁法宝《子母追魂雷》！
+  // 3) `INITIATE_PVP` 裸拳抢开战盲区：
+  //    - 当法宝槽有空位且手牌握有《子母追魂雷》《青竹蜂云剑》或《养剑诀》时，打出手牌完全免费（0 法力消耗），必须压低立刻开战评分，让 AI 先穿武器涨战力再发起挑战。
+  it('AI 估值回归：中期残血 1 道基无钱买命时必交《东皇残钟》免死、守方平局稳赢不浪费消耗法宝、手牌有武器先穿再发起挑战', () => {
+    const state = createGame({
+      matchId: 'ai-v038-fixes',
+      seed: 456,
+      aiDifficulty: 'hard',
+      seats: [
+        { id: 'p1', name: 'AI体修', lineageId: 'ti', isBot: true },
+        { id: 'p2', name: '对手魔修', lineageId: 'mo', isBot: true },
+      ],
+    });
+    const p1 = state.players[0];
+    const p2 = state.players[1];
+
+    // 1. 中期残血（筑基中期 realmIndex=4，daoBase=1，0灵石买不起破财逃命）：重伤亦扣 1 道基必死，必须果断交《东皇残钟》保命！
+    state.phase = 'COMBAT_DEFEAT_CHOICE';
+    p1.realmIndex = 4;
+    p1.daoBase = 1;
+    p1.stones = 0;
+    p1.treasures = [
+      { instanceId: 'dh_bell_save', cardId: 'auc_donghuang', usedThisTurn: false, revealed: true },
+    ];
+    state.combat = {
+      kind: 'active_attack',
+      attackerId: 'p2',
+      defenderId: 'p1',
+      snatchCard: null,
+      attackerDice: [6, 5],
+      defenderDice: [2, 2],
+      attackerReactionBonus: 0,
+      defenderReactionBonus: 0,
+      attackerRerolled: false,
+      defenderRerolled: false,
+      attackerTalismanUsed: false,
+      defenderTalismanUsed: false,
+      stage: 'defeat_choice',
+      loserId: 'p1',
+      winnerId: 'p2',
+    };
+    const defeatView = projectPlayerView(state, 'p1', 5);
+    const bellSaveScore = scoreLegalAction(
+      defeatView,
+      defeatView.players[0],
+      {
+        type: 'CHOOSE_DEFEAT_OUTCOME',
+        playerId: 'p1',
+        outcome: 'prevent_treasure',
+        treasureInstanceId: 'dh_bell_save',
+      },
+      'ascension',
+    );
+    const suicideHeavyScore = scoreLegalAction(
+      defeatView,
+      defeatView.players[0],
+      {
+        type: 'CHOOSE_DEFEAT_OUTCOME',
+        playerId: 'p1',
+        outcome: 'heavy_injury',
+        targetInnerNodeId: 'I-1',
+      },
+      'ascension',
+    );
+    expect(bellSaveScore).toBeGreaterThan(suicideHeavyScore);
+
+    // 2. 守方反应窗口：体修守方（基础2 + 守方被动1 + 玄龟盾守方2 + 子母雷常驻1 + 骰子[3,3] = 12）对阵同境界魔修攻方（基础2 + 骰子[5,5] = 12），
+    //    总分 12:12 打平按规则同境界守方稳赢，此时 pass 得分必须高于自毁《子母追魂雷》！
+    //    - 防回归要点：若 `calcFixedCombat` 对敌我 `isDefender` 布尔参数传反，AI 会把体修守方 +1 与《玄龟铁甲盾》守方 +2 漏算（误以为自己仅 9:12 落后 3 分），
+    //      从而在本来必胜的平局里冤枉炸掉价值 3 灵力的《子母追魂雷》；本断言精准锁死“攻守加成方向 + 同境界守方胜平局”两条规则。
+    state.phase = 'COMBAT_REACTION';
+    p1.realmIndex = 0;
+    p2.realmIndex = 0;
+    p1.treasures = [
+      { instanceId: 'shield_1', cardId: 'out_xuangui', usedThisTurn: false, revealed: true },
+      { instanceId: 'bomb_1', cardId: 'out_zhuihunlei', usedThisTurn: false, revealed: true },
+    ];
+    p2.treasures = [];
+    state.combat = {
+      kind: 'active_attack',
+      attackerId: 'p2',
+      defenderId: 'p1',
+      snatchCard: null,
+      attackerDice: [5, 5],
+      defenderDice: [3, 3],
+      attackerReactionBonus: 0,
+      defenderReactionBonus: 0,
+      attackerRerolled: false,
+      defenderRerolled: false,
+      attackerTalismanUsed: false,
+      defenderTalismanUsed: false,
+      stage: 'defender_react',
+      loserId: null,
+      winnerId: null,
+    };
+    const reactView = projectPlayerView(state, 'p1', 6);
+    const passReactScore = scoreLegalAction(
+      reactView,
+      reactView.players[0],
+      { type: 'COMBAT_REACT', playerId: 'p1', reactionType: 'pass' },
+      'ascension',
+    );
+    const wasteBombScore = scoreLegalAction(
+      reactView,
+      reactView.players[0],
+      {
+        type: 'COMBAT_REACT',
+        playerId: 'p1',
+        reactionType: 'treasure',
+        instanceId: 'bomb_1',
+      },
+      'ascension',
+    );
+    expect(passReactScore).toBeGreaterThan(wasteBombScore);
+
+    // 3. 主阶段有空法宝槽且手牌握有《子母追魂雷》时，即便邻格存在 1 道基残血猎物，也必须先穿法宝（PLAY_CARD）再发起挑战（INITIATE_PVP）：
+    //    - 穿戴《子母追魂雷》不花半分法力，穿好后不仅常驻战力 +1，还能在决斗反应期自毁再爆 +4 战力；
+    //    - 预期行为：`PLAY_CARD(hand_bomb)` 评分显著高于裸装直接 `INITIATE_PVP(p2)`（被延后压至 35 分），从而保证动作序列为“先装武器 -> 后拔剑挑战”。
+    state.combat = null;
+    state.phase = 'TURN_ACTION';
+    p1.nodeId = 'O-2';
+    p2.nodeId = 'O-2';
+    p2.daoBase = 1;
+    p1.mana = 3;
+    p1.treasures = [];
+    p1.hand = [{ instanceId: 'hand_bomb', cardId: 'out_zhuihunlei' }];
+    const prepView = projectPlayerView(state, 'p1', 7);
+    const equipFirstScore = scoreLegalAction(
+      prepView,
+      prepView.players[0],
+      { type: 'PLAY_CARD', playerId: 'p1', instanceId: 'hand_bomb' },
+      'aggressor',
+    );
+    const prematurePvpScore = scoreLegalAction(
+      prepView,
+      prepView.players[0],
+      { type: 'INITIATE_PVP', playerId: 'p1', targetPlayerId: 'p2' },
+      'aggressor',
+    );
+    expect(equipFirstScore).toBeGreaterThan(prematurePvpScore);
   });
 });

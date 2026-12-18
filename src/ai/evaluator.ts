@@ -430,6 +430,18 @@ export function scoreLegalAction(
       if (difficulty === 'easy') return -60;
       const target = view.players.find((p) => p.id === action.targetPlayerId);
       if (!target) return -100;
+      // 出战前整备检查：若手牌仍有未打的《养剑术》（战前先打白赚 +1 灵力）或空槽可穿的战斗法宝，暂压至 35 分让 AI 先穿好装备再拔剑
+      const treasureCap =
+        db.realms[player.realmIndex].treasureCap + (player.lineageId === 'qi' ? 1 : 0);
+      const shouldPrepHandFirst =
+        hand.some((c) => c.cardId === 'sig_jian') ||
+        (player.treasures.length < treasureCap &&
+          hand.some((c) => {
+            const tr = db.cardById[c.cardId]?.treasure;
+            return Boolean(tr && (tr.kind === 'combat' || tr.passiveCombat > 0));
+          }));
+      if (shouldPrepHandFirst) return 35;
+
       const myPow = estimateStaticCombatPower(player, false);
       const oppPow = estimateStaticCombatPower(target, true);
       const diff = myPow - oppPow;
@@ -517,23 +529,29 @@ export function scoreLegalAction(
       )!;
       const myDice = isAtk ? combat.attackerDice : combat.defenderDice;
       const oppDice = isAtk ? combat.defenderDice : combat.attackerDice;
+      // 注意攻防身份布尔映射：我是攻方(isAtk=true) -> 对手是守方(isDefender=true)、我非守方(isDefender=false)
       const approxGap =
-        estimateStaticCombatPower(opp, !isAtk) +
+        estimateStaticCombatPower(opp, isAtk) +
         oppDice[0] +
         oppDice[1] +
         (isAtk ? combat.defenderReactionBonus : combat.attackerReactionBonus) -
-        (estimateStaticCombatPower(player, isAtk) +
+        (estimateStaticCombatPower(player, !isAtk) +
           myDice[0] +
           myDice[1] +
           (isAtk ? combat.attackerReactionBonus : combat.defenderReactionBonus));
+      // 平局裁定铁律：总战力相等时先比谁小阶境界更高，同境界则防守方获胜；已占平局胜势时绝不白交消耗法宝
+      const winningOnTie =
+        player.realmIndex > opp.realmIndex || (!isAtk && player.realmIndex === opp.realmIndex);
 
-      // 诛仙剑狂骰子 <=3 必重投
+      // 诛仙剑狂骰子 <=3 且尚未稳赢时必重投
       if (action.reactionType === 'jian_reroll') {
         const dieVal = myDice[action.dieIndex ?? 0];
-        return dieVal <= 3 && approxGap >= -1 ? 50 - dieVal : 5;
+        const needReroll = approxGap > 0 || (approxGap === 0 && !winningOnTie);
+        return dieVal <= 3 && needReroll ? 50 - dieVal : 5;
       }
-      // 已经稳赢（领先 >=3 点）时保留一次性/循环法宝不浪费；落后但能靠爆发翻盘时优先焚弃牌堆废符/回弃牌堆循环法宝，其次再交一次性消耗品！
-      if (approxGap >= 0 && approxGap <= 6) {
+      // 已经稳赢（含占优平局）时保留法宝不浪费；落后但能靠爆发翻盘时优先焚弃牌堆废符/回弃牌堆循环法宝，其次再交一次性消耗品！
+      const needsBurst = (approxGap > 0 || (approxGap === 0 && !winningOnTie)) && approxGap <= 6;
+      if (needsBurst) {
         if (action.reactionType === 'zhen_burn_spell') return 44;
         if (action.reactionType === 'treasure' && action.instanceId) {
           const tr = player.treasures.find((t) => t.instanceId === action.instanceId);
@@ -552,6 +570,9 @@ export function scoreLegalAction(
       //    或处于仅剩 1 道基且买不起灵石买命的必死绝境，否则绝不为省 2 灵石或 1 小阶而白白烧掉残钟！
       // 2. 濒死（daoBase<=1）、处于大境初阶（不可退阶将直接崩毁道基）或问鼎护道期，优先交灵石买命或碎普通玉牌；
       // 3. 道基充裕且不在大境初阶时，若灵石拮据（<5 灵石）则主动选受罚跌 1 小阶回宗门休整，保留灵石竞争力。
+      // 对齐引擎重伤扣血真值：练气前期（realmIndex===0 无阶可退）重伤扣 2 点道基，其余所有境界重伤均扣 1 点道基
+      const heavyInjuryDamage = player.realmIndex === 0 ? 2 : 1;
+      const wouldDieFromHeavyInjury = player.daoBase <= heavyInjuryDamage;
       if (action.outcome === 'prevent_treasure') {
         const tr = player.treasures.find((t) => t.instanceId === action.treasureInstanceId);
         if (tr?.cardId === 'auc_donghuang') {
@@ -559,14 +580,13 @@ export function scoreLegalAction(
           const canPayEscape = view.legalActions.some(
             (a) => a.type === 'CHOOSE_DEFEAT_OUTCOME' && a.outcome === 'pay_escape',
           );
-          const wouldDieFromHeavyInjury = player.daoBase <= 1 && player.realmIndex % 3 === 0;
           return wouldDieFromHeavyInjury && !canPayEscape ? 115 : 5;
         }
-        return player.daoBase <= 1 || player.tribulationPending ? 105 : 65;
+        return wouldDieFromHeavyInjury || player.tribulationPending ? 105 : 65;
       }
       if (action.outcome === 'pay_escape') {
         const isCritical =
-          player.daoBase <= 1 ||
+          wouldDieFromHeavyInjury ||
           player.realmIndex % 3 === 0 ||
           player.tribulationPending;
         if (isCritical) return 90;

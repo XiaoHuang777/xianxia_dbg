@@ -21,6 +21,7 @@ import type { GameAction } from '../shared/actions';
 import type {
   GameTransport,
   MigrationCheckpoint,
+  RoomSeatInfo,
   StateSyncEnvelope,
   TransportConnectionStatus,
 } from '../shared/transport';
@@ -45,6 +46,9 @@ export class SteamSdrTransport implements GameTransport {
   private status: TransportConnectionStatus = 'disconnected';
   private hostRoom: RoomController | null = null;
   private latestCheckpoint: MigrationCheckpoint | null = null;
+  // 缓存每帧公开广播的完整席位表：3~4 人联机时仅房主与第一顺位继承人持有私密 checkpoint，
+  // 第 3/4 号客机依靠此公开 latestSeats 即可在房主掉线迁移后准确验证新房主合法身份而不误丢包！
+  private latestSeats: RoomSeatInfo[] = [];
   private lastSyncVersion = 0;
   private unsubSdr: (() => void) | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
@@ -99,12 +103,14 @@ export class SteamSdrTransport implements GameTransport {
         if (this.hostRoom && this.hostSteamId === this.localSteamId) return;
         const env = pkt.envelope;
         if (!env || env.hostPlayerId !== fromPeerId) return;
-        // 安全铁律 2：发包者必须是当前公认房主，或房主掉线后经确定性席位算法选出的唯一合法继承人
+        // 安全铁律 2：发包者必须是当前公认房主，或房主掉线后经确定性席位算法选出的唯一合法继承人（使用全员可见的 latestSeats 验权，兼容无 checkpoint 的第 3/4 号席位）
+        const seatsForVerify =
+          this.latestSeats.length > 0 ? this.latestSeats : (this.latestCheckpoint?.seats ?? []);
         const isCurrentHost = fromPeerId === this.hostSteamId;
         const isElectedSuccessor =
           !isCurrentHost &&
-          this.latestCheckpoint !== null &&
-          electNextHostPlayerId(this.latestCheckpoint.seats, this.hostSteamId) === fromPeerId &&
+          seatsForVerify.length > 0 &&
+          electNextHostPlayerId(seatsForVerify, this.hostSteamId) === fromPeerId &&
           env.stateVersion > this.lastSyncVersion;
         if (!isCurrentHost && !isElectedSuccessor) return;
         // 安全铁律 3：版本号必须单调不减，阻断旧帧重放回滚状态
@@ -112,6 +118,9 @@ export class SteamSdrTransport implements GameTransport {
 
         this.lastSyncVersion = env.stateVersion;
         this.hostSteamId = fromPeerId;
+        if (Array.isArray(env.seats) && env.seats.length > 0) {
+          this.latestSeats = env.seats.map((s) => ({ ...s }));
+        }
         if (env.checkpoint) {
           this.latestCheckpoint = env.checkpoint;
         }
@@ -138,6 +147,9 @@ export class SteamSdrTransport implements GameTransport {
             if (recipientId === this.localSteamId) {
               this.lastSyncVersion = envelope.stateVersion;
               this.latestCheckpoint = envelope.checkpoint ?? null;
+              if (envelope.seats.length > 0) {
+                this.latestSeats = envelope.seats.map((s) => ({ ...s }));
+              }
               const clean: StateSyncEnvelope = { ...envelope, checkpoint: undefined };
               for (const cb of this.syncListeners) cb(clean);
             } else {
@@ -178,6 +190,9 @@ export class SteamSdrTransport implements GameTransport {
         if (recipientId === this.localSteamId) {
           this.lastSyncVersion = envelope.stateVersion;
           this.latestCheckpoint = envelope.checkpoint ?? null;
+          if (envelope.seats.length > 0) {
+            this.latestSeats = envelope.seats.map((s) => ({ ...s }));
+          }
           const clean: StateSyncEnvelope = { ...envelope, checkpoint: undefined };
           for (const cb of this.syncListeners) cb(clean);
         } else {

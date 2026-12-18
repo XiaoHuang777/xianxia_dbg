@@ -17,6 +17,12 @@
 // - v0.3.7 跨轨最新时间戳防回档与天梯元数据固化契约：
 //   1. `SaveSnapshot.matchMeta` 随每次动作持久化写入 `{ mode, seed, difficulty, tribulationTier }`，彻底封堵“拟真补位天梯局中途退回主殿读档变成普通休闲局逃避扣星”的漏洞，并完整保留九天劫数阶位；
 //   2. `loadSinglePlayerSnapshot` 同时解析桌面云端/磁盘快照与 `localStorage` 快照，当同一局（相同 `matchId`）或跨渠道存在两份快照时，严格选取 `savedAt / stateVersion` 更新的一份并回写落后侧，防止旧云档覆盖最新本地进度。
+// - v0.3.8 单机秘境与天梯补位双自动存档槽物理隔离契约（`AutosaveSlot: 'solo' | 'ranked'`）：
+//   1. 业务背景（Why）：玩家在【论道天梯】开启同段位拟真补位冲星局中途暂停退出后，若再去开一局轻松的【秘境历练】休闲局，单槽存档会导致前一场尚未结算的天梯局被覆盖清零；
+//   2. 存储映射样例：
+//      - `slot = 'solo'`（默认）：写 `localStorage['xianxia_dbg_autosave_v1']` 与 `saves/xianxia_dbg_autosave_v1.json`，老版本单机存档 100% 无缝兼容；
+//      - `slot = 'ranked'`：写 `localStorage['xianxia_dbg_ranked_autosave_v1']` 与 `saves/xianxia_dbg_ranked_autosave_v1.json`，由【论道天梯】面板独立读取并展示续玩横幅；
+//   3. 完局清理隔离：`LocalTransport` 在收到 `GAME_OVER` 时仅清理当前 `this.matchMeta?.mode` 所属的那一个槽位，绝不误删另一槽位中的未完结进度。
 
 import type { CreateGameOptions } from '../engine';
 import { deserializeState, serializeState } from '../engine';
@@ -31,8 +37,14 @@ import type {
 import type { FullGameState } from '../shared/types';
 import { RoomController } from './room-controller';
 
-// 浏览器端 localStorage 单机自动存档键名（附 v1 版本后缀，与桌面端 Steam Cloud 存档结构同构）
+// 浏览器端 localStorage 自动存档双槽键名（普通单机秘境 'solo' 保留原键名 100% 向后兼容；天梯补位局 'ranked' 独立分槽防互覆）
+export type AutosaveSlot = 'solo' | 'ranked';
 const LOCAL_STORAGE_SAVE_KEY = 'xianxia_dbg_autosave_v1';
+const LOCAL_STORAGE_RANKED_SAVE_KEY = 'xianxia_dbg_ranked_autosave_v1';
+
+function resolveLocalStorageSaveKey(slot: AutosaveSlot = 'solo'): string {
+  return slot === 'ranked' ? LOCAL_STORAGE_RANKED_SAVE_KEY : LOCAL_STORAGE_SAVE_KEY;
+}
 
 /** 全局可选桌面端原生桥接声明（Electron preload 注入；纯浏览器试玩时安全回退至 localStorage） */
 declare global {
@@ -54,9 +66,9 @@ declare global {
         fullscreen: boolean;
       }>;
       getSteamStatus: () => Promise<{ available: boolean; playerName: string; steamId: string }>;
-      saveGame: (json: string) => Promise<boolean>;
-      loadGame: () => Promise<string | null>;
-      clearSave: () => Promise<boolean>;
+      saveGame: (json: string, slot?: AutosaveSlot) => Promise<boolean>;
+      loadGame: (slot?: AutosaveSlot) => Promise<string | null>;
+      clearSave: (slot?: AutosaveSlot) => Promise<boolean>;
       saveProfile?: (json: string) => Promise<boolean>;
       loadProfile?: () => Promise<string | null>;
       quitApp?: () => Promise<boolean>;
@@ -73,8 +85,14 @@ declare global {
   }
 }
 
-/** 将单机进度同步写入浏览器 localStorage 与（若在桌面端）本地磁盘 + Steam Cloud */
-export async function persistSinglePlayerSnapshot(snapshot: SaveSnapshot): Promise<void> {
+/** 将单机或天梯补位局进度同步写入对应槽位的浏览器 localStorage 与（若在桌面端）本地磁盘 + Steam Cloud */
+export async function persistSinglePlayerSnapshot(
+  snapshot: SaveSnapshot,
+  slot?: AutosaveSlot,
+): Promise<void> {
+  const effectiveSlot: AutosaveSlot =
+    slot ?? (snapshot.matchMeta?.mode === 'ranked' ? 'ranked' : 'solo');
+  const storageKey = resolveLocalStorageSaveKey(effectiveSlot);
   const payload = JSON.stringify({
     schemaVersion: snapshot.schemaVersion,
     savedAt: snapshot.savedAt,
@@ -88,10 +106,10 @@ export async function persistSinglePlayerSnapshot(snapshot: SaveSnapshot): Promi
   // 1. 先同步写入浏览器端 window.localStorage（零延迟内存落盘，兼容 `npm run dev` 网页试玩模式）；
   // 2. 若当前运行在 Electron 独立桌面客户端内（window.xianxiaBridge 存在），再经 IPC 写入系统 userData/saves 并同步镜像至 Steam Cloud。
   if (typeof window !== 'undefined' && window.localStorage) {
-    window.localStorage.setItem(LOCAL_STORAGE_SAVE_KEY, payload);
+    window.localStorage.setItem(storageKey, payload);
   }
   if (typeof window !== 'undefined' && window.xianxiaBridge) {
-    await window.xianxiaBridge.saveGame(payload);
+    await window.xianxiaBridge.saveGame(payload, effectiveSlot);
   }
 }
 
@@ -121,16 +139,19 @@ function parseRawSaveSnapshot(raw: string | null): SaveSnapshot | null {
   }
 }
 
-/** 读取最近一次单机自动存档（同时比对桌面端 Steam Cloud/磁盘与 localStorage 时间戳，恒取最新进度防回档） */
-export async function loadSinglePlayerSnapshot(): Promise<SaveSnapshot | null> {
+/** 读取指定槽位最近一次自动存档（默认 'solo' 单机秘境，传 'ranked' 读天梯补位局；恒取时间戳/版本号最新一份防回档） */
+export async function loadSinglePlayerSnapshot(
+  slot: AutosaveSlot = 'solo',
+): Promise<SaveSnapshot | null> {
+  const storageKey = resolveLocalStorageSaveKey(slot);
   let bridgeSnap: SaveSnapshot | null = null;
   let localSnap: SaveSnapshot | null = null;
 
   if (typeof window !== 'undefined' && window.xianxiaBridge) {
-    bridgeSnap = parseRawSaveSnapshot(await window.xianxiaBridge.loadGame());
+    bridgeSnap = parseRawSaveSnapshot(await window.xianxiaBridge.loadGame(slot));
   }
   if (typeof window !== 'undefined' && window.localStorage) {
-    localSnap = parseRawSaveSnapshot(window.localStorage.getItem(LOCAL_STORAGE_SAVE_KEY));
+    localSnap = parseRawSaveSnapshot(window.localStorage.getItem(storageKey));
   }
   if (bridgeSnap && localSnap) {
     if (bridgeSnap.fullState.matchId === localSnap.fullState.matchId) {
@@ -144,18 +165,15 @@ export async function loadSinglePlayerSnapshot(): Promise<SaveSnapshot | null> {
 }
 
 /**
- * 清除单机自动存档（同时擦除浏览器 localStorage 与桌面端本地磁盘/Steam Cloud 快照）。
- * 触发时机：1) 单机对局正常决出胜者（GAME_OVER）后自动清理，使返回主菜单不再显示已完结旧局；2) 玩家开启全新单机牌局覆盖前。
+ * 清除指定槽位的自动存档（默认清理 'solo' 单机槽，传 'ranked' 清理天梯补位槽，两边互不干扰）。
  */
-export async function clearSinglePlayerSnapshot(): Promise<void> {
-  // 双轨落盘执行顺序：
-  // 1. 先同步写入浏览器端 window.localStorage（零延迟内存落盘，兼容 `npm run dev` 网页试玩模式）；
-  // 2. 若当前运行在 Electron 独立桌面客户端内（window.xianxiaBridge 存在），再经 IPC 写入系统 userData/saves 并同步镜像至 Steam Cloud。
+export async function clearSinglePlayerSnapshot(slot: AutosaveSlot = 'solo'): Promise<void> {
+  const storageKey = resolveLocalStorageSaveKey(slot);
   if (typeof window !== 'undefined' && window.localStorage) {
-    window.localStorage.removeItem(LOCAL_STORAGE_SAVE_KEY);
+    window.localStorage.removeItem(storageKey);
   }
   if (typeof window !== 'undefined' && window.xianxiaBridge) {
-    await window.xianxiaBridge.clearSave();
+    await window.xianxiaBridge.clearSave(slot);
   }
 }
 
@@ -194,19 +212,23 @@ export class LocalTransport implements GameTransport {
           cb(cleanEnv);
         }
       },
-      // 持久化钩子：对局一经完结立即清档，对局进行中则每步动作实时刷写最新快照（含 Mulberry32 当前种子进度与 matchMeta 模式标记防天梯洗白）
+      // 持久化钩子：按对局模式自动路由到 'solo' 或 'ranked' 独立存档槽，完局清对应槽，进行中实时刷写最新快照
       (state, version) => {
+        const targetSlot: AutosaveSlot = this.matchMeta?.mode === 'ranked' ? 'ranked' : 'solo';
         if (state.phase === 'GAME_OVER') {
-          void clearSinglePlayerSnapshot();
+          void clearSinglePlayerSnapshot(targetSlot);
         } else {
-          void persistSinglePlayerSnapshot({
-            schemaVersion: 1,
-            savedAt: new Date().toISOString(),
-            humanPlayerId: this.localPlayerId,
-            stateVersion: version,
-            fullState: state,
-            matchMeta: this.matchMeta,
-          });
+          void persistSinglePlayerSnapshot(
+            {
+              schemaVersion: 1,
+              savedAt: new Date().toISOString(),
+              humanPlayerId: this.localPlayerId,
+              stateVersion: version,
+              fullState: state,
+              matchMeta: this.matchMeta,
+            },
+            targetSlot,
+          );
         }
       },
     );

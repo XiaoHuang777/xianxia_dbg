@@ -139,6 +139,7 @@ export const App: React.FC = () => {
   });
 
   const [savedSnapshot, setSavedSnapshot] = useState<SaveSnapshot | null>(null);
+  const [savedRankedSnapshot, setSavedRankedSnapshot] = useState<SaveSnapshot | null>(null);
   const [activeTransport, setActiveTransport] = useState<GameTransport | null>(null);
   const [initialEnvelope, setInitialEnvelope] = useState<StateSyncEnvelope | null>(null);
   const [matchMeta, setMatchMeta] = useState<MatchMetaContext | undefined>(undefined);
@@ -226,8 +227,11 @@ export const App: React.FC = () => {
       // 若是直通序章牌桌（trialEntryStageId !== null），直接跳过中间曲交由 GameTable 独占接管 bgm_table
       audioBus.setBgmScene('bgm_sanctuary');
     }
-    if (screen !== 'hub') return;
-    void loadSinglePlayerSnapshot().then((snap) => setSavedSnapshot(snap));
+    if (screen === 'hub') {
+      void loadSinglePlayerSnapshot('solo').then((snap) => setSavedSnapshot(snap));
+    } else if (screen === 'ranked') {
+      void loadSinglePlayerSnapshot('ranked').then((snap) => setSavedRankedSnapshot(snap));
+    }
   }, [screen]);
 
   const handleUpdatePrefs = (next: DisplayPreferences) => {
@@ -328,17 +332,18 @@ export const App: React.FC = () => {
     setScreen('table');
   };
 
-  const handleResumeSave = () => {
-    if (!savedSnapshot) return;
+  const handleResumeSave = (targetSnap?: SaveSnapshot | null) => {
+    const snap = targetSnap ?? savedSnapshot;
+    if (!snap) return;
     activeTransport?.disconnect();
     const aiDelay = animSpeed === 2 || displayPrefs.fastSkipAiAnim ? 180 : 400;
-    const transport = LocalTransport.resumeSavedGame(savedSnapshot, aiDelay);
-    const restoredMode = savedSnapshot.matchMeta?.mode === 'ranked' ? 'ranked' : 'solo';
+    const transport = LocalTransport.resumeSavedGame(snap, aiDelay);
+    const restoredMode = snap.matchMeta?.mode === 'ranked' ? 'ranked' : 'solo';
     setMatchMeta({
       mode: restoredMode,
-      seed: savedSnapshot.matchMeta?.seed ?? savedSnapshot.fullState.rngState,
-      difficulty: savedSnapshot.fullState.aiDifficulty ?? 'normal',
-      tribulationTier: savedSnapshot.matchMeta?.tribulationTier ?? 0,
+      seed: snap.matchMeta?.seed ?? snap.fullState.rngState,
+      difficulty: snap.fullState.aiDifficulty ?? 'normal',
+      tribulationTier: snap.matchMeta?.tribulationTier ?? 0,
     });
     setInitialEnvelope(null);
     setActiveTransport(transport);
@@ -390,7 +395,7 @@ export const App: React.FC = () => {
             setTrialEntryStageId(null);
             setScreen('trials');
           }}
-          onResumeSave={handleResumeSave}
+          onResumeSave={() => handleResumeSave(savedSnapshot)}
           onOpenCompendium={() => setScreen('compendium')}
           onOpenProfileDao={() => setScreen('profile')}
           onOpenRulebook={() => setRulebookOpen(true)}
@@ -411,6 +416,8 @@ export const App: React.FC = () => {
       {screen === 'ranked' && (
         <RankedMatchScreen
           locale={locale}
+          savedRankedSnapshot={savedRankedSnapshot}
+          onResumeRankedSave={() => handleResumeSave(savedRankedSnapshot)}
           onStartOnlineRanked={(t, env) => {
             setMatchMeta({ mode: 'ranked', seed: 0, difficulty: 'hard', tribulationTier: 0 });
             setInitialEnvelope(env);
@@ -508,8 +515,8 @@ export const App: React.FC = () => {
               </h2>
               <p style={{ color: '#e2e8f0', lineHeight: 1.6, margin: '8px 0 0' }}>
                 {isZh
-                  ? '在《初入仙门》强引导教学中，我们会先用 3 张图讲明核心玩法，再手把手带你点亮星盘走棋、出牌顺序抉择、打怪买牌、法宝剑诀与二十一阶厚积薄发连升飞升！通关即赠称号【初问大道】与卡背【青锋剑韵】。'
-                  : 'Learn the core loop in 3 visual cards, then master every board zone step-by-step to unlock [Dao Initiate] & [Azure Sword]!'}
+                  ? '在《初入仙门》强引导教学中，我们会手把手带你体验星盘走棋步数、出牌顺序抉择、打怪买牌、法宝与流派心法升级、二十一阶连续突破，以及结束回合弃牌自动洗回手牌的完整循环！通关即赠称号【初问大道】与卡背【青锋剑韵】。'
+                  : 'Learn the deck cycle & route planning step-by-step across every board zone to unlock [Dao Initiate] & [Azure Sword]!'}
               </p>
             </div>
             <div style={{ display: 'flex', justifyContent: 'center', gap: 14, marginTop: 6 }}>

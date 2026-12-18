@@ -186,12 +186,15 @@ export type GameEvent =
       paidStones: number;
     }
   | {
-      /** 问鼎天劫掷骰事件：达标（或东皇残钟护体改命）触发全屏紫电化金莲飞升演出 */
+      /** 问鼎天劫掷骰事件：达标（或东皇残钟护体改命）触发全屏紫电化金莲飞升演出；附带东皇改命、献祭件数与留场法宝数供裸渡成就精确核定 */
       type: 'TRIBULATION_ROLLED';
       playerId: string;
       dice: [number, number];
       totalScore: number;
       succeeded: boolean;
+      usedDonghuang?: boolean;
+      sacrificedCount?: number;
+      remainingTreasureCount?: number;
     }
   | {
       /** 终局胜利宣告事件：区分【大道飞升】与【唯我独尊】两类结算画面与 Steam 成就 */

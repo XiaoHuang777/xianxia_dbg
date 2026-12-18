@@ -138,7 +138,7 @@ export function launchCardFlightVfx(payload: CardFlightPayload): void {
       color:#fef08a;font-weight:800;font-size:12px;white-space:nowrap;
       will-change:transform,opacity;
     `;
-    trophyOrb.textContent = '🏆 功法材料';
+    trophyOrb.textContent = '🏆 心法材料';
     layer.appendChild(trophyOrb);
     const trophyAnim = trophyOrb.animate(
       [

@@ -49,7 +49,8 @@ export function installStarterAndSectEffects(): void {
       player.mana += 2;
     },
     sig_zhen: ({ state, player, rng, events }) => {
-      player.qi += 1;
+      // 卜算天机（v0.3.8 平衡调优）：稳定提供 +2 灵力并抽 1 弃 1 滤牌，对齐其余五脉本命功法的起手 2 点资源基准
+      player.qi += 2;
       drawCardsForPlayer(player, 1, rng, events);
       if (player.hand.length > 0) {
         pushPendingChoice(state, { kind: 'DISCARD_HAND', playerId: player.id, count: 1 });

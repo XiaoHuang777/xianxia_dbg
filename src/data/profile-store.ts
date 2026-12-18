@@ -617,6 +617,7 @@ export function settleFinishedMatchToProfile(params: {
   tribulationTier: number;
   matchSnatchWins: number;
   usedEscapeTokenSuccess: boolean;
+  passedNakedTribulation?: boolean;
 }): PostMatchSettlementSummary {
   const { view, mode, seed, difficulty, tribulationTier, matchSnatchWins, usedEscapeTokenSuccess } =
     params;
@@ -752,7 +753,8 @@ export function settleFinishedMatchToProfile(params: {
       if (view.round <= 13) {
         grantAchievementIfNew(cur, 'ACH_SPEED_ASCEND', newlyUnlockedAchievementIds);
       }
-      if (self.treasures.length === 0) {
+      // 「身外无物」成就精确核定：必须是在未放逐东皇残钟、0 献祭法宝且 0 留场法宝的纯裸装条件下硬抗天劫成功（杜绝献祭清空法宝槽误解锁）
+      if (params.passedNakedTribulation === true) {
         grantAchievementIfNew(cur, 'ACH_NAKED_TRIBULATION', newlyUnlockedAchievementIds);
       }
     } else if (view.victoryReason === 'last_survivor') {

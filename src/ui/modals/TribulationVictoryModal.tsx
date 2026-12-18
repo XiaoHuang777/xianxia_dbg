@@ -59,7 +59,7 @@ import React, { useEffect, useState } from 'react';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import { ACHIEVEMENTS_LIST, RANK_TIER_META } from '../../data/profile-store';
-import { computeTribulationTargetScore } from '../../engine';
+import { computeTribulationFixedBonus, computeTribulationTargetScore } from '../../engine';
 import type { GameAction } from '../../shared/actions';
 import type { PostMatchSettlementSummary } from '../../shared/profile';
 import type { PlayerView } from '../../shared/types';
@@ -304,16 +304,8 @@ export const TribulationVictoryModal: React.FC<TribulationVictoryModalProps> = (
     sacrificedIds.filter((id) => candidateTreasures.some((t) => t.instanceId === id)),
   );
 
-  // 同源核算当前勾选方案下的保底加成、所需最低双骰点数与精确理论飞升成功率
-  let fixedBonus =
-    self.lineageLevel +
-    (self.lineageId === 'ti' && self.lineageLevel === 3 && self.lineageBranch === 'A' ? 2 : 0) +
-    activeSacSet.size * 2;
-  for (const eq of self.treasures) {
-    if (!activeSacSet.has(eq.instanceId)) {
-      fixedBonus += db.cardById[eq.cardId]?.treasure?.passiveTribulation ?? 0;
-    }
-  }
+  // 直接调用引擎同源 computeTribulationFixedBonus 核算当前勾选方案下的保底加成、所需最低双骰点数与精确理论飞升成功率
+  const fixedBonus = computeTribulationFixedBonus(self, Array.from(activeSacSet));
   const needRoll = Math.max(2, targetScore - fixedBonus);
   const winPct = calc2D6SuccessPercent(needRoll);
 
@@ -344,8 +336,8 @@ export const TribulationVictoryModal: React.FC<TribulationVictoryModalProps> = (
         </div>
         <div style={{ color: '#e2e8f0', lineHeight: 1.5 }}>
           {isEn
-            ? `How it works: Roll 2 dice + Class Level (+${self.lineageLevel}) + Kept Relic bonuses (+2 per Relic checked below to sacrifice) — reach ${targetScore} points to win!`
-            : `渡劫大白话算法：投掷两颗骰子 + 你的职业功法等级（+${self.lineageLevel}）+ 留场法宝渡劫加成（在下方勾选献祭法宝每件改为 +2 点），加起来满 ${targetScore} 点直接夺冠！`}
+            ? `How it works: Roll 2 dice + Heart Art Level (+${self.lineageLevel}) + Kept Relic bonuses (+2 per Relic checked below to sacrifice) — reach ${targetScore} points to win!`
+            : `渡劫大白话算法：投掷两颗骰子 + 你的流派心法等级（+${self.lineageLevel}）+ 留场法宝渡劫加成（在下方勾选献祭法宝每件改为 +2 点），加起来满 ${targetScore} 点直接夺冠！`}
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

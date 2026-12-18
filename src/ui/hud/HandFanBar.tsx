@@ -43,6 +43,14 @@
 //   点击【结束回合】直接携带 `keepCardInstanceId: heldInstanceId` 丝滑过回合，无需二次弹窗打断节奏；
 // - 高度紧凑化适配：底部手牌栏总高度已从旧版 `212u` 精简至 `166u`，把宝贵的纵向视口空间让渡给上方放大约 38% 的星盘大转盘。
 // - 强引导聚光锚点：顶层容器挂载 `data-tut-zone="hand"`，在序章第 2 步期间自动激活金色呼吸外框引导新手关注出牌顺序、洗髓删牌与四维资源球联动。
+// v0.3.8 零桌游基础双行自解释牌堆胶囊与留牌精确卡名回显契约：
+// 1. 左下三枚牌堆按钮升级为与上方四维资源球同构的「主词 + 4 字白话副标」双行紧凑胶囊（保持左列总高度小于中央 144u 扇形手牌，底栏总高 0px 增长）：
+//    - `抽牌堆 N` + `待摸的牌`（当 `deckCount === 0 && discard.length > 0` 时副标自动转为耀金 `摸空待洗!`，直观预告下次摸牌即将重洗弃牌堆）；
+//    - `弃牌堆 M` + `打完/新买↺`（消除“弃牌=作废消失”与“商店买的新牌去哪了”两大新手高频误解）；
+//    - `已删牌 K` + `永久移除`（配合鼠标悬停写入 `inspect-context` `{ kind: 'pile' }`，零点击即可在左下阅读完整三步循环图解）；
+// 2. 未点「留」字玉印便点结束回合的二次确认栏精确回显拟留《卡名》（`defaultKeepCandidate`）：
+//    - 候选优先级：玩家已手动锁定的 `heldInstanceId` -> 手牌中非基础牌（`!isBasic`）且原始身价 `cost` 最高的核心功能牌 -> 最右侧手牌兜底；
+//    - 按钮直接打印 `留《卡名》过` 并在 `title` 说明“下回合再摸 5 张凑 6 张手牌爆发”，杜绝盲留一张 0 费吐纳诀的乌龙。
 import React, { useEffect, useRef, useState } from 'react';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
@@ -50,6 +58,7 @@ import type { CardFlightKind } from '../../presentation/vfx/card-flight';
 import type { GameAction } from '../../shared/actions';
 import type { PlayerView } from '../../shared/types';
 import { CardView } from '../cards/CardView';
+import { setInspectedTarget } from '../state/inspect-context';
 import { deriveTurnGuidance } from './turn-advisor';
 
 /**
@@ -174,6 +183,8 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
       ));
 
   // 错峰 48ms 依次发射全部无顺序亏损的基础牌（吐纳诀/御气术），加防重入锁与定时器托管防快速双击重复提交：
+  // - 为什么只批量打出 `isBasic` 基础牌：高阶功法（如带过牌、翻倍、洗髓抉择）先后打出顺序会影响收益，而纯 `+1 灵力 / +1 法力` 的基础牌符合交换律零亏损；
+  // - 48ms 错峰间隔：既能让每张基础牌飞向弃牌堆的弧线动画与资源跳字清晰错开富有打击感，又能在 5 张全基础牌时 `~200ms` 内丝滑播完不拖慢节奏。
   const handlePlayAllBasics = () => {
     if (playingBasicsRef.current || basicPlayableActions.length === 0) return;
     playingBasicsRef.current = true;
@@ -198,6 +209,25 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
   };
 
   const treasureCap = db.realms[self.realmIndex].treasureCap + (self.lineageId === 'qi' ? 1 : 0);
+
+  // 未手动点「留」字玉印时，为二次确认栏智能预选当前手牌中最值得保留的 1 张高价值非基础牌，并在按钮上直白写出《卡名》：
+  // - 排序优先级：非基础牌（`!isBasic`，如高阶功法/法宝/本命牌）优先于基础牌（吐纳诀/御气术），同档内按购买费用 `cost` 降序；
+  // - 同分稳定性：先 `.reverse()` 再稳定排序，使得多张同费牌并列时优先保留手牌最右侧刚抽到或刚留存的那张；
+  // - 交互收益（Why）：把原本模糊的“自动留 1 张过”具象化为 `留《五气朝元功》过`，玩家无需盲猜系统会替自己留哪张牌。
+  const defaultKeepCandidate =
+    (heldInstanceId ? hand.find((c) => c.instanceId === heldInstanceId) : undefined) ??
+    [...hand]
+      .reverse()
+      .sort((a, b) => {
+        const ca = db.cardById[a.cardId];
+        const cb = db.cardById[b.cardId];
+        const basicDiff = Number(Boolean(ca?.isBasic)) - Number(Boolean(cb?.isBasic));
+        if (basicDiff !== 0) return basicDiff;
+        return (cb?.cost ?? 0) - (ca?.cost ?? 0);
+      })[0];
+  const defaultKeepName = defaultKeepCandidate
+    ? bundle.cards[defaultKeepCandidate.cardId]?.name ?? defaultKeepCandidate.cardId
+    : '';
 
   // 新手防漏打保护（Onboarding Guard）：
   // 若玩家在 TURN_ACTION 阶段手牌里仍有尚未打出的可打卡牌（playActionByInstance.size > 0）便点击「结束回合」，
@@ -226,7 +256,9 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
           paddingRight: 12,
         }}
       >
-        {/* 四维资源双列矩阵：每个资源胶囊同时展示当前数值、3 字直白用途副标与悬停完整来源/花法提示（遵循资源自解释法则） */}
+        {/* 四维资源双列矩阵：每个资源胶囊同时展示当前数值、3 字直白用途副标与悬停完整来源/花法提示（遵循资源自解释法则）
+            - 上排左「灵力」+ 上排右「法力」属于当回合临时能量（回合末清零，鼓励当回合花光）；
+            - 下排左「灵石」+ 下排右「灵草」属于跨回合永久资产（无携带上限，可跨多轮囤积用于坊市竞拍或大境界冲关）。 */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
           {/* 1. 天青蓝灵力球：当回合购买仙市卡牌与突破升境界的核心能量（回合末清零） */}
           <div
@@ -296,32 +328,109 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
           </div>
         </div>
 
-        {/* 牌堆三合一透明检视入口：
-            1. 抽牌堆（统计剩余未抽牌种数量分布，防剧透洗牌顺序）；
-            2. 弃牌堆（挂载 `data-vfx-anchor="discard-pile"` 承接仙市购入新卡的飞牌落点，提示玩家“买来的新牌先入弃牌堆，抽牌堆抽空后洗回手里”）；
-            3. 放逐堆（已被洗髓永久删掉的弱牌与消耗掉的一次性仙丹）。 */}
-        <div style={{ display: 'flex', gap: 5 }}>
+        {/* 牌堆三合一自解释双行入口（悬停即刻在左下唤醒 2.2× 牌袋循环流程图解大卡，点击打开三页签检视弹窗）：
+            1. 抽牌堆 · 待摸的牌（每回自动摸 5 张；当 `deckCount === 0 && discard.length > 0` 时副标变金提示 `摸空待洗!`，预告下次摸牌立即触发弃牌重洗）；
+            2. 弃牌堆 · 打完/新买↺（挂载 `data-vfx-anchor="discard-pile"` 承接买牌飞入落点，直白告知打完与刚买的牌都暂存于此而非作废）；
+            3. 已删牌 · 永久移除（洗髓永久扔掉的小弱牌与已烧掉的丹药，让零桌游经验的新玩家一眼区分“暂存可重洗”与“永久移出循环”）。 */}
+        <div style={{ display: 'flex', gap: 4 }}>
           <button
             className="xx-btn"
-            style={{ padding: '5px 7px', fontSize: '0.86em', flex: 1 }}
+            style={{
+              padding: '3px 6px',
+              fontSize: '0.82em',
+              flex: 1,
+              flexDirection: 'column',
+              gap: 1,
+              lineHeight: 1.15,
+            }}
+            onMouseEnter={() =>
+              setInspectedTarget({
+                kind: 'pile',
+                pileType: 'deck',
+                deckCount: self.deckCount,
+                handCount: hand.length,
+                discardCount: self.discard.length,
+                banishedCount: view.banishedCount,
+                equippedCount: self.treasures.length,
+              })
+            }
+            onMouseLeave={() => setInspectedTarget(null)}
             onClick={() => onOpenPileModal('deck')}
           >
-            {bundle.ui.labelDeck}({self.deckCount})
+            <span>
+              {bundle.ui.labelDeck} <strong>{self.deckCount}</strong>
+            </span>
+            <small style={{ fontSize: '0.74em', color: self.deckCount === 0 && self.discard.length > 0 ? '#fde047' : '#94a3b8' }}>
+              {self.deckCount === 0 && self.discard.length > 0
+                ? isEn
+                  ? 'Reshuffle!'
+                  : '摸空待洗!'
+                : isEn
+                  ? 'To Draw'
+                  : '待摸的牌'}
+            </small>
           </button>
           <button
             data-vfx-anchor="discard-pile"
             className="xx-btn"
-            style={{ padding: '5px 7px', fontSize: '0.86em', flex: 1 }}
+            style={{
+              padding: '3px 6px',
+              fontSize: '0.82em',
+              flex: 1.12,
+              flexDirection: 'column',
+              gap: 1,
+              lineHeight: 1.15,
+            }}
+            onMouseEnter={() =>
+              setInspectedTarget({
+                kind: 'pile',
+                pileType: 'discard',
+                deckCount: self.deckCount,
+                handCount: hand.length,
+                discardCount: self.discard.length,
+                banishedCount: view.banishedCount,
+                equippedCount: self.treasures.length,
+              })
+            }
+            onMouseLeave={() => setInspectedTarget(null)}
             onClick={() => onOpenPileModal('discard')}
           >
-            {bundle.ui.labelDiscard}({self.discard.length})
+            <span>
+              {bundle.ui.labelDiscard} <strong>{self.discard.length}</strong>
+            </span>
+            <small style={{ fontSize: '0.74em', color: '#a7f3d0' }}>
+              {isEn ? 'Used/New↺' : '打完/新买↺'}
+            </small>
           </button>
           <button
             className="xx-btn"
-            style={{ padding: '5px 7px', fontSize: '0.86em' }}
+            style={{
+              padding: '3px 5px',
+              fontSize: '0.82em',
+              flexDirection: 'column',
+              gap: 1,
+              lineHeight: 1.15,
+            }}
+            onMouseEnter={() =>
+              setInspectedTarget({
+                kind: 'pile',
+                pileType: 'banished',
+                deckCount: self.deckCount,
+                handCount: hand.length,
+                discardCount: self.discard.length,
+                banishedCount: view.banishedCount,
+                equippedCount: self.treasures.length,
+              })
+            }
+            onMouseLeave={() => setInspectedTarget(null)}
             onClick={() => onOpenPileModal('banished')}
           >
-            {bundle.ui.labelBanish}({view.banishedCount})
+            <span>
+              {bundle.ui.labelBanish} <strong>{view.banishedCount}</strong>
+            </span>
+            <small style={{ fontSize: '0.74em', color: '#94a3b8' }}>
+              {isEn ? 'Removed' : '永久移除'}
+            </small>
           </button>
         </div>
       </div>
@@ -441,10 +550,16 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
               </button>
               <button
                 className="xx-btn xx-btn-jade"
-                style={{ flex: 1, padding: '4px 5px', fontSize: '0.76em' }}
+                style={{ flex: 1.3, padding: '4px 5px', fontSize: '0.74em' }}
+                title={
+                  defaultKeepName
+                    ? isEn
+                      ? `Keep [${defaultKeepName}] into next turn (+5 new cards = 6 hand cards!)`
+                      : `保留《${defaultKeepName}》带入下一回合（下回合再摸 5 张凑 6 张手牌爆发！）`
+                    : undefined
+                }
                 onClick={() => {
-                  const keepId =
-                    heldInstanceId ?? hand[hand.length - 1]?.instanceId ?? undefined;
+                  const keepId = defaultKeepCandidate?.instanceId;
                   const exactEndAct =
                     view.legalActions.find(
                       (a): a is Extract<GameAction, { type: 'END_TURN' }> =>
@@ -458,7 +573,13 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
                   }
                 }}
               >
-                {isEn ? 'Hold 1' : '留1张过'}
+                {defaultKeepName
+                  ? isEn
+                    ? `Hold ${defaultKeepName}`
+                    : `留《${defaultKeepName}》过`
+                  : isEn
+                    ? 'Hold 1'
+                    : '留1张过'}
               </button>
               <button
                 className="xx-btn"

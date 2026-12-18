@@ -27,7 +27,11 @@
 
 import { getBundle } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
-import { computeBreakthroughRequirement } from '../../engine';
+import {
+  analyzeBoardRouteForPlayer,
+  computeBreakthroughRequirement,
+  computeNextMarketBoatEta,
+} from '../../engine';
 import type { LocaleCode, PlayerView } from '../../shared/types';
 
 /** 回合优先权归属三态：本人常规主回合 / 本人场外打断决断 / 其他修士行动中 */
@@ -190,8 +194,8 @@ export function deriveTurnGuidance(
       goalHeadline,
       goalDeficitText,
       shouldDoAdvice: isZh
-        ? `【${activeActorName}】正在行动… 你可以趁现在点击星盘两侧的道友名牌查看他们的法宝和弃牌堆，或看看右上仙市商店有什么好牌。`
-        : `[${activeActorName}] is acting... Click any rival card beside the Star Board to inspect their Relics & Discard pile.`,
+        ? `【${activeActorName}】正在行动… 你可以趁现在把鼠标移到左侧星盘任意格子上规划长远走位路线，或点击两侧道友名牌查看其法宝与弃牌堆。`
+        : `[${activeActorName}] is acting... Hover any Star Board space to plan your multi-turn route, or click rival cards to inspect their Relics & Discard.`,
     };
   }
 
@@ -261,35 +265,125 @@ export function deriveTurnGuidance(
       tone: 'gold',
     });
 
-    // 智能推导走棋推荐：优先救命补遁令 -> 出山采突破急需灵草 -> 外圈就近捡灵草 -> 正常推进
+    // 智能推导当回与跨回合长线走位规划（严格按生存 -> 破境刚需 -> 近期拍卖红利 -> 远期资源巡航 7 级优先级短路决策）：
+    // 1) 保命补遁令：0 遁令且道基受损（<=2）正站山门时，优先退回宗门免费补令（除非身怀 2+ 灵石且下回合宝船即开拍）；
+    // 2) 出山采草/发育：第 2 轮起或手头 0 灵草/宝船 2 回合内开拍时，引导跨出内圈宗门避免错失外圈机缘与拍卖资格；
+    // 3) 本回直踩灵草：外圈一步可达格刷有野生灵草（🌿）时直接指向该格白捡大境界突破门票；
+    // 4) 坊市卡点抢东道主：身怀 >=2 灵石且万宝楼船 <=3 回合抵港时，指引沿最短路径提前站上目标坊市（成交少付 1 灵石）；
+    // 5) 跨回合追远处灵草：当手头缺下一大境界灵草且 1 步内无草时，用 BFS 指向 `estimatedTurns >= 2` 的最近灵草格第一步落点；
+    // 6) 0 遁令靠向山门：外圈无遁令防身时，引导朝最近山门（O-1/O-4/O-7/O-10）靠拢以便随时退宗避战；
+    // 7) 常规巡航：优先踩带奇遇迷雾（❓）的可达格搏机缘，否则提示悬停星盘任意格查看跨回合路程与抢牌风险。
     const herbMove = moves.find((m) => (view.nodeHerbs[m.targetNodeId] ?? 0) > 0);
     const gateEnterMove = moves.find(
       (m) => db.mapById[m.targetNodeId]?.ring === 'inner' && m.targetNodeId !== self.nodeId,
     );
     const stepOutMove = moves.find((m) => db.mapById[m.targetNodeId]?.ring === 'outer');
+    const boatEta = computeNextMarketBoatEta(view.auctionTokenNodeId);
+    const nextMktId = boatEta.nextMarketNodeId;
+    const nextMktName = bundle.nodes[nextMktId]?.name ?? nextMktId;
+    const mktRoute = analyzeBoardRouteForPlayer(view, nextMktId);
+
+    // 扫描外圈所有野生灵草格中跨回合距离最近的一处（供近处 1 步无草时给出长线赶路方向）：
+    // 仅筛选 `estimatedTurns >= 2` 且第一步落点 `firstStepNodeId` 属于本回合法 `moves` 的草格，保证推荐的 `→ [第一步落点]` 玩家此刻一定点得动。
+    const distantHerbRoutes = Object.entries(view.nodeHerbs)
+      .filter(([nid, cnt]) => cnt > 0 && nid !== self.nodeId)
+      .map(([nid]) => analyzeBoardRouteForPlayer(view, nid))
+      .filter((r) => r.estimatedTurns >= 2 && r.firstStepNodeId !== null)
+      .sort((a, b) => a.estimatedTurns - b.estimatedTurns);
+    const nearestDistantHerb = distantHerbRoutes[0];
+
+    // 若保命遁令已耗尽且不在山门格，扫描最近的外圈山门要冲（O-1/O-4/O-7/O-10）以便下回退宗补令：
+    // 四座外圈山门均匀分布在外环 12 格上（间距 3 格），因此外圈任意位置距最近山门至多 1~2 回合路程。
+    const nearestGateRoute =
+      self.escapeTokens === 0 && !inInner
+        ? (['O-1', 'O-4', 'O-7', 'O-10'] as const)
+            .filter((gid) => gid !== self.nodeId)
+            .map((gid) => analyzeBoardRouteForPlayer(view, gid))
+            .sort((a, b) => a.estimatedTurns - b.estimatedTurns)[0]
+        : undefined;
+
+    const encMove = moves.find((m) => Boolean(view.nodeEncounters?.[m.targetNodeId]));
 
     let moveAdvice = '';
-    if (self.escapeTokens === 0 && gateEnterMove && self.daoBase <= 2) {
+    if (
+      self.escapeTokens === 0 &&
+      gateEnterMove &&
+      self.daoBase <= 2 &&
+      !(self.stones >= 2 && boatEta.turnsUntilNextMarket === 1)
+    ) {
       const nName = bundle.nodes[gateEnterMove.targetNodeId]?.name ?? gateEnterMove.targetNodeId;
       moveAdvice = isZh
-        ? `💡 建议走法：你的保命遁令用光了，点【→ ${nName}】退回安全宗门，立刻免费补满 1 枚遁令！`
+        ? `💡 建议走法：你的保命遁令用光了，点【→ ${nName}(1步)】退回安全宗门，立刻免费补满 1 枚遁令！`
         : `💡 Advice: Your Escape Token is 0—step into [${nName}] to refill 1 free Escape Token!`;
-    } else if (inInner && stepOutMove && (view.round >= 2 || (view.nodeHerbs[stepOutMove.targetNodeId] ?? 0) > 0 || self.herbs === 0)) {
+    } else if (
+      inInner &&
+      stepOutMove &&
+      (view.round >= 2 ||
+        (view.nodeHerbs[stepOutMove.targetNodeId] ?? 0) > 0 ||
+        self.herbs === 0 ||
+        (self.stones >= 2 && boatEta.turnsUntilNextMarket <= 2))
+    ) {
       const nName = bundle.nodes[stepOutMove.targetNodeId]?.name ?? stepOutMove.targetNodeId;
       const hasHerb = (view.nodeHerbs[stepOutMove.targetNodeId] ?? 0) > 0;
+      const boatNotice =
+        self.stones >= 2 && boatEta.turnsUntilNextMarket <= 2
+          ? isZh
+            ? `（⛵宝船再${boatEta.turnsUntilNextMarket}回开拍，待在宗门里无法竞拍！）`
+            : ` (⛵Auction opens in ${boatEta.turnsUntilNextMarket}t—must be in Outer Ring!)`
+          : '';
       moveAdvice = isZh
-        ? `💡 建议走法：点发光的【→ ${nName}${hasHerb ? ' 🌿' : ''}】走出山门！去外圈才能捡灵草、打怪升级和买强力大牌。`
-        : `💡 Advice: Step out to [${nName}${hasHerb ? ' 🌿' : ''}] to gather Herbs, slay Monsters & buy stronger cards!`;
+        ? `💡 建议走法：点闪烁的【→ ${nName}(1步)${hasHerb ? ' 🌿' : ''}】走出山门！去外圈才能捡灵草、打妖兽、买大牌和参加拍卖${boatNotice}`
+        : `💡 Advice: Step out to [${nName}${hasHerb ? ' 🌿' : ''}] to gather Herbs, slay Monsters & join Auctions!${boatNotice}`;
     } else if (herbMove) {
       const nName = bundle.nodes[herbMove.targetNodeId]?.name ?? herbMove.targetNodeId;
       moveAdvice = isZh
-        ? `💡 建议走法：优先走向带 🌿 的【${nName}】，顺手白捡 1 株野生灵草（突破大境界和抵扣灵力全靠它）！`
-        : `💡 Advice: Move to [${nName} 🌿] to pick up a free wild Herb for Realm breakthroughs!`;
-    // 分支 1.3：常规 1~8 级爬升期，精确拆解距离下一级还差几点蓝灵力与几株绿灵草（样例：已有 2 灵需 5 灵 -> "还差 3 点蓝灵力"）
-  } else {
+        ? `💡 建议走法：优先停在带 🌿 的【→ ${nName}】白捡 1 株野生灵草（注意必须最终停在草格才能捡，升大境界和 1 草顶 3 灵力全靠它）！`
+        : `💡 Advice: Stop on [${nName} 🌿] to harvest 1 wild Herb (must end your move on the space)!`;
+    } else if (
+      self.stones >= 2 &&
+      boatEta.turnsUntilNextMarket <= 3 &&
+      mktRoute.estimatedTurns >= 1 &&
+      mktRoute.estimatedTurns <= boatEta.turnsUntilNextMarket &&
+      mktRoute.firstStepNodeId &&
+      moves.some((m) => m.targetNodeId === mktRoute.firstStepNodeId)
+    ) {
+      const step1Name = bundle.nodes[mktRoute.firstStepNodeId]?.name ?? mktRoute.firstStepNodeId;
       moveAdvice = isZh
-        ? '💡 建议走法：点击下方星盘上亮起金圈的格子（或直接点本栏右侧的金色目的地按钮）走出这一步！'
-        : '💡 Advice: Click any glowing gold ring on the Star Compass (or quick destination button) to move!';
+        ? `💡 长线路线（抢拍卖折扣）：⛵宝船再 ${boatEta.turnsUntilNextMarket} 回合抵【${nextMktName}】开拍！你有 ${self.stones} 枚灵石，建议朝【→ ${step1Name}】走提前占住坊市格（成交少付 1 灵石，拍得神装直放抽牌堆顶）！`
+        : `💡 Route Plan: ⛵Boat reaches [${nextMktName}] in ${boatEta.turnsUntilNextMarket}t! Head via [→ ${step1Name}] to claim the -1 Stone Market Host discount!`;
+    } else if (
+      nearestDistantHerb &&
+      nearestDistantHerb.firstStepNodeId &&
+      moves.some((m) => m.targetNodeId === nearestDistantHerb.firstStepNodeId)
+    ) {
+      const herbNodeName =
+        bundle.nodes[nearestDistantHerb.targetNodeId]?.name ?? nearestDistantHerb.targetNodeId;
+      const step1Name =
+        bundle.nodes[nearestDistantHerb.firstStepNodeId]?.name ?? nearestDistantHerb.firstStepNodeId;
+      moveAdvice = isZh
+        ? `💡 长线路线（跨回合追草）：最近的野生灵草在【${herbNodeName}】（约 ${nearestDistantHerb.estimatedTurns} 回合可达），本回先走【→ ${step1Name}】赶路，下回即可采摘！`
+        : `💡 Route Plan: Nearest wild Herb is at [${herbNodeName}] (~${nearestDistantHerb.estimatedTurns} turns away) — move to [→ ${step1Name}] first!`;
+    } else if (
+      nearestGateRoute &&
+      nearestGateRoute.firstStepNodeId &&
+      moves.some((m) => m.targetNodeId === nearestGateRoute.firstStepNodeId)
+    ) {
+      const gateName =
+        bundle.nodes[nearestGateRoute.targetNodeId]?.name ?? nearestGateRoute.targetNodeId;
+      const step1Name =
+        bundle.nodes[nearestGateRoute.firstStepNodeId]?.name ?? nearestGateRoute.firstStepNodeId;
+      moveAdvice = isZh
+        ? `💡 长线路线（补保命遁令）：你的宗门遁令为 0，最近的山门是【${gateName}】，建议朝【→ ${step1Name}】靠拢以便随时进宗门免费补满遁令！`
+        : `💡 Route Plan: Escape Token is 0 — move toward [${gateName}] via [→ ${step1Name}] so you can enter a Sect to refill it!`;
+    } else if (encMove) {
+      const encName = bundle.nodes[encMove.targetNodeId]?.name ?? encMove.targetNodeId;
+      moveAdvice = isZh
+        ? `💡 建议走法：走向带 ❓ 的【→ ${encName}】触发大荒奇遇（选项 A 100% 稳拿奖励，选项 B 掷骰拼高回报；悬停星盘任一格可查看跨回合路线）！`
+        : `💡 Advice: Move to [${encName} ❓] to trigger a Wilds Encounter (hover any space on the board to see multi-turn routes)!`;
+    } else {
+      moveAdvice = isZh
+        ? '💡 建议走法：点击星盘上标有【1步/2步】的金圈格子（把鼠标移到远处的坊市、山门或草格上，左下会直接帮你算好几回合能到）！'
+        : '💡 Advice: Click any gold space marked with step count (hover any distant Market, Gate or Herb space to see turns-to-reach)!';
     }
 
     return {
@@ -324,7 +418,7 @@ export function deriveTurnGuidance(
   if (upgrades.length > 0) {
     canDoChips.push({
       id: 'upgrade_lineage',
-      label: isZh ? '✨ 可升级职业功法！' : '✨ Class Upgrade Ready!',
+      label: isZh ? '✨ 可升级流派心法！' : '✨ Heart Art Upgrade Ready!',
       tone: 'jade',
     });
   }
@@ -416,12 +510,12 @@ export function deriveTurnGuidance(
       : `💡 Next Step: Click [⚡ Level Up Realm] on the right to reach ${nextRealmName} (chain more if Qi suffices)!`;
   } else if (upgrades.length > 0) {
     actionAdvice = isZh
-      ? '💡 建议下一步：你的妖兽战利品凑够啦！点击右下功法条上的金色升级按钮永久强化职业！'
-      : '💡 Next Step: Trophies ready! Click the gold Upgrade button on your Class Art bar!';
+      ? '💡 建议下一步：你的心法升级材料凑够啦！点击右下流派心法条上的金色升级按钮永久强化被动与战力！'
+      : '💡 Next Step: Heart Art Trophies ready! Click the gold Upgrade button on your Heart Art bar!';
   } else if (slays.length > 0) {
     actionAdvice = isZh
-      ? `💡 建议下一步：你的法力够讨伐右上【👹 妖兽】（可选 ${slays.length} 只）！打败它立得灵石和职业升级材料！`
-      : '💡 Next Step: Spend Mana to defeat a [👹 Monster] in the Shop for Stones & Trophies!';
+      ? `💡 建议下一步：你的法力够讨伐右上【👹 妖兽】（可选 ${slays.length} 只）！打败它立得灵石和流派心法升级材料！`
+      : '💡 Next Step: Spend Mana to defeat a [👹 Monster] in the Shop for Stones & Heart Art Trophies!';
   } else if (buys.length > 0) {
     actionAdvice = isZh
       ? `💡 建议下一步：你还有 ${self.qi} 点灵力（回合结束会清零），去右上仙市商店挑 1 张好牌买进牌库吧！`

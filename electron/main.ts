@@ -209,9 +209,11 @@ function registerIpcHandlers(bridge: SteamPlatformBridge): void {
     };
   });
   ipcMain.handle('steam:status', () => bridge.getStatus());
-  ipcMain.handle('steam:save', (_ev, json: string) => bridge.saveGame(json));
-  ipcMain.handle('steam:load', () => bridge.loadGame());
-  ipcMain.handle('steam:clear-save', () => bridge.clearSave());
+  ipcMain.handle('steam:save', (_ev, json: string, slot?: 'solo' | 'ranked') =>
+    bridge.saveGame(json, slot),
+  );
+  ipcMain.handle('steam:load', (_ev, slot?: 'solo' | 'ranked') => bridge.loadGame(slot));
+  ipcMain.handle('steam:clear-save', (_ev, slot?: 'solo' | 'ranked') => bridge.clearSave(slot));
   ipcMain.handle('steam:save-profile', (_ev, json: string) => bridge.saveProfile(json));
   ipcMain.handle('steam:load-profile', () => bridge.loadProfile());
   ipcMain.handle('steam:unlock-ach', (_ev, id: string) => bridge.unlockAchievement(id));

@@ -8,7 +8,32 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+/**
+ * 仅在生产打包阶段（`vite build` / `npm run build:steam`）向 `dist/index.html` 注入严格 `script-src 'self'` CSP 标头：
+ * - 开发期 `npm run dev` 不注入该标签，确保 `@vitejs/plugin-react` 的 React Fast Refresh 内联引导脚本零报错运行；
+ * - 生产打包产物 `dist/index.html` 100% 带有严密 CSP，彻底阻断 Electron 桌面端潜在外部脚本注入。
+ */
+function productionCspPlugin(): Plugin {
+  return {
+    name: 'xianxia-production-csp',
+    apply: 'build',
+    transformIndexHtml() {
+      return [
+        {
+          tag: 'meta',
+          attrs: {
+            'http-equiv': 'Content-Security-Policy',
+            content:
+              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' ws: wss:; worker-src 'self' blob:; font-src 'self' data:;",
+          },
+          injectTo: 'head',
+        },
+      ];
+    },
+  };
+}
 
 /**
  * 递归扫描 public/assets/ 目录，收集所有已就绪的外部美术（.webp/.png/.jpg/.svg）与音频（.ogg/.mp3/.wav）相对路径。
@@ -38,7 +63,7 @@ function scanAvailableCustomAssets(): string[] {
 // 导出同构 Vite/Vitest 配置：define 在编译期将已存在的外部美术相对路径固化为只读静态数组，运行期零磁盘扫描开销
 export default defineConfig({
   base: './',
-  plugins: [react()],
+  plugins: [react(), productionCspPlugin()],
   define: {
     __ASSET_FILES__: JSON.stringify(scanAvailableCustomAssets()),
   },

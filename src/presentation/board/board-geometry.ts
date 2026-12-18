@@ -120,7 +120,7 @@ export function computeBoardTypographyMetrics(
     orbRadius: round1(11 * zoom),
     orbFontSize: round1(10.5 * zoom),
     boatRadialOffset: round1(49 * zoom),
-    boatWidth: round1((isEn ? 88 : 66) * zoom),
+    boatWidth: round1((isEn ? 92 : 76) * zoom),
     boatHeight: round1(25 * zoom),
     boatFontSize: round1(11.5 * zoom),
     tokenRadius: round1(21.5 * zoom),

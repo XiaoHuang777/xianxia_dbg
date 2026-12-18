@@ -52,6 +52,9 @@
 //    - 仅当一件循环法宝无主动激发动作（如纯被动《青罡飞剑》）且玩家法宝槽已满需要腾位穿新法宝时，才展示素雅【卸下】微钮，杜绝两枚微钮挤爆 44u 单格宽度。
 // 13. 天道追赶折扣回显契约：
 //    - 当场上最高领跑者领先本人至少 2 小阶时，`baseBtReq.trailblazerDiscount > 0`，面板右上角显式拼出 `[追赶-N]`，让落后玩家直观感知破风追赶红利。
+// 14. v0.3.8「流派心法」术语消歧与升级/献祭材料透明回显契约：
+//    - 右下角模块 C 统一标注 `心法 Lv1 / Lv2` 与 `心法材料 / 心法经验`，与手牌区 `📜 功法` 卡牌彻底区分；
+//    - `summarizeConsumedTrophies(up.trophyIds)` 将引擎选定的最低溢出战利品组合展开为具体材料后缀（如 `升Lv2 (-玄铁)`、`转御剑谪仙 (-玄铁·灵蕴)`），魔修 `mo_sacrifice` 同步标出 `(1经验·玄铁)`，杜绝盲点误耗稀有双词条战利品。
 
 import React, { useEffect, useState } from 'react';
 import {
@@ -188,24 +191,35 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
   const heldBagPrefix =
     self.trophies.length > 0
       ? isEn
-        ? `Held Trophies: ${totalTrophyExp} Exp [${heldMaterialsInline}] ｜ `
-        : `已攒功法材料：${totalTrophyExp}点经验 [${heldMaterialsInline}] ｜ `
+        ? `Held Heart Art Trophies: ${totalTrophyExp} Exp [${heldMaterialsInline}] ｜ `
+        : `已攒心法材料：${totalTrophyExp}点心法经验 [${heldMaterialsInline}] ｜ `
       : isEn
-        ? 'Defeat 👹 Monsters in Outer Shop to get Upgrade Materials! ｜ '
-        : '打败右上外圈商店的【👹妖兽】掉落升级材料！ ｜ ';
+        ? 'Defeat 👹 Monsters in Outer Shop to get Heart Art Materials! ｜ '
+        : '打败右上外圈商店的【👹妖兽】掉落心法升级材料！ ｜ ';
 
   const upgradeHoverSummary =
     self.lineageLevel === 1
       ? isEn
         ? `${heldBagPrefix}Lv2 Needs: EXP ${totalTrophyExp}/${linCfg.lv2.reqExp} + ${formatMaterialReq(linCfg.lv2.reqMaterials)}`
-        : `${heldBagPrefix}升Lv2条件：经验 ${totalTrophyExp}/${linCfg.lv2.reqExp} + ${formatMaterialReq(linCfg.lv2.reqMaterials)}`
+        : `${heldBagPrefix}升Lv2条件：心法经验 ${totalTrophyExp}/${linCfg.lv2.reqExp} + ${formatMaterialReq(linCfg.lv2.reqMaterials)}`
       : self.lineageLevel === 2
         ? isEn
           ? `${heldBagPrefix}Lv3-A: EXP ${totalTrophyExp}/${linCfg.lv3A.reqExp}+${formatMaterialReq(linCfg.lv3A.reqMaterials)} ｜ Lv3-B: ${formatMaterialReq(linCfg.lv3B.reqMaterials)}`
           : `${heldBagPrefix}升3级A【${linText?.lv3AName}】：经验${totalTrophyExp}/${linCfg.lv3A.reqExp}+${formatMaterialReq(linCfg.lv3A.reqMaterials)} ｜ B【${linText?.lv3BName}】：${formatMaterialReq(linCfg.lv3B.reqMaterials)}`
         : isEn
-          ? 'Max Level Reached'
-          : '功法已满级转职';
+          ? 'Heart Art Max Level Reached'
+          : '流派心法已满级转职';
+
+  // 将指定战利品 ID 集合压成简明消耗材料标签（如 `"玄铁"` 或 `"玄铁·灵蕴"`），消除升级/献祭消耗盲盒感
+  const summarizeConsumedTrophies = (ids: ReadonlyArray<string>): string => {
+    const mats: string[] = [];
+    for (const tid of ids) {
+      const tr = self.trophies.find((x) => x.id === tid);
+      if (!tr) continue;
+      mats.push(tr.materials.map((m) => bundle.materials[m] ?? m).join('/'));
+    }
+    return mats.filter(Boolean).join('·');
+  };
 
   // 将流派主动神通动作转换为单行紧凑短按钮文案（控制在 6~8 个汉字以内，确保单行功法条右侧不换行挤压标题）：
   // - `dan_qi` / `dan_heal` / `dan_poison`：丹修神农百草经主动烧草转化灵力、修补受损道基或远程毒损外圈对手；
@@ -223,8 +237,9 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
       }
       case 'mo_sacrifice': {
         const tr = self.trophies.find((x) => x.id === act.trophyId);
+        const matStr = tr ? tr.materials.map((m) => bundle.materials[m] ?? m).join('/') : '';
         const trTag = tr
-          ? `(${tr.exp}${isEn ? 'Exp' : '经验'})`
+          ? `(${tr.exp}${isEn ? 'Exp' : '经验'}${matStr ? `·${matStr}` : ''})`
           : '';
         return isEn ? `🔥 -Trophy${trTag}→+2Qi` : `🔥 献祭${trTag}+2灵力`;
       }
@@ -610,7 +625,9 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
               >
                 {linText?.artName} ·{' '}
                 {self.lineageLevel < 3
-                  ? `Lv${self.lineageLevel}`
+                  ? isEn
+                    ? `Heart Art Lv${self.lineageLevel}`
+                    : `心法 Lv${self.lineageLevel}`
                   : self.lineageBranch === 'B'
                     ? linText?.lv3BName
                     : linText?.lv3AName}
@@ -656,23 +673,34 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
 
           {/* 右半区：当战利品凑齐升级配方时弹出鎏金升级按钮；流派神通候选 <=2 时平铺，>2 时收纳为紧凑上弹浮层，既不漏掉任何目标又守住右栏一屏零滚动 */}
           <div style={{ display: 'flex', gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end', position: 'relative' }}>
-            {Array.from(upgradeMap.values()).map((up, idx) => (
-              <button
-                key={idx}
-                className="xx-btn xx-btn-gold"
-                style={{ padding: '3px 7px', fontSize: '0.8em' }}
-                onClick={() => onAction(up)}
-              >
-                ✨{' '}
-                {up.targetLevel === 2
-                  ? isEn
-                    ? 'Lv2'
-                    : '升Lv2'
-                  : isEn
-                    ? `${up.branch}`
-                    : `转${up.branch === 'B' ? linText?.lv3BName : linText?.lv3AName}`}
-              </button>
-            ))}
+            {Array.from(upgradeMap.values()).map((up, idx) => {
+              const costMatText = summarizeConsumedTrophies(up.trophyIds);
+              const costBadge = costMatText ? ` (-${costMatText})` : '';
+              return (
+                <button
+                  key={idx}
+                  className="xx-btn xx-btn-gold"
+                  style={{ padding: '3px 7px', fontSize: '0.78em' }}
+                  title={
+                    costMatText
+                      ? isEn
+                        ? `Consumes Heart Art Trophy: ${costMatText}`
+                        : `本次升级将消耗心法材料：${costMatText}`
+                      : undefined
+                  }
+                  onClick={() => onAction(up)}
+                >
+                  ✨{' '}
+                  {up.targetLevel === 2
+                    ? isEn
+                      ? `Lv2${costBadge}`
+                      : `升Lv2${costBadge}`
+                    : isEn
+                      ? `${up.branch}${costBadge}`
+                      : `转${up.branch === 'B' ? linText?.lv3BName : linText?.lv3AName}${costBadge}`}
+                </button>
+              );
+            })}
 
             {lineageSkills.length <= 2 ? (
               lineageSkills.map((sk, idx) => (

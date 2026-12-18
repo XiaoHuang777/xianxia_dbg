@@ -365,8 +365,8 @@ export class PresentationDirector {
           if (herbsGain > 0) rewardParts.push(isEn ? `+${herbsGain} Herbs` : `+${herbsGain}灵草`);
           const trophySuffix = mCfg
             ? isEn
-              ? ` & Trophy [+${mCfg.trophyExp} Exp · ${matNames}]`
-              : ` 与功法升级材料【+${mCfg.trophyExp}经验 · ${matNames}】`
+              ? ` & Heart Art Trophy [+${mCfg.trophyExp} Exp · ${matNames}]`
+              : ` 与流派心法材料【+${mCfg.trophyExp}心法经验 · ${matNames}】`
             : '';
           logs.push(
             this.makeLog(view.round, 'combat', [

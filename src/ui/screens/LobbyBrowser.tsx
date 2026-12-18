@@ -234,17 +234,10 @@ export const LobbyBrowser: React.FC<LobbyBrowserProps> = ({
           >
             {errorMsg}
             {!connected && (
-              <div style={{ color: '#e2e8f0', marginTop: 6, fontSize: '0.92em' }}>
-                {isZh ? (
-                  <>
-                    本地多窗口联调指引：先在终端运行 <code>npm run dev:relay</code>，再开 2~4
-                    个窗口进入本大厅即可同机联测 4 位密令房、快捷传音与关房主自动迁移！
-                  </>
-                ) : (
-                  <>
-                    Local multi-window test: Run <code>npm run dev:relay</code> in terminal first!
-                  </>
-                )}
+              <div style={{ color: '#e2e8f0', marginTop: 6, fontSize: '0.92em', lineHeight: 1.5 }}>
+                {isZh
+                  ? '提示：请确认上方仙盟中继服务已开启，或填写房主提供的局域网/公网中继地址（如 ws://192.168.x.x:8787）后重试；若需离线单人游玩，可直接返回主殿进入【秘境历练】或【论道天梯】！'
+                  : 'Tip: Please check that the Relay Server is online or enter your host’s LAN/public ws:// address; for offline play, use Solo Expedition or Ranked Ladder from the Main Hub!'}
               </div>
             )}
           </div>

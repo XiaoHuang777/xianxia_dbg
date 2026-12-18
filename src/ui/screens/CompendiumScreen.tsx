@@ -165,7 +165,7 @@ export const CompendiumScreen: React.FC<CompendiumScreenProps> = ({ locale, onBa
             {(
               [
                 { id: 'cards', zh: '🃏 百器神通典籍', en: '🃏 Cards' },
-                { id: 'lineages', zh: '⚔️ 六脉功法转职', en: '⚔️ 6 Lineages' },
+                { id: 'lineages', zh: '⚔️ 六脉心法转职', en: '⚔️ 6 Heart Arts' },
                 { id: 'encounters', zh: '❓ 大荒十六奇遇', en: '❓ 16 Encounters' },
                 { id: 'map', zh: '🧭 周天十六星宿', en: '🧭 16 Star Nodes' },
               ] as const

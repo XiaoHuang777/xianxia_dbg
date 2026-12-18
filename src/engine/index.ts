@@ -105,6 +105,7 @@ import {
 import {
   applyBreakthroughAction,
   computeBreakthroughRequirement,
+  computeTribulationFixedBonus,
   computeTribulationTargetScore,
   getLegalBreakthroughActions,
   resolveTribulationRoll,
@@ -122,7 +123,16 @@ import {
   initiateCombatOrTokenWindow,
   resolveEscapeTokenDecision,
 } from './rules/combat-snatch';
-import { getLegalMoveOptions, getOuterDistance } from './rules/map-logic';
+import {
+  analyzeBoardRouteForPlayer,
+  computeNextMarketBoatEta,
+  computePlayerMoveBreakdown,
+  getLegalMoveOptions,
+  getOuterDistance,
+  type BoardRouteAnalysis,
+  type MarketBoatEta,
+  type PlayerMoveBreakdown,
+} from './rules/map-logic';
 import {
   applyLineageSkillAction,
   applyLineageUpgrade,
@@ -133,21 +143,29 @@ import {
 } from './rules/monster-lineage';
 
 export {
+  analyzeBoardRouteForPlayer,
   computeActualAuctionPayment,
   computeAuctionBasePrice,
   computeBreakthroughRequirement,
   computeCombatPowerBreakdown,
   computeEscapeStoneCost,
+  computeNextMarketBoatEta,
+  computePlayerMoveBreakdown,
+  computeTribulationFixedBonus,
   computeTribulationTargetScore,
   getActivePvpManaCost,
   getBuyCardQiCost,
   getMonsterManaCost,
+  getOuterDistance,
   getPlayerLineageTier,
   isTreasureConcealedOnEquip,
   projectEventsForViewer,
   registerSpellEffects,
   registerTreasureEffects,
   SeededRng,
+  type BoardRouteAnalysis,
+  type MarketBoatEta,
+  type PlayerMoveBreakdown,
 };
 
 /** 开局单名入座玩家配置：若 isBot=true 且未指定 botProfile，将按席位轮询分配 4 种差异化 AI 性格 */

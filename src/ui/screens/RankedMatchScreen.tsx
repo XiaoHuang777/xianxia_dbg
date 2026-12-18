@@ -46,11 +46,13 @@ import { getProfileSync, RANK_TIER_META } from '../../data/profile-store';
 import { DevWsTransport } from '../../net/dev-ws-transport';
 import { audioBus } from '../../presentation/audio/audio-bus';
 import type { DaoRankTier } from '../../shared/profile';
-import type { GameTransport, StateSyncEnvelope } from '../../shared/transport';
+import type { GameTransport, SaveSnapshot, StateSyncEnvelope } from '../../shared/transport';
 import type { AiDifficulty, LineageId, LocaleCode } from '../../shared/types';
 
 export interface RankedMatchScreenProps {
   locale: LocaleCode;
+  savedRankedSnapshot?: SaveSnapshot | null;
+  onResumeRankedSave?: () => void;
   onStartOnlineRanked: (transport: GameTransport, env: StateSyncEnvelope) => void;
   onStartAiFilledRanked: (cfg: { humanLineage: LineageId; difficulty: AiDifficulty }) => void;
   onBack: () => void;
@@ -67,6 +69,8 @@ function mapRankTierToDifficulty(tier: DaoRankTier): AiDifficulty {
 
 export const RankedMatchScreen: React.FC<RankedMatchScreenProps> = ({
   locale,
+  savedRankedSnapshot,
+  onResumeRankedSave,
   onStartOnlineRanked,
   onStartAiFilledRanked,
   onBack,
@@ -191,6 +195,32 @@ export const RankedMatchScreen: React.FC<RankedMatchScreenProps> = ({
             ← {isZh ? '返回主殿' : 'Back'}
           </button>
         </div>
+
+        {/* 未完结天梯补位对局独立续玩入口（与主殿普通单机秘境存档物理分槽，互不覆盖） */}
+        {savedRankedSnapshot && onResumeRankedSave && !searching && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+              background: 'rgba(120, 83, 20, 0.34)',
+              border: '1.5px solid #facc15',
+              borderRadius: 10,
+              padding: '10px 16px',
+            }}
+          >
+            <div style={{ color: '#fef08a', fontWeight: 700 }}>
+              📜{' '}
+              {isZh
+                ? `检测到未完结的天梯对局（第 ${savedRankedSnapshot.fullState.round} 轮 · 与单机秘境独立保存）`
+                : `Unfinished Ranked match found (Round ${savedRankedSnapshot.fullState.round})`}
+            </div>
+            <button className="xx-btn xx-btn-gold" onClick={onResumeRankedSave}>
+              🏆 {isZh ? '继续未完天梯对局' : 'Resume Ranked Match'}
+            </button>
+          </div>
+        )}
 
         {/* 六大修真段位阶梯总览 */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 8 }}>
