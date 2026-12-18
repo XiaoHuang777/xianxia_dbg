@@ -113,6 +113,7 @@ export function deriveTurnGuidance(
         : 'Final Tribulation';
   const btReq = computeBreakthroughRequirement(self, undefined, false, view);
   const inInner = db.mapById[self.nodeId]?.ring === 'inner';
+  const hasLegalBreakthrough = view.legalActions.some((a) => a.type === 'BREAKTHROUGH');
 
   let goalHeadline = '';
   let goalDeficitText = '';
@@ -134,10 +135,10 @@ export function deriveTurnGuidance(
       goalDeficitText = isZh
         ? `需走出山门到外圈，并交 ${btReq.reqQi} 灵力 + ${btReq.reqHerbs} 灵草（当前灵草 ${self.herbs}/${btReq.reqHerbs}）。`
         : `Step out to Outer Ring and pay ${btReq.reqQi} Qi + ${btReq.reqHerbs} Herbs (${self.herbs}/${btReq.reqHerbs}).`;
-    } else if (qiLack === 0 && herbLack === 0) {
+    } else if ((qiLack === 0 && herbLack === 0) || hasLegalBreakthrough) {
       goalDeficitText = isZh
-        ? '✅ 灵力与灵草已凑齐！点下方金色按钮引动问鼎天劫！'
-        : '✅ Qi and Herbs ready! Click the gold button below to start Final Tribulation!';
+        ? '✅ 条件已达成！点下方突破按钮即可引动问鼎天劫！'
+        : '✅ Ready! Click the Breakthrough button below to start Final Tribulation!';
     } else {
       goalDeficitText = isZh
         ? `引天劫需 ${btReq.reqQi} 灵力 + ${btReq.reqHerbs} 灵草（差 ${qiLack} 灵力、${herbLack} 灵草）。`
@@ -153,6 +154,10 @@ export function deriveTurnGuidance(
       goalDeficitText = isZh
         ? `✅ 点数够啦！点金色【突破升级】升到 ${nextRealmName}（剩余点数够还能继续连升）！`
         : `✅ Ready! Click [Level Up Realm] to reach ${nextRealmName} (chain more if Qi suffices)!`;
+    } else if (hasLegalBreakthrough) {
+      goalDeficitText = isZh
+        ? `✅ 已可通过烧灵草抵灵力（或吞服破境丹）立即突破到 ${nextRealmName}！`
+        : `✅ Ready via burning extra Herbs or Pill discount to reach ${nextRealmName}!`;
     } else {
       const parts: string[] = [];
       if (qiLack > 0) {
@@ -185,8 +190,8 @@ export function deriveTurnGuidance(
       goalHeadline,
       goalDeficitText,
       shouldDoAdvice: isZh
-        ? `【${activeActorName}】正在行动… 你可以趁现在点顶栏对手头像看看他们的法宝和弃牌堆，或看看右上仙市有什么好牌。`
-        : `[${activeActorName}] is acting... Click any rival portrait above to inspect their Relics & Discard pile.`,
+        ? `【${activeActorName}】正在行动… 你可以趁现在点击星盘两侧的道友名牌查看他们的法宝和弃牌堆，或看看右上仙市商店有什么好牌。`
+        : `[${activeActorName}] is acting... Click any rival card beside the Star Board to inspect their Relics & Discard pile.`,
     };
   }
 

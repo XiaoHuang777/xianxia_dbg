@@ -11,6 +11,16 @@ contextBridge.exposeInMainWorld('xianxiaBridge', {
   // 切换宿主窗口无边框全屏（true=全屏铺满，false=回落至居中窗口）并回传实际状态
   setFullscreen: (enable: boolean): Promise<boolean> =>
     ipcRenderer.invoke('window:set-fullscreen', enable),
+  // 订阅宿主窗口原生全屏切换事件（例如玩家按 F11 热键时同步更新前端设置持久化）
+  onFullscreenChanged: (cb: (fullscreen: boolean) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, fullscreen: boolean) => {
+      cb(Boolean(fullscreen));
+    };
+    ipcRenderer.on('window:fullscreen-changed', handler);
+    return () => {
+      ipcRenderer.removeListener('window:fullscreen-changed', handler);
+    };
+  },
   // 联动应用居中窗口/全屏模式与指定分辨率档位（'system' 默认跟随系统工作区，或 '1280x720'~'3840x2160' 精准居中）
   applyDisplayMode: (opts: {
     fullscreen: boolean;

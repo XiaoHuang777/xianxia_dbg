@@ -2,6 +2,12 @@
 // 设计背景：为支撑卡牌游戏后续扩展上百张新卡/新流派/DLC 卡包，将原本单一巨型 switch 改造为按 cardId 索引的处理器注册表。
 // 后续 AI 开发新扩展包时，只需在 src/engine/effects/ 下新增一个独立效果文件调用 registerSpellEffects / registerTreasureEffects，
 // 零修改引擎核心状态机与既有卡包代码即可无缝接入。
+//
+// v0.3.7 注册表完整性与挂起栈安全防护契约：
+// 1. 重复注册硬拦截：`registerSpellEffects` 与 `registerTreasureEffects` 在检测到重复 `cardId` 时立即抛错，防止扩展包静默覆盖核心卡效果；
+// 2. 条件洗髓防空框（`pushBanishChoiceIfAvailable`）：仅当玩家当前手牌 + 弃牌堆确实存在至少 1 张符合 `basicOnly` 过滤条件的候选牌时才压入 `BANISH_CARDS`，
+//    若玩家已达成极限精简牌组无可删之牌，自动静默跳过弹窗避免打断出牌节奏；
+// 3. 奇遇空牌库容错：当罕见扩展配置下奇遇牌堆与弃牌堆均为空时安全短路返回，杜绝 `undefined` 事件 ID 压入挂起栈。
 
 import { loadGameDatabase } from '../../data/loader';
 import type { GameEvent } from '../../shared/events';
@@ -155,8 +161,30 @@ export function activateRegisteredTreasure(
   if (idx < 0) {
     throw new Error(`未装备法宝: ${instanceId}`);
   }
+  const candidate = player.treasures[idx];
+  const cfg = db.cardById[candidate.cardId];
+  if (cfg.treasure?.activeTiming !== 'action') {
+    throw new Error(`法宝 ${candidate.cardId} 不支持在行动阶段主动激发`);
+  }
+  if ((player.turnFlags.activatedTreasureIds ?? []).includes(candidate.instanceId)) {
+    throw new Error(`法宝 ${candidate.instanceId} 本回合已主动激发过`);
+  }
+  if (candidate.cardId === 'auc_poyingdan') {
+    throw new Error('紫府破婴丹仅限在大境瓶颈冲关时配套服用');
+  }
+  if (
+    candidate.cardId === 'auc_zhujidan' &&
+    (player.realmIndex < 3 || db.realms[player.realmIndex]?.isBottleneck)
+  ) {
+    throw new Error('筑基灵丹单服仅限筑基及以上非瓶颈小阶使用');
+  }
+  if (
+    candidate.cardId === 'auc_jiedandan' &&
+    (player.realmIndex < 6 || db.realms[player.realmIndex]?.isBottleneck)
+  ) {
+    throw new Error('九转结金丹单服仅限结丹及以上非瓶颈小阶使用');
+  }
   const [equipped] = player.treasures.splice(idx, 1);
-  const cfg = db.cardById[equipped.cardId];
   if (!player.turnFlags.activatedTreasureIds) {
     player.turnFlags.activatedTreasureIds = [];
   }

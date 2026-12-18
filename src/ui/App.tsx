@@ -106,7 +106,6 @@ import { TutorialTrialScreen } from './screens/TutorialTrialScreen';
 import {
   applyAndSaveDisplayPreferences,
   loadDisplayPreferences,
-  nextFontZoomStep,
   syncWindowDisplayMode,
   type DisplayPreferences,
 } from './state/display-prefs';
@@ -145,6 +144,8 @@ export const App: React.FC = () => {
   const [matchMeta, setMatchMeta] = useState<MatchMetaContext | undefined>(undefined);
   const [lastSoloSetup, setLastSoloSetup] = useState<SinglePlayerSetupConfig | null>(null);
   const [trialEntryStageId, setTrialEntryStageId] = useState<'prologue' | null>(null);
+  // 递增会话键：确保每次同配置重开、切换模式或读档续玩时完整重挂载 GameTable，零残留旧局战报与引用
+  const [tableSessionKey, setTableSessionKey] = useState(0);
 
   const [steamStatus, setSteamStatus] = useState<{ available: boolean; playerName: string }>({
     available: false,
@@ -178,7 +179,43 @@ export const App: React.FC = () => {
         document.documentElement.style.setProperty('--table-bg-image', tableBg);
       }
     }
+    // 订阅原生窗口 F11 / OS 全屏状态变更推送，保持设置中心开关与真实窗口状态实时对齐
+    const unsubFullscreen =
+      typeof window !== 'undefined'
+        ? window.xianxiaBridge?.onFullscreenChanged?.((full) => {
+            setDisplayPrefs((prev) => {
+              if (prev.fullscreen === full) return prev;
+              const updated = { ...prev, fullscreen: full };
+              applyAndSaveDisplayPreferences(updated);
+              return updated;
+            });
+          })
+        : undefined;
+    return () => {
+      if (typeof unsubFullscreen === 'function') {
+        unsubFullscreen();
+      }
+    };
   }, []);
+
+  // 全局顶层模态 ESC 捕获层：当仙门律典、系统设置或制作鸣谢打开时，优先在捕获阶段消费 Escape 关闭最顶层弹窗，避免穿透到底层 GameTable 误开关暂停菜单
+  useEffect(() => {
+    if (!rulebookOpen && !settingsOpen && !creditsOpen) return;
+    const onKeyCapture = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (rulebookOpen) {
+        setRulebookOpen(false);
+      } else if (settingsOpen) {
+        setSettingsOpen(false);
+      } else if (creditsOpen) {
+        setCreditsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyCapture, true);
+    return () => window.removeEventListener('keydown', onKeyCapture, true);
+  }, [rulebookOpen, settingsOpen, creditsOpen]);
 
   // 每次返回太虚主殿时自动刷新单机未完结存档快照，并按当前所处大殿平滑切换对应场景国风配乐
   useEffect(() => {
@@ -196,17 +233,6 @@ export const App: React.FC = () => {
   const handleUpdatePrefs = (next: DisplayPreferences) => {
     setDisplayPrefs(next);
     applyAndSaveDisplayPreferences(next);
-  };
-
-  const handleToggleFullscreen = () => {
-    const nextFull = !displayPrefs.fullscreen;
-    handleUpdatePrefs({ ...displayPrefs, fullscreen: nextFull });
-    void syncWindowDisplayMode(nextFull, displayPrefs.resolution);
-  };
-
-  const handleCycleFontZoom = () => {
-    const nextZoom = nextFontZoomStep(displayPrefs.fontZoom);
-    handleUpdatePrefs({ ...displayPrefs, fontZoom: nextZoom });
   };
 
   const handleChangeLocale = (next: LocaleCode) => {
@@ -236,6 +262,12 @@ export const App: React.FC = () => {
         challengeModifiers: cfg.challengeModifiers,
       },
       aiDelay,
+      {
+        mode: 'solo',
+        seed,
+        difficulty: cfg.difficulty,
+        tribulationTier: cfg.tribulationTier,
+      },
     );
     setMatchMeta({
       mode: 'solo',
@@ -245,10 +277,11 @@ export const App: React.FC = () => {
     });
     setInitialEnvelope(null);
     setActiveTransport(transport);
+    setTableSessionKey((k) => k + 1);
     setScreen('table');
   };
 
-  // 启动同段位拟真 AI 补位的论道天梯对局（正常计入天梯段位道星升降）
+  // 启动同段位拟真 AI 补位的论道天梯对局（正常计入天梯段位道星升降，并将 mode='ranked' 写入存档防退回主殿洗分）
   const handleStartAiFilledRanked = (cfg: {
     humanLineage: SinglePlayerSetupConfig['humanLineage'];
     difficulty: SinglePlayerSetupConfig['difficulty'];
@@ -276,6 +309,12 @@ export const App: React.FC = () => {
         challengeModifiers: buildTribulationModifiers(tier),
       },
       aiDelay,
+      {
+        mode: 'ranked',
+        seed,
+        difficulty: cfg.difficulty,
+        tribulationTier: tier,
+      },
     );
     setMatchMeta({
       mode: 'ranked',
@@ -285,6 +324,7 @@ export const App: React.FC = () => {
     });
     setInitialEnvelope(null);
     setActiveTransport(transport);
+    setTableSessionKey((k) => k + 1);
     setScreen('table');
   };
 
@@ -293,14 +333,16 @@ export const App: React.FC = () => {
     activeTransport?.disconnect();
     const aiDelay = animSpeed === 2 || displayPrefs.fastSkipAiAnim ? 180 : 400;
     const transport = LocalTransport.resumeSavedGame(savedSnapshot, aiDelay);
+    const restoredMode = savedSnapshot.matchMeta?.mode === 'ranked' ? 'ranked' : 'solo';
     setMatchMeta({
-      mode: 'solo',
-      seed: savedSnapshot.fullState.rngState,
+      mode: restoredMode,
+      seed: savedSnapshot.matchMeta?.seed ?? savedSnapshot.fullState.rngState,
       difficulty: savedSnapshot.fullState.aiDifficulty ?? 'normal',
-      tribulationTier: 0,
+      tribulationTier: savedSnapshot.matchMeta?.tribulationTier ?? 0,
     });
     setInitialEnvelope(null);
     setActiveTransport(transport);
+    setTableSessionKey((k) => k + 1);
     setScreen('table');
   };
 
@@ -373,6 +415,7 @@ export const App: React.FC = () => {
             setMatchMeta({ mode: 'ranked', seed: 0, difficulty: 'hard', tribulationTier: 0 });
             setInitialEnvelope(env);
             setActiveTransport(t);
+            setTableSessionKey((k) => k + 1);
             setScreen('table');
           }}
           onStartAiFilledRanked={handleStartAiFilledRanked}
@@ -388,6 +431,7 @@ export const App: React.FC = () => {
             setMatchMeta({ mode: 'online', seed: 0, difficulty: 'normal', tribulationTier: 0 });
             setInitialEnvelope(env);
             setActiveTransport(t);
+            setTableSessionKey((k) => k + 1);
             setScreen('table');
           }}
           onBack={() => setScreen('hub')}
@@ -402,10 +446,6 @@ export const App: React.FC = () => {
           initialStageId={trialEntryStageId}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenRulebook={() => setRulebookOpen(true)}
-          onToggleFullscreen={handleToggleFullscreen}
-          onCycleFontZoom={handleCycleFontZoom}
-          onToggleLocale={() => handleChangeLocale(locale === 'zh-CN' ? 'en-US' : 'zh-CN')}
-          onToggleAnimSpeed={() => handleChangeSpeed(animSpeed === 1 ? 2 : 1)}
           onBackToHub={() => {
             setTrialEntryStageId(null);
             setScreen('hub');
@@ -427,6 +467,7 @@ export const App: React.FC = () => {
 
       {screen === 'table' && activeTransport && (
         <GameTable
+          key={tableSessionKey}
           transport={activeTransport}
           initialEnvelope={initialEnvelope}
           matchMeta={matchMeta}
@@ -440,10 +481,6 @@ export const App: React.FC = () => {
               ? () => handleStartSinglePlayer({ ...lastSoloSetup, customSeed: undefined })
               : undefined
           }
-          onToggleFullscreen={handleToggleFullscreen}
-          onCycleFontZoom={handleCycleFontZoom}
-          onToggleLocale={() => handleChangeLocale(locale === 'zh-CN' ? 'en-US' : 'zh-CN')}
-          onToggleAnimSpeed={() => handleChangeSpeed(animSpeed === 1 ? 2 : 1)}
           onExitToMenu={handleExitToHub}
         />
       )}

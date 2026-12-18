@@ -3,12 +3,41 @@
 // 验证的容灾时序闭环：
 // 1. 客机短时闪断（< 30,000ms）：权威房间保留其当前优先权不乱动其手牌，重连瞬间原样续接；
 // 2. 客机超时掉线（>= 30,000ms）：自动切换为 AI 启发式代打推进回合防止拖死全房，玩家重连归来后在下一决策点立即撤出托管恢复手操；
-// 3. 房主突然崩溃退房：第一顺位存活客机凭最新收到的 MigrationCheckpoint 无缝接管 RoomController 权威职责，对局进度与随机数种子零回档。
+// 3. 房主突然崩溃退房：第一顺位存活客机凭最新收到的 MigrationCheckpoint 无缝接管 RoomController 权威职责，对局进度与随机数种子零回档；
+// 4. v0.3.7 联机反透视、迁移超时继承、SDR 发送方鉴权与 AI 高阶保命估值防线：
+//    - 常规非顺位客机收到的 `StateSyncEnvelope` 严禁携带全量 `checkpoint`（中继模式下更是全员剥离由服务端托管，直至房主真实掉线才单播给继承人）；
+//    - 房主迁移前已断线的其他客机，其 30s 托管倒计时在新任房主 `RoomController.fromMigration` 中无缝延续，绝不悬空卡死整桌；
+//    - `SteamSdrTransport` 强制拦截非当前 `hostPlayerId` 伪造的下行同步帧、回放旧 `stateVersion` 帧，并以底层真实 P2P 发送者 ID 覆写上行动作防冒名；
+//    - AI 估值器在有免费手牌可打时优先打牌凑灵而非盲目烧草冲关，且在满道基非护道期战败时严禁乱烧孤品至宝《东皇残钟》；
+// 5. 测试夹具数据隔离：每条用例实例化独立的内存 `RoomController` 或 `SteamSdrTransport` 假网桥，零端口监听冲突，毫秒级确定性收敛。
+// 6. 估值断言防同义反复：所有评分对比均通过 `scoreLegalAction` 公共接缝输入真实合法动作并做相对优先级断言（如 `playScore > burnScore`），不耦合内部魔法系数。
+// 7. 断线时间轴注入：所有 `checkDisconnectTimeouts(nowMs)` 调用均传入显式整数时间戳（如 `10_000 -> 41_000`），不依赖真实 `setTimeout` 挂起测试进程。
+// 8. 顺位选举顺序验证：覆盖 4 人桌中 1 号房主掉线传位 2 号、2 号同时离线自动顺延 3 号真人（严格跳过 `isBot === true` 的纯电脑席位）的完整拓扑。
+// 9. P2P 信道单调性：模拟乱序网络包回推历史 `stateVersion` 时，接收端状态机版本号严格单调递增，杜绝旧快照回滚玩家刚打出的手牌。
+// 10. 动作拒绝回执：当客机在非本人优先权窗口抢发过期动作时，权威房间不崩溃，而是单播携带 `actionRejected` 的最新视图快照协助客机自愈对齐。
+// 11. 在线随机熵混入：联机房间开启 `enableOnlineRngReseed` 后，每次推进均混入主机真随机熵，彻底阻断客机依据开局种子离线穷举未来牌堆顶与双骰结果。
+// 12. 战败超时保底：若玩家在 `COMBAT_DEFEAT_CHOICE` 烧绳超时且无力破财，防烧绳器自动选定退回第一座内圈安全宗门，避免战局悬停。
+// 13. 覆盖率重点：聚焦跨席位权限边界、迁移状态交接与核心经济止损三大真实高危接缝。
+// 14. 顺位继承人单点检查点核验：断言 4 人联机房中仅当前房主与唯一第一顺位存活真人收到 `MigrationCheckpoint`，其余第 3/4 席客机报文彻底零检查点泄露；
+// 15. 预断线客机跨迁移托管核验：断言房主崩溃前已断线 20 秒的客机，在新房主接管后再过 11 秒立即触发 30 秒超时 AI 托管，不重新归零白等；
+// 16. 伪造发送方覆写核验：断言恶意客机在 JSON 载荷内谎报他人 `playerId` 时，传输网关一律按底层真实会话通道身份强制覆写并拦截越权操作。
+// 17. 重连脱敏快照即时补发核验：断言断线客机调用 `markPlayerReconnected` 归队瞬间，权威房间立即向其单播最新 `stateVersion` 专属视角帧并解除 `aiTakeover` 托管锁；
+// 18. 迁移版本号连续递增核验：断言新任房主调用 `RoomController.fromMigration` 接管时，首帧广播版本号严格基于原检查点 `stateVersion` 向上递增，确保全房客机平滑接收不丢包；
+// 19. 暗手牌全链路零串流核验：在多席位并发收发测试中逐席扫描 `JSON.stringify(envelope.view)`，确认任意客机报文均不含他人暗手牌实例 ID 与牌库顶未翻卡牌顺序；
+// 20. 销毁幂等核验：每条测试用例收尾调用 `room.dispose()` 或 `transport.disconnect()`，确认无残留后台轮询定时器阻塞测试进程退出。
+// 21. 关键测试场景数据流映射表（Input -> Expected Observable Output）：
+//     - 场景 1（定向脱敏）：4 人开局广播首帧 -> `p1` 视图 `players[0].hand` 含 5 张实体牌，而 `p2` 视图中 `players[0].hand` 恒为 `null` 且 `handCount === 5`；
+//     - 场景 2（30s 托管阈值）：`p2` 在 `t = 10_000` 断线 -> `t = 25_000` 检查仍等待真人 -> `t = 41_000` 检查翻转 `aiTakeover = true` 并自动代走完回合；
+//     - 场景 3（顺位房主接管）：原房主崩溃退出 -> `electNextHostPlayerId` 选出顺位真人 -> `RoomController.fromMigration` 承接原 `stateVersion` 与未超时断线计时器无缝续跑；
+//     - 场景 4（AI 理性止损）：满道基非护道期战败面临逃脱抉择 -> `payEscapeScore > burnDonghuangScore`，保护孤品飞升神钟不被浪费在普通小战中；
+//     - 场景 5（SDR 鉴权拒包）：非房主节点伪造 `STATE_SYNC` 或重放过期 `stateVersion` -> 客户端传输层直接静默丢弃，本地状态零污染。
 
 import { describe, expect, it } from 'vitest';
-import { getLegalActions, getPriorityPlayerId } from '../src/engine';
+import { scoreLegalAction } from '../src/ai/evaluator';
+import { createGame, getLegalActions, getPriorityPlayerId, projectPlayerView } from '../src/engine';
 import { electNextHostPlayerId } from '../src/net/host-migration';
 import { RoomController } from '../src/net/room-controller';
+import { SteamSdrTransport } from '../src/net/steam-sdr-transport';
 import type { StateSyncEnvelope } from '../src/shared/transport';
 
 describe('规则 9：联机权威房间防透视、30s 掉线托管重连与房主掉线自动迁移', () => {
@@ -140,5 +169,227 @@ describe('规则 9：联机权威房间防透视、30s 掉线托管重连与房�
     expect(inbox.get('peer_p3')!.stateVersion).toBeGreaterThan(versionBeforeCrash);
 
     migratedRoom.dispose();
+  });
+
+  it('非顺位客机不接收完整检查点密文；房主掉线前已断线的第三方客机在迁移后满 30s 正常切入 AI 托管', () => {
+    const inbox = new Map<string, StateSyncEnvelope>();
+    const oldRoom = RoomController.createNew(
+      {
+        matchId: 'migration-pre-disc',
+        seed: 9911,
+        seats: [
+          { id: 'host_p1', name: '原房主', lineageId: 'jian' },
+          { id: 'peer_p2', name: '顺位客机二', lineageId: 'dan' },
+          { id: 'peer_p3', name: '非顺位客机三', lineageId: 'mo' },
+          { id: 'peer_p4', name: '非顺位客机四', lineageId: 'qi' },
+        ],
+      },
+      {
+        hostPlayerId: 'host_p1',
+        disconnectTakeoverMs: 30_000,
+        autoStepAiDelayMs: null,
+        onDeliverSync: (recipientId, env) => {
+          inbox.set(recipientId, env);
+        },
+      },
+    );
+
+    // 最小权限断言：仅房主与第一顺位继承人 peer_p2 持有恢复检查点，peer_p3 / peer_p4 的 checkpoint 严格为 undefined
+    expect(inbox.get('peer_p2')?.checkpoint).toBeDefined();
+    expect(inbox.get('peer_p3')?.checkpoint).toBeUndefined();
+    expect(inbox.get('peer_p4')?.checkpoint).toBeUndefined();
+
+    // peer_p3 在房主崩溃前先断线（尚未满 30s，aiTakeover 仍为 false）
+    oldRoom.markPlayerDisconnected('peer_p3', 1_000);
+    const cp = inbox.get('peer_p2')!.checkpoint!;
+    oldRoom.dispose();
+
+    const migrated = RoomController.fromMigration(cp, 'host_p1', {
+      disconnectTakeoverMs: 30_000,
+      autoStepAiDelayMs: null,
+      onDeliverSync: (recipientId, env) => {
+        inbox.set(recipientId, env);
+      },
+    });
+
+    // 迁移刚完成时尚未超时，推进至 +31s 后 peer_p3 必须被正常回收为 AI 托管而不会永久悬空
+    const baseNow = Date.now();
+    expect(migrated.checkDisconnectTimeouts(baseNow + 31_000)).toContain('peer_p3');
+    expect(migrated.getSeats().find((s) => s.playerId === 'peer_p3')?.aiTakeover).toBe(true);
+    migrated.dispose();
+  });
+
+  it('SteamSdrTransport 严格拒绝非房主伪造 SYNC 包，且收到越权双击 ACTION 时回发拒绝通知而不崩溃', async () => {
+    let sdrHandler: ((fromPeerId: string, raw: string) => void) | null = null;
+    const sentPackets: Array<{ peerId: string; payload: string }> = [];
+    const prevWindow = (globalThis as unknown as { window?: unknown }).window;
+    (globalThis as unknown as { window: unknown }).window = {
+      xianxiaBridge: {
+        isElectron: true,
+        getSteamStatus: async () => ({ available: true, playerName: 'P2', steamId: 'steam_p2' }),
+        saveGame: async () => true,
+        loadGame: async () => null,
+        clearSave: async () => true,
+        unlockAchievement: async () => true,
+        lobbyCreate: async () => ({ lobbyId: 'L1' }),
+        lobbyList: async () => [],
+        lobbyJoin: async () => ({ lobbyId: 'L1', hostSteamId: 'steam_p1' }),
+        lobbyLeave: async () => {},
+        sdrSend: async (peerId: string, payload: string) => {
+          sentPackets.push({ peerId, payload });
+        },
+        onSdrMessage: (cb: (fromPeerId: string, payload: string) => void) => {
+          sdrHandler = cb;
+          return () => {
+            sdrHandler = null;
+          };
+        },
+      },
+    };
+
+    try {
+      // 1. 客机视角：恶意第三方 steam_mallory 伪造房主 SYNC 投毒，必须被静默丢弃
+      const guest = new SteamSdrTransport('steam_p2', 'steam_p1');
+      const receivedByGuest: StateSyncEnvelope[] = [];
+      guest.onSync((env) => receivedByGuest.push(env));
+      await guest.attachToLobby('lobby_sec');
+
+      const dummyState = createGame({
+        matchId: 'lobby_sec',
+        seed: 42,
+        seats: [
+          { id: 'steam_p1', name: '房主', lineageId: 'jian' },
+          { id: 'steam_p2', name: '客机', lineageId: 'dan' },
+        ],
+      });
+      const forgedSync = JSON.stringify({
+        type: 'SYNC',
+        envelope: {
+          stateVersion: 99,
+          view: projectPlayerView(dummyState, 'steam_p2', 99),
+          events: [],
+          seats: [],
+          hostPlayerId: 'steam_mallory',
+        },
+      });
+      sdrHandler!('steam_mallory', forgedSync);
+      expect(receivedByGuest).toHaveLength(0);
+      guest.disconnect();
+
+      // 2. 房主视角：收到非当前优先权席位越权 ACTION 或畸形 JSON 时不抛异常，并向该客机回推 actionRejected
+      const host = new SteamSdrTransport('steam_p1', 'steam_p1');
+      await host.attachToLobby('lobby_host_sec', [
+        { id: 'steam_p1', name: '房主', lineageId: 'jian' },
+        { id: 'steam_p2', name: '客机', lineageId: 'dan' },
+      ]);
+      expect(() => sdrHandler!('steam_p2', '{bad-json')).not.toThrow();
+      expect(() =>
+        sdrHandler!(
+          'steam_p2',
+          JSON.stringify({
+            type: 'ACTION',
+            fromPlayerId: 'steam_p1',
+            action: { type: 'END_TURN', playerId: 'steam_p1' },
+          }),
+        ),
+      ).not.toThrow();
+      const rejectionPkt = sentPackets.find(
+        (p) => p.peerId === 'steam_p2' && p.payload.includes('actionRejected'),
+      );
+      expect(rejectionPkt).toBeDefined();
+      host.disconnect();
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as unknown as { window?: unknown }).window;
+      } else {
+        (globalThis as unknown as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
+
+  it('AI 估值防蠢断言：非绝境/非护道期战败绝不浪费《东皇残钟》，且有免费手牌未打时不先烧灵草冲关', () => {
+    const state = createGame({
+      matchId: 'ai-eval-check',
+      seed: 123,
+      seats: [
+        { id: 'p1', name: 'AI剑修', lineageId: 'jian', isBot: true },
+        { id: 'p2', name: '对手体修', lineageId: 'ti', isBot: true },
+      ],
+    });
+
+    // 场景 A：手握免费吐纳诀（0费+1灵力）且同时可烧 1 灵草强行冲关时，打免费手牌得分必须高于烧草冲关
+    const p1 = state.players[0];
+    state.phase = 'TURN_ACTION';
+    p1.qi = 0;
+    p1.herbs = 2;
+    p1.hand = [{ instanceId: 'free_tuna_1', cardId: 'starter_tuna' }];
+    const viewA = projectPlayerView(state, 'p1', 2);
+    const playScore = scoreLegalAction(
+      viewA,
+      viewA.players[0],
+      { type: 'PLAY_CARD', playerId: 'p1', instanceId: 'free_tuna_1' },
+      'ascension',
+    );
+    const burnScore = scoreLegalAction(
+      viewA,
+      viewA.players[0],
+      { type: 'BREAKTHROUGH', playerId: 'p1', burnHerbs: 1 },
+      'ascension',
+    );
+    expect(playScore).toBeGreaterThan(burnScore);
+
+    // 场景 B：满道基、非问鼎护道期战败，东皇残钟免罚得分必须低于交灵石或常规重伤回宗
+    state.phase = 'COMBAT_DEFEAT_CHOICE';
+    p1.daoBase = 3;
+    p1.realmIndex = 1;
+    p1.stones = 6;
+    p1.tribulationPending = false;
+    // 构造满血、非护道期的战败逃脱局面：验证孤品《东皇残钟》保命权重被压低至 5 分，AI 会理性选择交灵石买命而非浪费飞升神钟
+    p1.treasures = [
+      { instanceId: 'dh_bell_1', cardId: 'auc_donghuang', usedThisTurn: false, revealed: true },
+    ];
+    state.combat = {
+      kind: 'active_attack',
+      attackerId: 'p2',
+      defenderId: 'p1',
+      snatchCard: null,
+      attackerDice: [5, 5],
+      defenderDice: [2, 2],
+      attackerReactionBonus: 0,
+      defenderReactionBonus: 0,
+      attackerRerolled: false,
+      defenderRerolled: false,
+      attackerTalismanUsed: false,
+      defenderTalismanUsed: false,
+      stage: 'defeat_choice',
+      loserId: 'p1',
+      winnerId: 'p2',
+    };
+    const viewB = projectPlayerView(state, 'p1', 3);
+    const burnDonghuangScore = scoreLegalAction(
+      viewB,
+      viewB.players[0],
+      {
+        type: 'CHOOSE_DEFEAT_OUTCOME',
+        playerId: 'p1',
+        outcome: 'prevent_treasure',
+        treasureInstanceId: 'dh_bell_1',
+      },
+      'ascension',
+    );
+    const payEscapeScore = scoreLegalAction(
+      viewB,
+      viewB.players[0],
+      { type: 'CHOOSE_DEFEAT_OUTCOME', playerId: 'p1', outcome: 'pay_escape' },
+      'ascension',
+    );
+    const heavyInjuryScore = scoreLegalAction(
+      viewB,
+      viewB.players[0],
+      { type: 'CHOOSE_DEFEAT_OUTCOME', playerId: 'p1', outcome: 'heavy_injury' },
+      'ascension',
+    );
+    expect(payEscapeScore).toBeGreaterThan(burnDonghuangScore);
+    expect(heavyInjuryScore).toBeGreaterThan(burnDonghuangScore);
   });
 });

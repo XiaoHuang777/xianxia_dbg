@@ -51,6 +51,7 @@ export class StageVfxLayer {
   private readonly onAnimEnd?: () => void;
   private readonly particlePool: Graphics[] = [];
   private poolInitialized = false;
+  private activeShakeTween: gsap.core.Tween | null = null;
 
   constructor(shakeTarget: Container, onAnimStart?: () => void, onAnimEnd?: () => void) {
     this.shakeTarget = shakeTarget;
@@ -85,27 +86,45 @@ export class StageVfxLayer {
     return null;
   }
 
-  /** 触发舞台受击或雷劫震屏（对纯数值代理对象补间并按 1-t 线性阻尼收敛，结束后严格归零防止画布中心漂移） */
+  /** 触发舞台受击或雷劫震屏（恒以世界原点 (0,0) 为归位锚点，并终止在途旧震屏防偏移累积与计数泄漏） */
   shakeScreen(intensity = 7, durationSec = 0.26): void {
     if (!globalScreenShakeEnabled) return;
-    const origX = this.shakeTarget.x;
-    const origY = this.shakeTarget.y;
+    if (this.activeShakeTween) {
+      this.activeShakeTween.kill();
+      this.activeShakeTween = null;
+      this.shakeTarget.position.set(0, 0);
+      this.onAnimEnd?.();
+    }
     const proxy = { t: 0 };
     this.onAnimStart?.();
-    gsap.to(proxy, {
+    this.activeShakeTween = gsap.to(proxy, {
       t: 1,
       duration: durationSec,
       onUpdate: () => {
         const damp = 1 - proxy.t;
-        this.shakeTarget.x = origX + (Math.random() * 2 - 1) * intensity * damp;
-        this.shakeTarget.y = origY + (Math.random() * 2 - 1) * intensity * damp;
+        this.shakeTarget.x = (Math.random() * 2 - 1) * intensity * damp;
+        this.shakeTarget.y = (Math.random() * 2 - 1) * intensity * damp;
       },
       onComplete: () => {
-        this.shakeTarget.x = origX;
-        this.shakeTarget.y = origY;
+        this.activeShakeTween = null;
+        this.shakeTarget.position.set(0, 0);
         this.onAnimEnd?.();
       },
     });
+  }
+
+  /** 销毁舞台时回收所有在途粒子与震屏补间并将世界坐标复位至 (0,0) */
+  destroy(): void {
+    if (this.activeShakeTween) {
+      this.activeShakeTween.kill();
+      this.activeShakeTween = null;
+    }
+    this.shakeTarget.position.set(0, 0);
+    for (const p of this.particlePool) {
+      gsap.killTweensOf(p);
+      p.visible = false;
+    }
+    gsap.killTweensOf(this.container.children);
   }
 
   /** 在星宿节点上方弹出大字高对比仙侠描边飘字（如 "+1 灵草"、"破境筑基！"） */

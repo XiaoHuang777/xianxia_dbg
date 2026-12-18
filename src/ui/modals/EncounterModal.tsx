@@ -16,10 +16,13 @@
 //   后端 `getLegalActions` 只会下发选项 A，前端据此将选项 B 渲染为置灰不可点状态并提示“灵石或前置条件不足”，从交互源头消除无效点击报错；
 // - 奇遇派生挂起项衔接：部分奇遇结算后会继续压入 `BANISH_CARDS`（如高人指点洗髓删牌）或 `CLAIM_OUTER_CARD`（如秘境藏宝室免费取外圈牌），
 //   本弹窗关闭瞬间由 `ModalRouter` 无缝接力切入 `CleanseDiscardModal` 完成下游选牌。
+// - 双语零黑话合规契约（v0.3.7）：
+//   无论在 `zh-CN` 还是 `en-US` 界面语言下，`ENCOUNTER_PICK_CARD` 与 `ENCOUNTER_CHOOSE_OPTION` 的标题栏、当前持有灵石数、稳健 A / 搏机缘 B 按钮及双骰理论成功率均同步双语渲染，
+//   且玩家可见文案严禁出现数学不等号或骰子缩写代号，统一转化为“两颗骰子凑够 X 点，成功率 Y%”的自然白话。
 
 import React from 'react';
 import { resolveCardArtUrl } from '../../data/asset-resolver';
-import { getBundle } from '../../data/i18n';
+import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import type { GameAction } from '../../shared/actions';
 import type { PlayerView } from '../../shared/types';
@@ -49,6 +52,7 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({ view, onAction }
 
   const db = loadGameDatabase();
   const bundle = getBundle();
+  const isEn = getLocale() === 'en-US';
   const self = view.players.find((p) => p.id === view.viewerId);
   if (!self) return null;
 
@@ -66,7 +70,12 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({ view, onAction }
       <div className="xx-modal-backdrop">
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
-            <span>☯️ 奇门天机策 · 奇遇暗翻二选一（未选中的奇遇将置于牌库底）</span>
+            <span>
+              ☯️{' '}
+              {isEn
+                ? 'Qimen Divination · Peek 2 Encounters & Pick 1 (the other goes to deck bottom)'
+                : '奇门天机策 · 奇遇暗翻二选一（未选中的奇遇将置于牌库底）'}
+            </span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             {pickActs.map((act) => {
@@ -97,10 +106,16 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({ view, onAction }
                   <div style={{ fontSize: '1.15em', fontWeight: 700, color: '#fef08a' }}>
                     {eText?.name}
                   </div>
-                  <div style={{ color: '#e2e8f0', lineHeight: 1.4 }}>选项 A：{eText?.optA}</div>
-                  <div style={{ color: '#d8b4fe', lineHeight: 1.4 }}>选项 B：{eText?.optB}</div>
+                  <div style={{ color: '#e2e8f0', lineHeight: 1.4 }}>
+                    {isEn ? 'Option A: ' : '选项 A：'}
+                    {eText?.optA}
+                  </div>
+                  <div style={{ color: '#d8b4fe', lineHeight: 1.4 }}>
+                    {isEn ? 'Option B: ' : '选项 B：'}
+                    {eText?.optB}
+                  </div>
                   <button className="xx-btn xx-btn-gold" style={{ marginTop: 6 }}>
-                    择此奇遇应劫
+                    {isEn ? 'Choose This Encounter' : '择此奇遇应劫'}
                   </button>
                 </div>
               );
@@ -126,15 +141,21 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({ view, onAction }
     );
     const probB =
       eCfg?.optionB.rollTarget !== null && eCfg?.optionB.rollTarget !== undefined
-        ? `（两颗骰子凑够 ${eCfg.optionB.rollTarget} 点，成功率 ${calc2D6SuccessPercent(eCfg.optionB.rollTarget)}%）`
+        ? isEn
+          ? `(${calc2D6SuccessPercent(eCfg.optionB.rollTarget)}% success chance)`
+          : `（两颗骰子凑够 ${eCfg.optionB.rollTarget} 点，成功率 ${calc2D6SuccessPercent(eCfg.optionB.rollTarget)}%）`
         : '';
 
     return (
       <div className="xx-modal-backdrop">
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
-            <span>📜 大荒奇遇 · 《{eText?.name}》</span>
-            <span style={{ color: '#fbbf24' }}>当前灵石: {self.stones}</span>
+            <span>
+              📜 {isEn ? `Wilds Encounter · [${eText?.name}]` : `大荒奇遇 · 《${eText?.name}》`}
+            </span>
+            <span style={{ color: '#fbbf24' }}>
+              {isEn ? `Your Stones: ${self.stones}` : `当前灵石: ${self.stones}`}
+            </span>
           </div>
 
           {artUrl && (
@@ -165,8 +186,13 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({ view, onAction }
                 }}
                 onClick={() => onAction(actA)}
               >
-                <span>【选项 A · 稳健】{eText?.optA}</span>
-                <span style={{ whiteSpace: 'nowrap', flexShrink: 0, marginLeft: 14 }}>选择 →</span>
+                <span>
+                  {isEn ? '[Option A · Safe] ' : '【选项 A · 稳健】'}
+                  {eText?.optA}
+                </span>
+                <span style={{ whiteSpace: 'nowrap', flexShrink: 0, marginLeft: 14 }}>
+                  {isEn ? 'Choose →' : '选择 →'}
+                </span>
               </button>
             )}
             <button
@@ -182,10 +208,11 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({ view, onAction }
               onClick={() => actB && onAction(actB)}
             >
               <span>
-                【选项 B · 搏机缘】{eText?.optB} {probB}
+                {isEn ? '[Option B · Gamble] ' : '【选项 B · 搏机缘】'}
+                {eText?.optB} {probB}
               </span>
               <span style={{ whiteSpace: 'nowrap', flexShrink: 0, marginLeft: 14 }}>
-                {actB ? '一搏 →' : '灵石不足'}
+                {actB ? (isEn ? 'Take Risk →' : '一搏 →') : isEn ? 'Need Stones' : '灵石不足'}
               </span>
             </button>
           </div>

@@ -122,13 +122,23 @@
     5. **夺宝三结局战报 100% 闭环 & 2.6s 高潮战果揭晓金榜**：扩展 `COMBAT_CONCLUDED` 与 `ESCAPE_TOKEN_USED` 携带 `combatKind` 和 `snatchCardId`，在 `director.ts` 完整播报夺宝三结局（横刀截胡 / 护宝反杀 / 遁令保宝，均带六色稀有度可悬停《卡名》）；夺宝询问窗增加双方公开保底战力对比与暗藏纳戒预警，决斗台中央陈列《争夺重宝赌注条》，决斗结束弹出 **2.6s 高潮战果金榜**（支持点击即关）；适度激活普通及以上难度 AI 对外圈中高阶重宝的夺宝积极性。
   - **验收方式**：`90/90` 模块中文注释率 `>= 15%`（`0` JSX 泄漏）；`typecheck` 0 错误；`32/32` 自动化测试全绿；1,000 局蒙特卡洛模拟 `0` 死锁（平均 `20.88` 轮，6 流派胜率 `17.1% ~ 32.4%`）；`npm run build:steam` 重打包 `WendingYuanying.exe` 就绪。
 
+- [x] 任务 20（v0.3.7 全仓代码深度体检修复与 7 项围桌沉浸式界面升级） — 依赖「任务 19」
+  - **涉及路径**：`index.html`、`package.json`、`electron/{main,preload,steam-bridge}.ts`、`scripts/dev-ws-relay.ts`、`data/core/achievements.json`、`data/csv/*.csv`、`locales/{zh-CN,en-US}.json`、`src/shared/{types,events,transport,profile}.ts`、`src/data/{i18n,profile-store}.ts`、`src/engine/{index,tutorial-controller,core/{state-utils,view-projection,pending-choices},rules/{breakthrough,combat-snatch,auction,monster-lineage},effects/{registry,wild-auction-effects,encounter-effects}}.ts`、`src/ai/{index,evaluator}.ts`、`src/net/{room-controller,local-transport,dev-ws-transport,steam-sdr-transport}.ts`、`src/presentation/{director,audio/audio-bus,vfx/{card-flight,stage-vfx},board/{pixi-board,canvas2d-fallback}}.ts`、`src/ui/{App.tsx,styles/xianxia-theme.css,cards/{CardView,CardInspectOverlay}.tsx,hud/{TopSeatsBar,PhaseSpotlightBanner,MarketPanel,CultivationDock,HandFanBar,ChronicleLog,turn-advisor}.tsx,modals/{ModalRouter,PauseMenuModal,CombatDuelModal,TribulationVictoryModal,AuctionModal,CleanseDiscardModal,EncounterModal,RulebookModal,CreditsModal,PlayerInspectModal,SettingsModal}.tsx,screens/{GameTable,TutorialTrialScreen,LobbyBrowser,RankedMatchScreen,CompendiumScreen,ModePrepScreen,MainHubScreen}.tsx}`、`tests/*.test.ts`
+  - **功能规格**：
+    1. **规则引擎与权威输入强校验修复**：导出同源算费函数（购牌/斩妖/主动挑战/突破/起拍底价/竞拍实付/天劫动态门槛）；修复《斩妖剑气》全回合前后双向斩妖奖石、《九窍蕴灵玉》跨连升减费清零、15+ 战利品极小组合回溯防截断、器修坊市拍法宝减费、外圈满员遁令防碰撞、战败回宗重置闭关计数、暗翻奇遇事件流防泄漏，并在 `applyAction` / `upgradeLineage` / `pending-choices` 补齐防伪造硬校验。
+    2. **AI 算路修复与联机反作弊加固**：修复 AI 乱烧《东皇残钟》、先烧草后打免费牌与空放《九窍玉》缺陷；联机开启主机 CSPRNG 熵混入防开局种子推演，中继托管剥离 `MigrationCheckpoint` 防顺位客机 F12 透视，跨房主迁移延续预断线客机 30s 托管计时，并在 `DevWsTransport / SteamSdrTransport / dev-ws-relay` 实施严格发送方与单调 `stateVersion` 鉴权。
+    3. **生涯存档幂等防刷分、桌面安全沙盒与 Steam Overlay 修复**：修复教学关与重复 `matchId` 刷成就/经验漏洞，实现跨端对称单调并集合并（覆盖全部四类外观与图鉴计数）及 `recordCardDiscovered` 写盘节流；在 `app.whenReady()` 前激活 `electronEnableSteamOverlay(true)`，开启渲染层 `sandbox: true`、严格 CSP（接入 `pixi.js/unsafe-eval` 兼容包）、打包态禁用 DevTools、原子临时文件落盘与 `F11` 全屏状态双向同步。
+    4. **落地用户指定的 7 项围桌沉浸式 UI/UX 升级**：① 彻底删除 `renderSwordTargetArc` 全部跨屏虚线引导箭头；② 将修士角色名牌移至星盘地图左右两侧顺时针围桌排布（零遮挡节点），并将全界面单字缩写（`石/草/令/手/宝/弃/经`）全部改为完整双字名称；③ 仙市标题精简为单行不换行的 `仙市商店`；④ 右上角移除字号/全屏/语言/倍速冗余按钮，仅保留单一 `☰ 菜单`；⑤ 暂停菜单选项统一为工整对齐的四字文案（`继续游戏 / 系统设置 / 游戏规则 / 重新开局 / 返回主殿 / 退出游戏`）；⑥ PK 对决、杀人夺宝与遁令脱身战果揭晓金榜延长至 `6.0s`；⑦ 天机战报扩容至 `300` 条，最新战况置顶并在新战报写入时自动复位 `scrollTop = 0`。
+    5. **表现层内存安全与全双语补齐**：修复 `PixiStarBoard` 重绘时不误毁共享立绘纹理并彻底释放 `Text/Graphics` 显存、交互式法宝献祭勾选清单替代 `2^N` 按钮爆炸、暂收卷轴保留多选草稿态，以及补齐全部弹窗与战报导演的 `en-US` 双语支持。
+  - **验收方式**：`90/90` 模块中文注释率 `>= 15%`（`0` JSX 泄漏）；`typecheck` 0 错误；`39/39` 自动化测试全绿；1,000 局蒙特卡洛模拟 `0` 死锁（平均 `20.79` 轮，6 流派胜率 `17.1% ~ 32.2%`）；`npm run build:steam` 重打包 `WendingYuanying.exe` 就绪。
+
 ## 最近一次交接
 
-- **做到哪里**：已完成 **v0.3.6 战术留牌过回合修复、战利品可视化闭环、三大分类统一、无歧义费用全称与夺宝高潮战果演出升级（任务 1 ~ 任务 19）**；全工程 **90 个** `.ts`/`.tsx` 文件 100% 满足有效简体中文注释行占比 **`>= 15%`**（`Below 15%: 0`、`JSX // leaks: 0`）。
+- **做到哪里**：已完成 **v0.3.7 全仓代码深度体检修复与 7 项围桌沉浸式界面升级（任务 1 ~ 任务 20）**；全工程 **90 个** `.ts`/`.tsx` 文件 100% 满足有效简体中文注释行占比 **`>= 15%`**（受 `tests/v03-commercial-systems.test.ts` 自动化门禁守护）。
 - **实测结果**：
   - `npm run typecheck`：0 错误；
-  - `npm run export-csv`：`158 + 4 = 162` 张三大标准分类白话印卡 CSV 零断链；
-  - `npm test`：7 个测试套件共 **32 项**自动化测试全部通过（新增经由 `RoomController.handlePlayerAction` 锁定《斩妖剑气》留牌过回合凑 6 张手牌、三大分类统一、双字费用单位及夺宝三结局战报回归测试）；
-  - `npm run simulate`：1,000 局 4 人蒙特卡洛模拟 `0` 死锁，平均完局 `20.88` 轮，6 大流派胜率全部落入健康区间（`17.1% ~ 32.4%`）；
-  - Steam 独立桌面版最新构建（`npm run build:steam`）：`release/win-unpacked/WendingYuanying.exe` 已重打包更新。
-- **接手动作**：v0.3.5 与 v0.3.6 全部改动已完成本地全量单测、千局平衡模拟、注释门禁及桌面版打包验证，并已提交同步至 `origin/main`；后续任务可开启新会话从主干最新提交接力。
+  - `npm run export-csv`：`158 + 4 = 162` 张印卡 CSV 零断链更新；
+  - `npm test`：7 个测试套件共 **39 项**自动化测试全部通过（新增引擎防伪造与边界、联机反透视与 SDR 鉴权、AI 保命估值、生涯幂等与对称合并、围桌席位与 7 项 UI 门禁及全仓中文注释率回归测试）；
+  - `npm run simulate`：1,000 局 4 人蒙特卡洛模拟 `0` 死锁，平均完局 `20.79` 轮，6 大流派胜率全部落入健康区间（`17.1% ~ 32.2%`）；
+  - Steam 独立桌面版最新构建（`npm run build:steam`）：`release/win-unpacked/WendingYuanying.exe` 已重打包更新至 `v0.3.7`。
+- **接手动作**：v0.3.7 全部修复与 7 项围桌沉浸式界面升级已完成全量测试、千局模拟、注释门禁及桌面打包验证，并已提交同步至 `origin/main`；后续任务建议开启新会话从 `main` 最新提交接力。

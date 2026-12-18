@@ -12,7 +12,7 @@ export type OuterNodeType = 'gate' | 'wild' | 'market' | 'encounter' | 'herb';
 // 单机与天梯 AI 四档循序渐进难度及九天劫数进阶挑战词条
 export type AiDifficulty = 'easy' | 'normal' | 'hard' | 'tribulation';
 export interface ChallengeModifiers {
-  /** 元婴雷劫目标点数额外提升（默认 0，五阶劫数设为 +1 即需 >= 10） */
+  /** 问鼎天劫目标点数额外提升（默认 0，五阶劫数设为 +1 即需凑够 10 点） */
   tribulationTargetBonus?: number;
   /** 外圈大荒妖兽讨伐法力额外提升（默认 0，一阶劫数设为 +1） */
   monsterCostBonus?: number;
@@ -321,7 +321,7 @@ export interface AuctionState {
   minNextBid: number;
 }
 
-/** 元婴雷劫渡劫决策上下文（允许玩家选择献祭几件法宝或是否激发东皇残钟） */
+/** 问鼎天劫渡劫决策上下文（允许玩家自由勾选献祭法宝组合或直接激发东皇残钟） */
 export interface TribulationState {
   playerId: string;
   rolledDice: [number, number] | null;
@@ -341,7 +341,7 @@ export interface PlayerFullState {
   daoBase: number;
   alive: boolean;
   nodeId: string;
-  /** 内圈连续开始回合数：0=刚进/首回，1=第2回，2=第3回开始时移动阶段强制单向出山 */
+  /** 内圈连续原地闭关回合计数：回宗门/开局置 0，每在内圈开始正常回合 +1；1..3 可原地闭关，>=4 强制出山 */
   innerStayTurns: number;
   qi: number;
   mana: number;
@@ -365,23 +365,25 @@ export interface PlayerFullState {
   turnFlags: {
     /** 本回合是否已完成移动阶段选格落子 */
     hasMoved: boolean;
-    /** 本回合是否已执行过九阶冲关（每回合限冲关 1 次，吃仙丹额外升阶不受此限） */
+    /** 本回合是否已执行过灵力冲关（用于限定丹修与多宝天君每回合首次冲关减费被动） */
     breakthroughUsed: boolean;
     /** 本回合是否已发起过外圈距离 <=1 的主动进攻（每回合限 1 次） */
     activeAttackUsed: boolean;
     /** 本回合累计斩杀外圈妖兽只数（供斩妖剑气结算额外灵石加成） */
     slainMonsterCount: number;
-    /** 本回合是否已有斩妖或主动 PVP 战绩（满足魔修本命卡噬魂魔功翻倍触发条件） */
+    /** 本回合已打出的《斩妖剑气》激活层数（后续每次斩杀妖兽即时额外获赠对应数量灵石） */
+    zhanyaoBonusActiveCount?: number;
+    /** 本回合是否已有斩妖或主动挑战战绩（用于剑修本命卡《养剑术》和平加成判定） */
     hasSlainOrAttacked: boolean;
-    /** 剑修 Lv1/Lv2 每回合首张外圈法术/法宝费用 -1 灵力额度是否已核销 */
+    /** 剑修每回合首次讨伐 >=4 费大妖或主动进攻 -1 法力额度是否已核销 */
     jianDiscountUsed: boolean;
-    /** 阵符修每回合首次购牌触发奖励（Lv1/2 额外 +1 步，Lv3 天机阁主摸 1 弃 1）是否已触发 */
+    /** 阵符修 Lv2+ 每回合首次购牌 -1 灵力额度是否已核销 */
     zhenFirstBuyUsed: boolean;
     /** 御剑谪仙（剑修 Lv3-B）每回合途经灵草格顺手采摘 1 株限额是否已用 */
     passHerbPicked: boolean;
-    /** 流派主动神通（丹修炼丹/毒丹、器修祭宝斩妖、魔修燃血魔功）每回合限 1 次标记 */
+    /** 流派主动神通（丹修烧草/施毒、破界巨灵爆宝斩妖、魔修献祭战利品）每回合限 1 次标记 */
     lineageSkillUsed: boolean;
-    /** 九窍玉佩模式二（下一次冲关灵力消耗 -2）暂存减免值 */
+    /** 九窍蕴灵玉主动模式（本回合下一次冲关灵力消耗 -4）暂存减免值 */
     jiuqiaoQiDiscount: number;
     /** 奇遇选项惩罚：本回合禁止主动对其他修士发起 PVP 进攻 */
     disablePvpAttack: boolean;

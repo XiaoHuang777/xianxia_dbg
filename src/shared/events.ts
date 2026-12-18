@@ -49,12 +49,13 @@ export type GameEvent =
       reason: string;
     }
   | {
-      /** 手牌打出事件：equippedAsTreasure=true 时卡牌飞入面前常驻法宝坞，false 时飞向中央化灵消散 */
+      /** 手牌打出事件：equippedAsTreasure=true 时卡牌飞入面前常驻法宝坞；concealed=true 时对非本人视角掩码为暗藏纳戒 */
       type: 'CARD_PLAYED';
       playerId: string;
       cardId: string;
       instanceId: string;
       equippedAsTreasure: boolean;
+      concealed?: boolean;
     }
   | {
       /** 中央牌列购卡事件：外圈购入时若后续跟有夺宝窗口，卡牌暂悬于桌面待夺宝裁定归属 */
@@ -88,7 +89,7 @@ export type GameEvent =
       branch: LineageBranch | null;
     }
   | {
-      /** 九阶破境事件：tribulationStarted=true 表示结丹后期已挂上护道引劫标记，桌面切入雷云压顶氛围 */
+      /** 二十一阶破境事件：tribulationStarted=true 表示问鼎后期已挂上护道引劫标记，桌面切入雷云压顶氛围 */
       type: 'REALM_CHANGED';
       playerId: string;
       fromRealm: number;
@@ -185,7 +186,7 @@ export type GameEvent =
       paidStones: number;
     }
   | {
-      /** 元婴雷劫掷骰事件：totalScore >= 9（或东皇残钟兜底）触发全屏紫电化金莲飞升演出 */
+      /** 问鼎天劫掷骰事件：达标（或东皇残钟护体改命）触发全屏紫电化金莲飞升演出 */
       type: 'TRIBULATION_ROLLED';
       playerId: string;
       dice: [number, number];

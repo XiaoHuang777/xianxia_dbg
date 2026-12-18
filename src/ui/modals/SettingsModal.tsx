@@ -475,7 +475,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
             <div>
               <strong style={{ color: '#facc15' }}>[Tab]</strong>{' '}
-              {isZh ? '轮换右侧天机宝阁牌列页签' : 'Cycle Market Row Tabs'}
+              {isZh ? '轮换右侧仙市商店页签' : 'Cycle Market Shop Tabs'}
             </div>
             <div>
               <strong style={{ color: '#facc15' }}>[?]</strong>{' '}

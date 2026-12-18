@@ -28,9 +28,14 @@
 //
 // 四维修仙资源晶石球语义与跨回合生命周期对照（新手一眼区分“当回必花”与“长线囤积”）：
 // - 灵力（Qi，天青色，`data-vfx-anchor="res-qi"`）：当回合临时购买力与破境冲关能量，回合结束自动清零，鼓励当回合尽数转化为新卡或修为；
+// - 法力（Mana，紫晶色，`data-vfx-anchor="res-mana"`）：当回合临时讨伐外圈妖兽与主动挑战邻格对手的战意资源，回合结束同样清零；
+// - 灵石（Stones，鎏金色）与灵草（Herbs，翠玉色，无携带上限）：跨回合永久保留的战略硬通货，用于万宝坊市竞拍、战败破财买命及跨大境瓶颈冲关。
+// v0.3.7 留牌二次确认闭环与一键打基础牌防重入契约：
+// - 当玩家已用右上角【留】字玉印锁定 1 张保留手牌，但手里还剩其他未打免费牌便点【结束回合】时，二次确认栏并列提供 `[直接结束]`、`[留1张过]` 与 `[继续打]`，确保留牌意图不被吞掉；
+// - 【一键打基础牌】内置 `autoPlayingBasics` 重入锁并在组件卸载时清理全部 `85ms` 飞牌定时器，杜绝快速双击触发双重派发或内存泄漏。
 // - 法力（Mana，紫电色，`data-vfx-anchor="res-mana"`）：当回合临时外圈讨伐妖兽与主动发起 1v1 决斗能量，回合结束自动清零；
 // - 灵石（Stones，鎏金色）：跨回合永久保值硬通货，用于万宝坊市明拍竞价、大荒奇遇交易及 PVP 战败破财免灾；
-// - 灵草（Herbs，翡翠色，上限 4 株）：跨回合保留的天材地宝，既是跨越大境瓶颈的刚需引子，也可在冲关时按“1 草抵 3 灵力”燃烧冲刺。
+// - 灵草（Herbs，翡翠色，跨回合无上限留存）：跨回合保留的天材地宝，既是跨越大境瓶颈的刚需引子，也可在冲关时按“1 灵草抵 3 灵力”燃烧冲刺。
 //
 // 新手防漏打保护（Unplayed-Card Guard）与 📌 战术留牌协同契约：
 // - 常规防呆：当处于本人 `TURN_ACTION` 阶段、手牌中仍有未打出的可打手牌且玩家未主动锁定 `📌` 留牌时，首次点击【结束回合】会原地展开紧凑确认条；
@@ -38,7 +43,7 @@
 //   点击【结束回合】直接携带 `keepCardInstanceId: heldInstanceId` 丝滑过回合，无需二次弹窗打断节奏；
 // - 高度紧凑化适配：底部手牌栏总高度已从旧版 `212u` 精简至 `166u`，把宝贵的纵向视口空间让渡给上方放大约 38% 的星盘大转盘。
 // - 强引导聚光锚点：顶层容器挂载 `data-tut-zone="hand"`，在序章第 2 步期间自动激活金色呼吸外框引导新手关注出牌顺序、洗髓删牌与四维资源球联动。
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import type { CardFlightKind } from '../../presentation/vfx/card-flight';
@@ -91,6 +96,8 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
   // 业务规则（Why）：常规回合末手牌全弃并重抽 5 张；若玩家主动点亮某张关键牌右上角 `📌`，点击结束回合时会将 `keepCardInstanceId` 提交给引擎，
   // 引擎将该牌保留在手牌中并额外补抽 5 张（除了结丹及以上留牌上限外，全境界保底可留 1 张凑下回合 6 张牌大爆发），大幅提升手牌规划深度！
   const [heldInstanceId, setHeldInstanceId] = useState<string | null>(null);
+  const playingBasicsRef = useRef(false);
+  const basicTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   // 实时计算四阶回合态势：当 `hasMeaningfulActionLeft === false`（或仅剩玩家主动锁定的 1 张留牌）时点亮绿色结束按钮
   const turnGuidance = deriveTurnGuidance(view, isEn ? 'en-US' : 'zh-CN');
   const isTurnAllDone =
@@ -99,13 +106,21 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
     !view.pendingChoice &&
     !turnGuidance.hasMeaningfulActionLeft;
 
-  // 状态推进后自动收起未打完牌的二次确认提示，并在锁定牌已被打出或离开手牌时自动清除留牌游标
+  // 状态推进后自动收起未打完牌的二次确认提示、释放一键连打防重入锁，并在锁定牌已被打出或离开手牌时自动清除留牌游标
   useEffect(() => {
     setConfirmEndWithPlayable(false);
+    playingBasicsRef.current = false;
     if (heldInstanceId && !(self?.hand ?? []).some((c) => c.instanceId === heldInstanceId)) {
       setHeldInstanceId(null);
     }
   }, [view.stateVersion, heldInstanceId, self?.hand]);
+
+  useEffect(() => {
+    return () => {
+      for (const tid of basicTimersRef.current) clearTimeout(tid);
+      basicTimersRef.current = [];
+    };
+  }, []);
 
   if (!self) return null;
 
@@ -158,17 +173,31 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
           a.type === 'UPGRADE_LINEAGE',
       ));
 
-  // 错峰 48ms 依次发射全部无顺序亏损的基础牌（吐纳诀/御气术）：
-  // 既能在屏幕上划出错落有致的并发飞牌流光与连拨古琴弦音，又保留《养剑术》《淬器火种》《斩妖剑气》等顺序敏感牌由玩家亲手微操。
+  // 错峰 48ms 依次发射全部无顺序亏损的基础牌（吐纳诀/御气术），加防重入锁与定时器托管防快速双击重复提交：
   const handlePlayAllBasics = () => {
+    if (playingBasicsRef.current || basicPlayableActions.length === 0) return;
+    playingBasicsRef.current = true;
+    for (const tid of basicTimersRef.current) clearTimeout(tid);
+    basicTimersRef.current = [];
     basicPlayableActions.forEach((act, index) => {
       if (index === 0) {
         onAction(act);
       } else {
-        setTimeout(() => onAction(act), index * 48);
+        const tid = setTimeout(() => {
+          onAction(act);
+          if (index === basicPlayableActions.length - 1) {
+            playingBasicsRef.current = false;
+          }
+        }, index * 48);
+        basicTimersRef.current.push(tid);
       }
     });
+    if (basicPlayableActions.length === 1) {
+      playingBasicsRef.current = false;
+    }
   };
+
+  const treasureCap = db.realms[self.realmIndex].treasureCap + (self.lineageId === 'qi' ? 1 : 0);
 
   // 新手防漏打保护（Onboarding Guard）：
   // 若玩家在 TURN_ACTION 阶段手牌里仍有尚未打出的可打卡牌（playActionByInstance.size > 0）便点击「结束回合」，
@@ -249,13 +278,13 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
             </span>
             <strong style={{ fontSize: '1.2em' }}>{self.stones}</strong>
           </div>
-          {/* 4. 翡翠灵草球：跨回合留存（上限 4 株），突破筑基/结丹/元婴大境界刚需，亦可随时按“1草抵3灵力”主动助推突破 */}
+          {/* 4. 翡翠灵草球：跨回合永久留存（无携带上限），突破各大境界瓶颈刚需，亦可随时按“1灵草抵3灵力”主动助推突破 */}
           <div
             className="xx-tag"
             title={
               isEn
-                ? 'Herbs (Max 4): Kept across turns! Needed for major Realm breakthroughs, and 1 Herb can substitute 3 Qi anytime!'
-                : '灵草（最多存4株）：跨回合保留！升大境界必用，而且平时突破也能每多烧 1 株灵草直接代替 3 点灵力'
+                ? 'Herbs: Kept across turns with no cap! Needed for major Realm breakthroughs, and 1 Herb can substitute 3 Qi anytime!'
+                : '灵草：跨回合永久保留！升大境界必用，而且平时突破也能每多烧 1 株灵草直接代替 3 点灵力'
             }
             style={{ background: 'rgba(52,211,153,0.18)', color: '#6ee7b7', justifyContent: 'space-between', padding: '5px 8px' }}
           >
@@ -327,6 +356,7 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
               >
                 <CardView
                   cardId={item.cardId}
+                  inHand
                   zoneLabel={isEn ? 'Your Hand' : '当前手牌'}
                   actionMode={playAct ? 'playable' : 'none'}
                   flightKind={playAct ? inferHandCardFlightKind(item.cardId) : undefined}
@@ -349,7 +379,10 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
                         : isEn
                           ? 'Play'
                           : '打出运功'
-                      : cfg?.category === 'treasure' && view.phase === 'TURN_ACTION'
+                      : cfg?.category === 'treasure' &&
+                          view.priorityPlayerId === view.viewerId &&
+                          view.phase === 'TURN_ACTION' &&
+                          self.treasures.length >= treasureCap
                         ? isEn
                           ? 'Slots Full'
                           : '法宝槽满'
@@ -389,13 +422,26 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
             - 若所有非留牌动作均已做完（`isEffectiveTurnDone === true`），主印章自动切换为翠玉呼吸态 `.xx-endturn-ready` 提示放心过回合。 */}
         {confirmEndWithPlayable ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: '0.78em', color: '#fde68a', textAlign: 'center' }}>
-              {isEn ? 'Unplayed cards remain!' : '还有手牌没打（可留1张到下回）'}
+            <span style={{ fontSize: '0.76em', color: '#fde68a', textAlign: 'center' }}>
+              {isEn ? 'Unplayed cards remain!' : '仍有手牌未打出，如何结束？'}
             </span>
             <div style={{ display: 'flex', gap: 3 }}>
               <button
+                className="xx-btn xx-btn-gold"
+                style={{ flex: 1, padding: '4px 5px', fontSize: '0.76em' }}
+                onClick={() => {
+                  if (endTurnAction) {
+                    setConfirmEndWithPlayable(false);
+                    setHeldInstanceId(null);
+                    onAction(endTurnAction);
+                  }
+                }}
+              >
+                {isEn ? 'End Now' : '直接结束'}
+              </button>
+              <button
                 className="xx-btn xx-btn-jade"
-                style={{ flex: 1, padding: '4px 5px', fontSize: '0.78em' }}
+                style={{ flex: 1, padding: '4px 5px', fontSize: '0.76em' }}
                 onClick={() => {
                   const keepId =
                     heldInstanceId ?? hand[hand.length - 1]?.instanceId ?? undefined;
@@ -416,7 +462,7 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
               </button>
               <button
                 className="xx-btn"
-                style={{ flex: 1, padding: '4px 5px', fontSize: '0.78em' }}
+                style={{ flex: 1, padding: '4px 5px', fontSize: '0.76em' }}
                 onClick={() => setConfirmEndWithPlayable(false)}
               >
                 {isEn ? 'Back' : '继续打'}

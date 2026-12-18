@@ -21,7 +21,7 @@
 
 // - 六色稀有度战报同源着色（v0.3.5）：凡携带 `seg.cardId` 的卡牌词条，直接通过 `resolveCardVisualMeta` 提取该卡的六阶稀有度高亮色
 //   （白/绿/蓝/紫/金/红）渲染文字与下划线，并绑定青玉灵眸检视光标（`--cursor-inspect`），使战报中的卡名颜色与手牌、悬停大卡 100% 一致。
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { resolveCardVisualMeta } from '../../data/asset-resolver';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
@@ -38,8 +38,17 @@ export const ChronicleLog: React.FC<ChronicleLogProps> = ({ logs, view }) => {
   const db = loadGameDatabase();
   const bundle = getBundle();
   const isEn = getLocale() === 'en-US';
-  // 截取最近 28 条并倒序置顶最新事件，避免千步长局 DOM 列表膨胀
-  const recent = logs.slice(-28).reverse();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  // 倒序保留最近 300 条完整战报（最新战况恒置最顶行），并在每次新战报抵达时自动复位 scrollTop = 0 配合 overflowAnchor: 'none'，
+  // 彻底修复浏览器默认滚动锚定把滚动条往下推、导致刷新后看不到顶部最新战况的缺陷。
+  const recent = logs.slice(-300).reverse();
+  const latestLogId = logs.length > 0 ? logs[logs.length - 1].id : 0;
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [latestLogId]);
 
   // 将带实体引用的战报片段映射为高清检视目标
   const handleHoverSegment = (seg: BattleLogSegment): void => {
@@ -74,11 +83,13 @@ export const ChronicleLog: React.FC<ChronicleLogProps> = ({ logs, view }) => {
         </span>
       </div>
       <div
+        ref={scrollRef}
         style={{
           display: 'flex',
           flexDirection: 'column',
           gap: 4,
           overflowY: 'auto',
+          overflowAnchor: 'none',
           flex: 1,
           minHeight: 0,
           fontSize: '0.84em',

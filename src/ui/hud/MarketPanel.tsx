@@ -25,23 +25,29 @@
 //   左右邻居卡牌绝不发生平移跳位，避免玩家伸手点击第 3 张卡时因前序位移误触买错；
 // - 玩家在牌桌无模态遮罩期间按下键盘 `[Tab]` 键时，父容器递增 `tabCycleTick` 驱动本面板在【当前环 -> 跨环窥视 -> 万宝坊市】三页签间丝滑轮换；
 // - 万宝坊市（auctionRow）遵循 3-5-4 不规则巡航节拍（O-3 东海 -> O-8 南疆 -> O-12 北冥），成交拍品直置得主个人抽牌堆顶。
+// v0.3.7 右上极简顶栏与引擎同源折后实付回显契约：
+// - 标题精简为单行不换行的 `仙市商店`（`Market Shop`），页签压缩为 `宗门(3) / 外圈(6) / 拍卖(3)`，右上角仅保留单一 `☰ 菜单` 按钮（字号、全屏、语言、倍速与律典均统一收口至菜单与系统设置中）；
+// - 每张商店卡牌直接调用引擎导出的 `getBuyCardQiCost` 与 `getMonsterManaCost` 传入 `CardView.overrideCost` 及差额悬停提示，确保阵符修首购减灵、器修买法宝减灵、剑修斩大妖减法与九天劫数加费在卡面右上角 100% 实时精确显示。
 import React, { useEffect, useState } from 'react';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
+import { getBuyCardQiCost, getMonsterManaCost } from '../../engine';
 import type { GameAction } from '../../shared/actions';
 import type { PlayerView } from '../../shared/types';
 import { CardView } from '../cards/CardView';
 
 /**
  * 中央三组公开牌列组件入参：
- * - view        : 包含宗门 innerRow(3张原位补牌)、大荒 outerRow(6张原位补牌) 与万宝坊市 auctionRow(3张) 明牌快照；
- * - speedScale  : 透传当前 1x/2x 演出倍速给飞牌特效引擎；
- * - tabCycleTick: 响应键盘 Tab 快捷键轮换仙市三页签的递增信号。
+ * - view           : 包含宗门 innerRow(3张原位补牌)、大荒 outerRow(6张原位补牌) 与万宝坊市 auctionRow(3张) 明牌快照；
+ * - speedScale     : 透传当前 1x/2x 演出倍速给飞牌特效引擎；
+ * - tabCycleTick   : 响应键盘 Tab 快捷键轮换仙市三页签的递增信号；
+ * - onOpenPauseMenu: 右上角唯一的【☰ 菜单】按钮回调（字号与全屏等低频设置统一收纳进菜单设置，保持右上角极简清爽）。
  */
 export interface MarketPanelProps {
   view: PlayerView;
   speedScale: 1 | 2;
   tabCycleTick?: number;
+  onOpenPauseMenu?: () => void;
   onAction: (action: GameAction) => void;
 }
 
@@ -49,6 +55,7 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
   view,
   speedScale,
   tabCycleTick = 0,
+  onOpenPauseMenu,
   onAction,
 }) => {
   const db = loadGameDatabase();
@@ -107,39 +114,65 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
     const cfg = db.cardById[cardId];
     if (!cfg || !self) return '';
     if (cfg.category === 'monster') {
-      const lack = Math.max(1, cfg.cost - self.mana);
+      const realCost = getMonsterManaCost(self, cardId, view);
+      const lack = Math.max(1, realCost - self.mana);
       return isEn ? `Need ${lack} more Mana to slay` : `还差 ${lack} 点法力可讨伐`;
     }
-    const lack = Math.max(1, cfg.cost - self.qi);
+    const realCost = getBuyCardQiCost(self, cardId);
+    const lack = Math.max(1, realCost - self.qi);
     return isEn ? `Need ${lack} more Qi to buy` : `还差 ${lack} 点灵力可购买`;
+  };
+
+  const resolveEffectiveShopCost = (cardId: string, zone: 'inner' | 'outer'): number | undefined => {
+    const cfg = db.cardById[cardId];
+    if (!cfg || !self) return undefined;
+    if (cfg.category === 'monster') {
+      return getMonsterManaCost(self, cardId, view);
+    }
+    if ((zone === 'inner' && inInner) || (zone === 'outer' && !inInner)) {
+      return getBuyCardQiCost(self, cardId);
+    }
+    return cfg.cost;
   };
 
   return (
     <div className="xx-panel-card" data-tut-zone="market">
-      <div className="xx-panel-header">
-        <span style={{ fontSize: '0.96em' }}>{bundle.ui.marketHeader}</span>
-        <div style={{ display: 'flex', gap: 4 }}>
+      <div className="xx-panel-header" style={{ flexWrap: 'nowrap' }}>
+        <span style={{ fontSize: '0.96em', whiteSpace: 'nowrap', flexShrink: 0 }}>
+          {bundle.ui.marketHeader}
+        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
           <button
             className={`xx-btn ${activeTab === 'current' ? 'xx-btn-gold' : ''}`}
-            style={{ padding: '2px 7px', fontSize: '0.8em' }}
+            style={{ padding: '2px 6px', fontSize: '0.78em' }}
             onClick={() => setActiveTab('current')}
           >
             {inInner ? bundle.ui.tabSect : bundle.ui.tabWild}
           </button>
           <button
             className={`xx-btn ${activeTab === 'other' ? 'xx-btn-gold' : ''}`}
-            style={{ padding: '2px 7px', fontSize: '0.8em' }}
+            style={{ padding: '2px 6px', fontSize: '0.78em' }}
             onClick={() => setActiveTab('other')}
           >
             {inInner ? bundle.ui.tabPeekWild : bundle.ui.tabPeekSect}
           </button>
           <button
             className={`xx-btn ${activeTab === 'auction' ? 'xx-btn-gold' : ''}`}
-            style={{ padding: '2px 7px', fontSize: '0.8em' }}
+            style={{ padding: '2px 6px', fontSize: '0.78em' }}
             onClick={() => setActiveTab('auction')}
           >
             {bundle.ui.tabAuction}
           </button>
+          {onOpenPauseMenu && (
+            <button
+              className="xx-btn xx-btn-gold"
+              style={{ padding: '2px 8px', fontSize: '0.8em', marginLeft: 2 }}
+              onClick={onOpenPauseMenu}
+              title={isEn ? 'Menu (ESC)' : '菜单 (ESC)'}
+            >
+              ☰ {isEn ? 'Menu' : '菜单'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -160,6 +193,7 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
                   cardId={item.cardId}
                   compact
                   mini
+                  overrideCost={resolveEffectiveShopCost(item.cardId, 'inner')}
                   zoneLabel={isEn ? 'Inner Sect' : '宗门牌列'}
                   actionMode={buyAct ? 'buyable' : 'none'}
                   disabledHint={buyAct ? undefined : getShopDisabledHint(item.cardId, 'inner')}
@@ -192,6 +226,7 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
                   cardId={item.cardId}
                   compact
                   mini
+                  overrideCost={resolveEffectiveShopCost(item.cardId, 'outer')}
                   zoneLabel={isEn ? 'Outer Wilds' : '大荒牌列'}
                   actionMode={slayAct ? 'slayable' : buyAct ? 'buyable' : 'none'}
                   disabledHint={active ? undefined : getShopDisabledHint(item.cardId, 'outer')}

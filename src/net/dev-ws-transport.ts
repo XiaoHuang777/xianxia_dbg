@@ -107,7 +107,13 @@ export type RelayWireMessage =
       targetPlayerId: string;
       envelope: StateSyncEnvelope;
     }
-  | { type: 'PEER_DISCONNECTED'; lobbyId: string; playerId: string; wasHost: boolean }
+  | {
+      type: 'PEER_DISCONNECTED';
+      lobbyId: string;
+      playerId: string;
+      wasHost: boolean;
+      checkpoint?: MigrationCheckpoint;
+    }
   | { type: 'PEER_RECONNECTED'; lobbyId: string; playerId: string }
   | { type: 'PROMOTE_NEW_HOST'; lobbyId: string; newHostId: string };
 
@@ -126,6 +132,7 @@ export class DevWsTransport implements GameTransport {
   private hostRoom: RoomController | null = null;
   private latestCheckpoint: MigrationCheckpoint | null = null;
   private currentHostId: string | null = null;
+  private lastSyncVersion = 0;
   private disconnectCheckInterval: ReturnType<typeof setInterval> | null = null;
 
   private syncListeners = new Set<(env: StateSyncEnvelope) => void>();
@@ -172,8 +179,12 @@ export class DevWsTransport implements GameTransport {
         this.setStatus('disconnected');
       };
       socket.onmessage = (ev) => {
-        const msg = JSON.parse(String(ev.data)) as RelayWireMessage;
-        this.handleWireMessage(msg);
+        try {
+          const msg = JSON.parse(String(ev.data)) as RelayWireMessage;
+          this.handleWireMessage(msg);
+        } catch {
+          // 忽略畸形 JSON 帧，防止异常网络包打断客户端接收循环
+        }
       };
     });
   }
@@ -271,6 +282,7 @@ export class DevWsTransport implements GameTransport {
         hostPlayerId: this.localPlayerId,
         autoStepAiDelayMs: 420,
         enableRopeTimer: true,
+        enableOnlineRngReseed: true,
         onDeliverSync: (recipientId, envelope) => {
           this.sendWire({
             type: 'HOST_SYNC_ENVELOPE',
@@ -400,23 +412,48 @@ export class DevWsTransport implements GameTransport {
 
       case 'CLIENT_ACTION':
         if (this.hostRoom && this.currentHostId === this.localPlayerId) {
-          this.hostRoom.handlePlayerAction(msg.fromPlayerId, msg.action);
+          try {
+            this.hostRoom.handlePlayerAction(msg.fromPlayerId, msg.action);
+          } catch (err) {
+            const reason = err instanceof Error ? err.message : '动作已过期或非法';
+            this.hostRoom.sendRejectionToPlayer(msg.fromPlayerId, reason);
+          }
         }
         break;
 
       case 'CLIENT_QUICK_CHAT':
         if (this.hostRoom && this.currentHostId === this.localPlayerId) {
-          this.hostRoom.handleQuickChat(msg.fromPlayerId, msg.emoteId);
+          try {
+            this.hostRoom.handleQuickChat(msg.fromPlayerId, msg.emoteId);
+          } catch {
+            // 忽略异常传音帧
+          }
         }
         break;
 
       case 'HOST_SYNC_ENVELOPE': {
         if (msg.targetPlayerId !== this.localPlayerId) break;
-        if (msg.envelope.checkpoint) {
-          this.latestCheckpoint = msg.envelope.checkpoint;
+        const env = msg.envelope;
+        if (!env) break;
+        // 本机为权威房主时只接受自己发出的回环帧；客机严格校验房主身份与版本号单调性防伪造回滚
+        if (this.hostRoom && this.currentHostId === this.localPlayerId) {
+          if (env.hostPlayerId !== this.localPlayerId) break;
+        } else {
+          const matchesKnownHost = !this.currentHostId || env.hostPlayerId === this.currentHostId;
+          const matchesSuccessor =
+            !matchesKnownHost &&
+            this.currentLobby !== null &&
+            this.currentLobby.seats.some((s) => !s.isBot && s.playerId === env.hostPlayerId) &&
+            env.stateVersion > this.lastSyncVersion;
+          if (!matchesKnownHost && !matchesSuccessor) break;
         }
-        this.currentHostId = msg.envelope.hostPlayerId;
-        const cleanEnv: StateSyncEnvelope = { ...msg.envelope, checkpoint: undefined };
+        if (env.stateVersion < this.lastSyncVersion) break;
+        this.lastSyncVersion = env.stateVersion;
+        if (env.checkpoint) {
+          this.latestCheckpoint = env.checkpoint;
+        }
+        this.currentHostId = env.hostPlayerId;
+        const cleanEnv: StateSyncEnvelope = { ...env, checkpoint: undefined };
         for (const cb of this.syncListeners) cb(cleanEnv);
         break;
       }
@@ -424,17 +461,22 @@ export class DevWsTransport implements GameTransport {
       case 'PEER_DISCONNECTED': {
         if (this.hostRoom && this.currentHostId === this.localPlayerId) {
           this.hostRoom.markPlayerDisconnected(msg.playerId);
-        } else if (msg.wasHost && this.latestCheckpoint && this.currentLobby) {
+        } else if (msg.wasHost && this.currentLobby) {
+          // 优先取中继服在原房主真断线瞬间定向解封下发的托管检查点，兼容内存缓存兜底
+          const recoveryCheckpoint = msg.checkpoint ?? this.latestCheckpoint;
+          if (!recoveryCheckpoint) break;
+          this.latestCheckpoint = recoveryCheckpoint;
           // 房主意外掉线！检查本机是否为第一顺位存活客机，若是则立即执行 Host Migration 自动升格为新房主！
-          const nextHostId = electNextHostPlayerId(this.latestCheckpoint.seats, msg.playerId);
+          const nextHostId = electNextHostPlayerId(recoveryCheckpoint.seats, msg.playerId);
           if (nextHostId === this.localPlayerId) {
             this.setStatus('migrating_host');
             const lobbyId = this.currentLobby.lobbyId;
             this.currentHostId = this.localPlayerId;
             this.sendWire({ type: 'PROMOTE_NEW_HOST', lobbyId, newHostId: this.localPlayerId });
-            this.hostRoom = RoomController.fromMigration(this.latestCheckpoint, msg.playerId, {
+            this.hostRoom = RoomController.fromMigration(recoveryCheckpoint, msg.playerId, {
               autoStepAiDelayMs: 420,
               enableRopeTimer: true,
+              enableOnlineRngReseed: true,
               onDeliverSync: (recipientId, envelope) => {
                 this.sendWire({
                   type: 'HOST_SYNC_ENVELOPE',

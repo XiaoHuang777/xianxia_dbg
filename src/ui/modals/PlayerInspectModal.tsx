@@ -179,7 +179,7 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
                   }}
                 >
                   {bundle.cards[tr.cardId]?.name ?? tr.cardId} · {tr.exp}
-                  {isEn ? 'EXP' : '经'} [{tr.materials.map((m) => bundle.materials[m]).join('/')}]
+                  {isEn ? ' EXP' : '经验'} [{tr.materials.map((m) => bundle.materials[m]).join('/')}]
                 </span>
               ))}
             </div>

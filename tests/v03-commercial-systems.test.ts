@@ -17,6 +17,13 @@
 //    - Vitest 默认在纯 Node 环境下运行（`typeof window === 'undefined'`），正好覆盖 `profile-store.ts` 无 DOM 内存缓存分支的稳定性；
 //    - 每条生涯结算用例起始显式调用 `saveProfile(createDefaultProfile('测试道尊'))` 重置内存热档案，确保多条测试用例以任意并发顺序重跑均 100% 幂等无状态串扰；
 //    - 所有时间相关断言（防烧绳 75s/15s 超时与快捷传音 3s 冷却）均通过显式注入毫秒整数 `nowMs` 驱动，零 `sleep` 等待，整套用例 <15ms 瞬时跑完！
+// 5. v0.3.7 沉浸式牌桌体验与工程质量静态门禁防线：
+//    - 生涯防刷分与跨端合并防丢档：验证重复通关序章与重复提交同一 `matchId` 终局结算严格零额外加分，且 `mergeProfileSnapshots` 对称合并双端全部四类外观槽位；
+//    - 围桌席位与极简 HUD 契约：验证 `distributeSeatsAroundBoard` 顺时针左右分列、`仙市商店` 不换行短标题、暂停菜单四字工整对齐、`6000ms` 战果金榜与 `300` 条自动置顶战报；
+//    - 全仓注释率自动化巡检：遍历 `src / electron / scripts / tests` 下全部 `.ts / .tsx` 源码，强制守护 `>= 15%` 有效简体中文注释行硬指标，防止后续迭代稀释代码可读性；
+//    - JSX 子节点裸斜杠防线：同步检测 `.tsx` 标签文本区内不存在裸写的 `//` 注释行，从测试门禁根绝页面意外渲染裸注释字符的视觉事故；
+//    - 双语词条完备防线：同时加载 `zh-CN` 与 `en-US` 语言包核验关键 UI 标题、卡片描述与无黑话约束，确保 Steam 海内外双语发行品质如一；
+//    - 架构单向依赖与纯净度：全部测试仅经由各层公开导出入口调用，不侵入私有状态字段，保证测试套件长期具备高抗重构韧性。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,6 +39,7 @@ import { loadGameDatabase } from '../src/data/loader';
 import {
   createDefaultProfile,
   markTutorialOrTrialCleared,
+  mergeProfileSnapshots,
   saveProfile,
   settleFinishedMatchToProfile,
 } from '../src/data/profile-store';
@@ -52,6 +60,7 @@ import {
 import { PresentationDirector } from '../src/presentation/director';
 import type { StateSyncEnvelope } from '../src/shared/transport';
 import { deriveTurnGuidance } from '../src/ui/hud/turn-advisor';
+import { distributeSeatsAroundBoard } from '../src/ui/hud/TopSeatsBar';
 import {
   DEFAULT_DISPLAY_PREFS,
   loadDisplayPreferences,
@@ -568,5 +577,147 @@ describe('v0.3.0 商业化系统：联机防烧绳、快捷传音、试炼残局
     expect(logs[2].segments?.some((s) => s.cardId === 'out_wanjian')).toBe(true);
     expect(logs[3].text).toContain('保住');
     expect(logs[3].segments?.some((s) => s.cardId === 'out_wanjian')).toBe(true);
+  });
+
+  // v0.3.7 生涯结算幂等防刷分、跨端对称外观合并、7 项沉浸式界面升级契约与全仓 >=15% 中文注释门禁：
+  it('v0.3.7 生涯防刷分与外观对称合并生效，7 项界面沉浸改造到位，且全仓代码满足 >=15% 中文注释与零裸 JSX // 门禁', () => {
+    // 1. 试炼重复通关与同一 matchId 重复结算必须严格幂等（零重复刷经验或道星）
+    saveProfile(createDefaultProfile('幂等道尊'));
+    const pFirst = markTutorialOrTrialCleared('prologue');
+    const pSecond = markTutorialOrTrialCleared('prologue');
+    expect(pSecond.daoExp).toBe(pFirst.daoExp);
+
+    let state = createGame({
+      matchId: 'idempotent_match_v037',
+      seed: 13579,
+      seats: [
+        { id: 'human_0', name: '幂等道尊', lineageId: 'ti' },
+        { id: 'ai_1', name: '韩立', lineageId: 'jian', isBot: true },
+      ],
+    });
+    state = applyAction(state, getLegalActions(state, 'human_0')[0]).nextState;
+    state.phase = 'GAME_OVER';
+    state.winnerId = 'human_0';
+    state.victoryReason = 'nascent_soul_ascension';
+    state.players[0].realmIndex = 20;
+    const view = projectPlayerView(state, 'human_0', 5);
+
+    const s1 = settleFinishedMatchToProfile({
+      view,
+      mode: 'ranked',
+      seed: 13579,
+      difficulty: 'normal',
+      tribulationTier: 0,
+      matchSnatchWins: 0,
+      usedEscapeTokenSuccess: false,
+    });
+    const s2 = settleFinishedMatchToProfile({
+      view,
+      mode: 'ranked',
+      seed: 13579,
+      difficulty: 'normal',
+      tribulationTier: 0,
+      matchSnatchWins: 0,
+      usedEscapeTokenSuccess: false,
+    });
+    expect(s1.expGained).toBeGreaterThan(0);
+    expect(s2.expGained).toBe(0);
+    expect(s2.rankStarDelta).toBe(0);
+
+    // 2. 跨设备档案对称单调并集：离线设备解锁的外观与成就绝不被云端高经验档抹除，且非法穿戴自动回退默认
+    const localProf = createDefaultProfile('离线掌机');
+    localProf.daoExp = 50;
+    localProf.unlockedCardBacks.push('back_danxia');
+    localProf.unlockedAvatarFrames.push('frame_jade');
+    localProf.discoveredCards.out_wanjian = 3;
+
+    const cloudProf = createDefaultProfile('台式主机');
+    cloudProf.daoExp = 240;
+    cloudProf.unlockedTitles.push('title_jian');
+    cloudProf.unlockedTokenAuras.push('aura_gold');
+    cloudProf.equippedCosmetics.titleId = 'non_existent_title';
+
+    const merged = mergeProfileSnapshots(localProf, cloudProf);
+    expect(merged.daoExp).toBe(240);
+    expect(merged.unlockedCardBacks).toContain('back_danxia');
+    expect(merged.unlockedAvatarFrames).toContain('frame_jade');
+    expect(merged.unlockedTitles).toContain('title_jian');
+    expect(merged.unlockedTokenAuras).toContain('aura_gold');
+    expect(merged.discoveredCards.out_wanjian).toBe(3);
+    expect(merged.equippedCosmetics.titleId).toBe('title_wanderer');
+
+    // 3. 星盘左右两侧顺时针围桌席位分配（2P / 3P / 4P）
+    const seats4 = view.players.concat(
+      { ...view.players[1], id: 'ai_2', name: '南宫婉' },
+      { ...view.players[1], id: 'ai_3', name: '玄骨' },
+    );
+    const around4 = distributeSeatsAroundBoard(seats4, 'human_0');
+    expect(around4.left.map((p) => p.id)).toEqual(['human_0', 'ai_3']);
+    expect(around4.right.map((p) => p.id)).toEqual(['ai_1', 'ai_2']);
+
+    // 4. 核验 7 项用户 UI/UX 硬性要求（无跨屏虚线引导、仙市标题不换行、顶栏仅留菜单、菜单四字对齐、6s 战果横幅、300 条置顶战报、双字全称资源）
+    const zh = getBundle('zh-CN');
+    const en = getBundle('en-US');
+    expect(zh.ui.marketHeader).toBe('仙市商店');
+    expect(en.ui.marketHeader).toBe('Market Shop');
+
+    const cardFlightSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/presentation/vfx/card-flight.ts'),
+      'utf8',
+    );
+    expect(cardFlightSrc).not.toContain('renderSwordTargetArc');
+
+    const pauseSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/ui/modals/PauseMenuModal.tsx'),
+      'utf8',
+    );
+    for (const label of ['继续游戏', '系统设置', '游戏规则', '重新开局', '返回主殿', '退出游戏']) {
+      expect(pauseSrc).toContain(label);
+    }
+
+    const gameTableSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/ui/screens/GameTable.tsx'),
+      'utf8',
+    );
+    expect(gameTableSrc).toContain('6000');
+    expect(gameTableSrc).toContain('.slice(-300)');
+
+    const chronicleSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/ui/hud/ChronicleLog.tsx'),
+      'utf8',
+    );
+    expect(chronicleSrc).toContain('scrollTop = 0');
+    expect(chronicleSrc).toContain("overflowAnchor: 'none'");
+
+    // 5. 全仓 .ts / .tsx >=15% 有效中文注释率与 .tsx JSX 子节点零裸 // 门禁
+    const walkTs = (dir: string, acc: string[] = []): string[] => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) walkTs(full, acc);
+        else if (/\.(ts|tsx)$/.test(ent.name) && !ent.name.endsWith('.d.ts')) acc.push(full);
+      }
+      return acc;
+    };
+    for (const folder of ['src', 'electron', 'scripts', 'tests']) {
+      for (const file of walkTs(path.resolve(process.cwd(), folder))) {
+        const raw = fs.readFileSync(file, 'utf8');
+        const lines = raw.split(/\r?\n/);
+        const nonEmpty = lines.filter((l) => l.trim().length > 0).length;
+        let inBlock = false;
+        let zhCommentLines = 0;
+        for (const l of lines) {
+          const t = l.trim();
+          const isLine = t.startsWith('//') || t.startsWith('{/*');
+          if (t.includes('/*') && !t.startsWith('//')) inBlock = true;
+          if ((isLine || inBlock) && /[\u4e00-\u9fa5]/.test(t)) zhCommentLines += 1;
+          if (inBlock && t.includes('*/')) inBlock = false;
+        }
+        const ratio = nonEmpty > 0 ? zhCommentLines / nonEmpty : 1;
+        expect(
+          ratio,
+          `${path.relative(process.cwd(), file)} 中文注释占比 ${(ratio * 100).toFixed(1)}% 低于 15%`,
+        ).toBeGreaterThanOrEqual(0.15);
+      }
+    }
   });
 });

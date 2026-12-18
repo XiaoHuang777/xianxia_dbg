@@ -120,13 +120,16 @@ export const RankedMatchScreen: React.FC<RankedMatchScreenProps> = ({
     const t = new DevWsTransport(localId, profile.daoName);
     wsRef.current = t;
 
-    t.onLobbyDetail((lobby) => {
+    const unsubDetail = t.onLobbyDetail((lobby) => {
       setPeerCount(lobby.seats.length);
       if (lobby.status === 'waiting' && lobby.hostId === localId && lobby.seats.length >= 4) {
         t.startMatchAsHost();
       }
     });
-    t.onSync((env) => {
+    // 首帧移交牌桌瞬间注销排队期回调，杜绝局内每帧重复触发顶层 onStartOnlineRanked 重置状态
+    const unsubSync = t.onSync((env) => {
+      unsubSync();
+      unsubDetail();
       handedOffRef.current = true;
       onStartOnlineRanked(t, env);
     });

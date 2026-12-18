@@ -3,7 +3,13 @@
 // - 上游输入：接收 `GameTable` 下发的投影视图 `PlayerView`（含当前境界刻度 `0..20`、已穿戴法宝槽、战利品列表及合法动作集合）与 `onAction` 派发回调；
 // - 下游联动：
 //   1. 鼠标悬停法宝小图标或职业功法条时，调用 `inspect-context` 的外部订阅器 `setInspectedTarget` 局部驱动左下 2.2× 高清大卡，绝不触发 `GameTable` 父树重绘；
-//   2. 鼠标悬停邻格主动挑战按钮时，调用 `card-flight.ts` 的 `renderSwordTargetArc` 从左下紫色法力球向目标按钮绘制贝塞尔飞剑瞄准弧线。
+//   2. 主动挑战邻格对手按钮直接调用引擎同源 `getAttackManaCost` 回显精确法力消耗，遵循极简沉浸要求彻底移除跨屏虚线引导箭头；
+//   3. 当主动流派神通候选动作超过 2 项（如丹修同时可烧草换灵、回道基或对多名邻格对手施毒，或器修可引爆多件法宝斩多只妖兽）时，
+//      右侧收敛为单颗 `⚡ 施展神通(N) ▴` 向上弹出浮层，严格守住右栏单行高度预算与 100% 一屏零滚动铁律；
+//   4. 全面消除单字缩写：所有费用、收益与属性标签统一写为完整双字中文（`灵力 / 法力 / 灵草 / 战力 / 步数 / 经验`）；
+//   5. 冲关缺口直算（`getBreakthroughDeficitHint`）：自动将当前小阶突破原始费用减去前人余韵追赶减免、丹修首破小阶减免、多宝天君在场法宝数减免及《九窍蕴灵玉》当回减免，
+//      实时打印“还差 X 点灵力与 Y 株灵草（多烧 1 株灵草可顶 3 点灵力）”，让玩家无需心算复杂叠加被动即可精准规划当回合出牌；
+//   6. 法宝槽主动激发与腾位闭环：每件已穿戴法宝图标底部内嵌微缩【用/爆】或【卸】按钮，法宝满槽时一键腾出空位即可继续从手牌穿戴高阶新法宝。
 // 核心空间预算与渐进披露契约（Why）：
 // 1. 为什么必须把法宝栏与剑诀栏做成“单行图标+基础数值、悬停看全貌”？
 //    - 旧版在右栏常驻平铺每件法宝的完整说明与功法三级转职长文，当穿满 4~6 件法宝时右栏总高度超过 1150px，迫使玩家在 1080p 下反复滚动右栏才能点到突破或升级按钮；
@@ -47,7 +53,7 @@
 // 13. 天道追赶折扣回显契约：
 //    - 当场上最高领跑者领先本人至少 2 小阶时，`baseBtReq.trailblazerDiscount > 0`，面板右上角显式拼出 `[追赶-N]`，让落后玩家直观感知破风追赶红利。
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   resolveCardArtUrl,
   resolveCardVisualMeta,
@@ -56,7 +62,6 @@ import {
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import { computeBreakthroughRequirement, getPlayerLineageTier } from '../../engine';
-import { renderSwordTargetArc } from '../../presentation/vfx/card-flight';
 import type { GameAction } from '../../shared/actions';
 import type { MajorRealm, PlayerView, TrophyMaterial } from '../../shared/types';
 import { setInspectedTarget } from '../state/inspect-context';
@@ -82,6 +87,13 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
   const db = loadGameDatabase();
   const isEn = getLocale() === 'en-US';
   const bundle = getBundle();
+  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+
+  // 状态推进后自动收起多候选流派神通二级浮层
+  useEffect(() => {
+    setSkillMenuOpen(false);
+  }, [view.stateVersion]);
+
   // 提取当前观察者自身席位数据；观战态或牌局尚未初始化完成时若无对应席位则安全短路不渲染右中下坞区
   const self = view.players.find((p) => p.id === view.viewerId);
   if (!self) return null;
@@ -202,15 +214,20 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
   const formatSkillLabel = (act: Extract<GameAction, { type: 'USE_LINEAGE_SKILL' }>): string => {
     switch (act.subAction) {
       case 'dan_qi':
-        return isEn ? '🌿 -1Herb→+4Qi' : '🌿 烧1草+4灵';
+        return isEn ? '🌿 -1Herb→+4Qi' : '🌿 烧1灵草+4灵力';
       case 'dan_heal':
-        return isEn ? '🌿 -1Herb→+1Dao' : '🌿 烧1草+1心';
+        return isEn ? '🌿 -1Herb→+1Dao' : '🌿 烧1灵草+1道基';
       case 'dan_poison': {
         const t = view.players.find((p) => p.id === act.targetPlayerId);
-        return isEn ? `☠️ Poison ${t?.name ?? ''}` : `☠️ 毒→${t?.name ?? ''}`;
+        return isEn ? `☠️ Poison ${t?.name ?? ''}` : `☠️ 施毒→${t?.name ?? ''}`;
       }
-      case 'mo_sacrifice':
-        return isEn ? '🔥 -Trophy→+2Qi' : '🔥 献祭+2灵';
+      case 'mo_sacrifice': {
+        const tr = self.trophies.find((x) => x.id === act.trophyId);
+        const trTag = tr
+          ? `(${tr.exp}${isEn ? 'Exp' : '经验'})`
+          : '';
+        return isEn ? `🔥 -Trophy${trTag}→+2Qi` : `🔥 献祭${trTag}+2灵力`;
+      }
       case 'qi_slay': {
         const mCard = view.outerRow.find((c) => c.instanceId === act.monsterInstanceId);
         const mName = mCard ? bundle.cards[mCard.cardId]?.name : isEn ? 'Foe' : '妖兽';
@@ -219,22 +236,18 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
     }
   };
 
-  // 提取在场法宝极简 4 字以内核心徽标（供单行图标槽在 `calc(9.5 * var(--u))` 微字号下零截断展示）。
-  // 转换样例：
-  // - 明置产灵法宝《聚灵蒲团》（`passiveQi=1, concealed=false`） -> `"+1灵"`；
-  // - 暗藏进储物戒的战斗法宝《青罡飞剑》（`passiveCombat=1, concealed=true`） -> `"💍战+1"`；
-  // - 纯主动爆发型一次性仙丹《筑基灵丹》（各项常驻被动均为 0） -> `"法宝"`（悬停大卡查看具体破境减费数值）。
+  // 提取在场法宝清晰无缩略核心微标（完整展示“+1灵力 / +1法力 / 战力+1”，消除单字缩写）。
   const getTreasureMicroTag = (cardId: string, concealed: boolean): string => {
     const t = db.cardById[cardId]?.treasure;
     const parts: string[] = [];
     if (concealed) parts.push('💍');
     if (t) {
-      if (t.passiveQi > 0) parts.push(isEn ? `+${t.passiveQi}Qi` : `+${t.passiveQi}灵`);
-      else if (t.passiveMana > 0) parts.push(isEn ? `+${t.passiveMana}MP` : `+${t.passiveMana}法`);
-      else if (t.passiveCombat > 0) parts.push(isEn ? `Atk+${t.passiveCombat}` : `战+${t.passiveCombat}`);
-      else if (t.passiveDefense > 0) parts.push(isEn ? `Def+${t.passiveDefense}` : `防+${t.passiveDefense}`);
-      else if (t.passiveMove > 0) parts.push(isEn ? `Mv+${t.passiveMove}` : `步+${t.passiveMove}`);
-      else if (t.passiveTribulation > 0) parts.push(isEn ? `Trb+${t.passiveTribulation}` : `劫+${t.passiveTribulation}`);
+      if (t.passiveQi > 0) parts.push(isEn ? `+${t.passiveQi}Qi` : `+${t.passiveQi}灵力`);
+      else if (t.passiveMana > 0) parts.push(isEn ? `+${t.passiveMana}MP` : `+${t.passiveMana}法力`);
+      else if (t.passiveCombat > 0) parts.push(isEn ? `Atk+${t.passiveCombat}` : `战力+${t.passiveCombat}`);
+      else if (t.passiveDefense > 0) parts.push(isEn ? `Def+${t.passiveDefense}` : `防守+${t.passiveDefense}`);
+      else if (t.passiveMove > 0) parts.push(isEn ? `Mv+${t.passiveMove}` : `步数+${t.passiveMove}`);
+      else if (t.passiveTribulation > 0) parts.push(isEn ? `Trb+${t.passiveTribulation}` : `渡劫+${t.passiveTribulation}`);
     }
     return parts.join('') || (isEn ? 'Relic' : '法宝');
   };
@@ -256,7 +269,7 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
             {isEn ? 'Next: ' : '下阶 '}
             {baseBtReq.reqQi}
             {bundle.ui.unitQi}
-            {baseBtReq.reqHerbs > 0 ? `+${baseBtReq.reqHerbs}${isEn ? 'H' : '草'}` : ''}
+            {baseBtReq.reqHerbs > 0 ? `+${baseBtReq.reqHerbs}${isEn ? ' Herbs' : '灵草'}` : ''}
             {baseBtReq.trailblazerDiscount > 0
               ? isEn
                 ? ` (-${baseBtReq.trailblazerDiscount})`
@@ -340,9 +353,9 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
               const totalHerbsPaid = req.reqHerbs + bt.burnHerbs;
               const pillTag = pill ? `[${bundle.cards[pill.cardId]?.name}]` : '';
               const costStr = isEn
-                ? `(${netQiPaid}Qi${totalHerbsPaid > 0 ? `+${totalHerbsPaid}H` : ''})`
-                : `(${netQiPaid}灵${totalHerbsPaid > 0 ? `+${totalHerbsPaid}草` : ''}${
-                    bt.burnHerbs > 0 ? `·烧${bt.burnHerbs}草` : ''
+                ? `(${netQiPaid}Qi${totalHerbsPaid > 0 ? `+${totalHerbsPaid}Herb` : ''})`
+                : `(${netQiPaid}灵力${totalHerbsPaid > 0 ? `+${totalHerbsPaid}灵草` : ''}${
+                    bt.burnHerbs > 0 ? `·烧${bt.burnHerbs}灵草` : ''
                   })`;
 
               return (
@@ -358,7 +371,7 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
               );
             })}
 
-            {/* 同格主动 PVP 挑战按钮：鼠标移入时通过 DOM `data-vfx-anchor="res-mana"` 定位左下法力球几何中心，用 `getBoundingClientRect` 跨层绘制金色飞剑指向弧，直观告知消耗法力出手 */}
+            {/* 同格主动挑战按钮：遵照无虚线引导规范，保持清爽点击交互，不绘制任何跨屏虚线 */}
             {pvpAttacks.map((atk) => {
               const target = view.players.find((p) => p.id === atk.targetPlayerId);
               return (
@@ -366,25 +379,7 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
                   key={atk.targetPlayerId}
                   className="xx-btn xx-btn-danger"
                   style={{ padding: '4px 8px', fontSize: '0.82em' }}
-                  onMouseEnter={(ev) => {
-                    const manaOrb = document.querySelector('[data-vfx-anchor="res-mana"]');
-                    if (manaOrb) {
-                      const fromR = manaOrb.getBoundingClientRect();
-                      const toR = ev.currentTarget.getBoundingClientRect();
-                      renderSwordTargetArc({
-                        fromX: fromR.left + fromR.width / 2,
-                        fromY: fromR.top + fromR.height / 2,
-                        toX: toR.left + toR.width / 2,
-                        toY: toR.top + toR.height / 2,
-                        colorHex: '#facc15',
-                      });
-                    }
-                  }}
-                  onMouseLeave={() => renderSwordTargetArc(null)}
-                  onClick={() => {
-                    renderSwordTargetArc(null);
-                    onAction(atk);
-                  }}
+                  onClick={() => onAction(atk)}
                 >
                   ⚔️ {isEn ? `Duel ${target?.name}` : `挑战【${target?.name}】`}
                 </button>
@@ -541,11 +536,11 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
                         {act.mode === 'discount'
                           ? isEn
                             ? '-4Qi'
-                            : '-4灵'
+                            : '-4灵力'
                           : act.mode === 'herb'
                             ? isEn
-                              ? '+1H'
-                              : '+1草'
+                              ? '+1Herb'
+                              : '+1灵草'
                             : isEn
                               ? 'Use'
                               : '激发'}
@@ -633,8 +628,8 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
                   textOverflow: 'ellipsis',
                 }}
               >
-                ⚔️{isEn ? 'Pwr ' : '战'}
-                {curTierStats.combat} · 👣{isEn ? 'Mv ' : '步'}
+                ⚔️{isEn ? 'Pwr ' : '战力'}
+                {curTierStats.combat} · 👣{isEn ? 'Mv ' : '步数'}
                 {curTierStats.move}
                 {self.lineageLevel === 1
                   ? upgradeMap.size > 0
@@ -659,8 +654,8 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
             </div>
           </div>
 
-          {/* 右半区：当战利品凑齐升级配方时自动弹出鎏金【✨ 升Lv2 / 转职】按钮，或展示丹修/魔修/器修当回合可发动的青玉主动神通按钮 */}
-          <div style={{ display: 'flex', gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {/* 右半区：当战利品凑齐升级配方时弹出鎏金升级按钮；流派神通候选 <=2 时平铺，>2 时收纳为紧凑上弹浮层，既不漏掉任何目标又守住右栏一屏零滚动 */}
+          <div style={{ display: 'flex', gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end', position: 'relative' }}>
             {Array.from(upgradeMap.values()).map((up, idx) => (
               <button
                 key={idx}
@@ -679,16 +674,63 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
               </button>
             ))}
 
-            {lineageSkills.slice(0, 2).map((sk, idx) => (
-              <button
-                key={idx}
-                className="xx-btn xx-btn-jade"
-                style={{ padding: '3px 7px', fontSize: '0.78em' }}
-                onClick={() => onAction(sk)}
-              >
-                {formatSkillLabel(sk)}
-              </button>
-            ))}
+            {lineageSkills.length <= 2 ? (
+              lineageSkills.map((sk, idx) => (
+                <button
+                  key={idx}
+                  className="xx-btn xx-btn-jade"
+                  style={{ padding: '3px 7px', fontSize: '0.78em' }}
+                  onClick={() => onAction(sk)}
+                >
+                  {formatSkillLabel(sk)}
+                </button>
+              ))
+            ) : (
+              <>
+                <button
+                  className="xx-btn xx-btn-jade"
+                  style={{ padding: '3px 8px', fontSize: '0.78em' }}
+                  onClick={() => setSkillMenuOpen((v) => !v)}
+                >
+                  🔮 {isEn ? `Skills (${lineageSkills.length})` : `施展神通(${lineageSkills.length})`}
+                </button>
+                {skillMenuOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      right: 0,
+                      bottom: 'calc(100% + 6px)',
+                      zIndex: 55,
+                      background: 'rgba(14, 52, 64, 0.98)',
+                      border: '1.5px solid #5eead4',
+                      borderRadius: 9,
+                      padding: 7,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      minWidth: 168,
+                      maxHeight: 220,
+                      overflowY: 'auto',
+                      boxShadow: '0 12px 32px rgba(0,0,0,0.85)',
+                    }}
+                  >
+                    {lineageSkills.map((sk, idx) => (
+                      <button
+                        key={idx}
+                        className="xx-btn xx-btn-jade"
+                        style={{ justifyContent: 'flex-start', padding: '4px 9px', fontSize: '0.8em' }}
+                        onClick={() => {
+                          setSkillMenuOpen(false);
+                          onAction(sk);
+                        }}
+                      >
+                        {formatSkillLabel(sk)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       </div>

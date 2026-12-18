@@ -37,14 +37,14 @@
 // 3. 无歧义费用全称与古风留牌分流：商店/牌堆/图鉴右上展示无歧义资源全称（`🛒 4灵力 / ⚔️ 2法力 / 🔨 3灵石`）；
 //    本人手牌区（打出恒为 0 消耗免费）隐藏商店买价以免误导，改为内敛的古风圆形「留」字封灵玉印（平时半透明融入牌角，悬停渐显，锁定亮青玉光）；
 // 4. 全态势清爽交互：悬停仙市卡牌仅触发物理微抬、专属硬件光标与左下高清放大镜，不拉跨屏干扰箭头；未满足条件轻点触发摇头差额提示（`deny-shake`）。
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   formatCardActionCostSymbol,
   resolveCardArtUrl,
   resolveCardFrameUrl,
   resolveCardVisualMeta,
 } from '../../data/asset-resolver';
-import { getBundle } from '../../data/i18n';
+import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import { audioBus } from '../../presentation/audio/audio-bus';
 import {
@@ -101,18 +101,18 @@ function summarizeMiniCardInfo(cardId: string, fullDesc: string, isEn: boolean):
     const mats = m.trophyMaterials.map((x) => bundle.materials[x] ?? x).join('/');
     return isEn
       ? `+${m.rewardStones}St · Art+${m.trophyExp}Exp[${mats}]`
-      : `得${m.rewardStones}石${m.rewardHerbs ? `+${m.rewardHerbs}草` : ''}·功法+${m.trophyExp}经[${mats}]`;
+      : `得${m.rewardStones}灵石${m.rewardHerbs ? `+${m.rewardHerbs}灵草` : ''}·+${m.trophyExp}经验[${mats}]`;
   }
   if (cfg.category === 'treasure' && cfg.treasure) {
     const t = cfg.treasure;
     const tags: string[] = [];
-    if (t.passiveQi > 0) tags.push(isEn ? `+${t.passiveQi}Qi/t` : `每回+${t.passiveQi}灵`);
-    if (t.passiveMana > 0) tags.push(isEn ? `+${t.passiveMana}MP/t` : `每回+${t.passiveMana}法`);
-    if (t.passiveCombat > 0) tags.push(isEn ? `Atk+${t.passiveCombat}` : `战+${t.passiveCombat}`);
-    if (t.passiveDefense > 0) tags.push(isEn ? `Def+${t.passiveDefense}` : `防+${t.passiveDefense}`);
-    if (t.passiveMove > 0) tags.push(isEn ? `Mv+${t.passiveMove}` : `步+${t.passiveMove}`);
-    if (t.passiveTribulation > 0) tags.push(isEn ? `Trib+${t.passiveTribulation}` : `劫+${t.passiveTribulation}`);
-    if (t.onEquipHerbs > 0) tags.push(isEn ? `+${t.onEquipHerbs}Herb` : `入场+${t.onEquipHerbs}草`);
+    if (t.passiveQi > 0) tags.push(isEn ? `+${t.passiveQi}Qi/t` : `每回+${t.passiveQi}灵力`);
+    if (t.passiveMana > 0) tags.push(isEn ? `+${t.passiveMana}MP/t` : `每回+${t.passiveMana}法力`);
+    if (t.passiveCombat > 0) tags.push(isEn ? `Atk+${t.passiveCombat}` : `战力+${t.passiveCombat}`);
+    if (t.passiveDefense > 0) tags.push(isEn ? `Def+${t.passiveDefense}` : `防守+${t.passiveDefense}`);
+    if (t.passiveMove > 0) tags.push(isEn ? `Mv+${t.passiveMove}` : `步数+${t.passiveMove}`);
+    if (t.passiveTribulation > 0) tags.push(isEn ? `Trib+${t.passiveTribulation}` : `渡劫+${t.passiveTribulation}`);
+    if (t.onEquipHerbs > 0) tags.push(isEn ? `+${t.onEquipHerbs}Herb` : `入场+${t.onEquipHerbs}灵草`);
     if (tags.length > 0) return tags.slice(0, 2).join(' · ');
   }
   const firstClause = fullDesc.split(/[；｜|（(]/)[0]?.trim() ?? fullDesc;
@@ -136,14 +136,22 @@ const CardViewInner: React.FC<CardViewProps> = ({
   onClick,
 }) => {
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const denyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [denyShaking, setDenyShaking] = useState(false);
   const db = loadGameDatabase();
   const bundle = getBundle();
+  const isEnCard = getLocale() === 'en-US';
+
+  useEffect(() => {
+    return () => {
+      if (denyTimerRef.current) clearTimeout(denyTimerRef.current);
+    };
+  }, []);
 
   // 特判对手尚未亮剑翻开的【暗藏纳戒】战斗法宝（revealed === false 时由投影层脱敏为 cardId='hidden_treasure'）：
   // 渲染神秘玄紫金纹卡背式样，悬停同样联动左下 2.2× 高清检视器说明“开战或渡劫时揭晓”，严防剧透具体法宝种类。
   if (cardId === 'hidden_treasure') {
-    const isEnHidden = bundle.ui.unitQi === 'Qi';
+    const isEnHidden = isEnCard;
     return (
       <div
         className={`xx-card ${compact ? 'compact' : ''} cat-treasure`}
@@ -236,7 +244,8 @@ const CardViewInner: React.FC<CardViewProps> = ({
     if (actionMode === 'none' || !onClick) {
       if (disabledHint) {
         setDenyShaking(true);
-        setTimeout(() => setDenyShaking(false), 260);
+        if (denyTimerRef.current) clearTimeout(denyTimerRef.current);
+        denyTimerRef.current = setTimeout(() => setDenyShaking(false), 260);
       }
       return;
     }
@@ -253,7 +262,6 @@ const CardViewInner: React.FC<CardViewProps> = ({
     onClick();
   };
 
-  const isEnCard = (bundle.ui.unitQi ?? '').includes('Qi');
   const categoryBadge = isEnCard ? visualMeta.categoryBadgeEn : visualMeta.categoryBadgeZh;
 
   return (

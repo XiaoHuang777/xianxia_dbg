@@ -25,10 +25,16 @@
 // 6. 房间自动垃圾回收：
 //    每当任一 WebSocket 触发 `close` 事件，中继立即检查该 `lobbyId` 是否还剩至少 1 条活跃真人连接（`stillAlive`）；
 //    若全员均已关闭页面，当场 `lobbies.delete(lobby.lobbyId)` 释放房间内存并向大厅广播最新空表，长时间运行零僵尸房间堆积。
+// 7. v0.3.7 中继层反作弊与全量检查点托管隔离契约（Checkpoint Escrow & Strict Sender Auth）：
+//    - 权威身份强校验：仅当发送套接字真实等于当前房间 `lobby.hostId` 时才放行 `HOST_SYNC_ENVELOPE` 下行广播，阻断恶意客机伪造房主同步帧篡改全局状态；
+//    - 发送方防冒名：`CLIENT_ACTION` 与 `CLIENT_QUICK_CHAT` 强制以服务端绑定的 `client.playerId` 覆写报文发送者，杜绝客机冒充其他席位出牌或投降；
+//    - 迁移检查点服务端托管防透视：房主下发的 `envelope.checkpoint`（内含全牌库顺序与所有玩家暗手牌）由中继服保存在服务端内存 `lobby.latestCheckpoint` 中，
+//      向在线客机转发常规同步帧前一律剥离 `checkpoint` 字段！仅当房主真实断线触发顺位迁移的瞬间，中继服才将该托管检查点单独点对点单播给唯一新任房主，彻底根治顺位继承人开 F12 透视全桌手牌的漏洞！
 
 import { WebSocketServer, WebSocket } from 'ws';
 import type { DevLobbyDetail, RelayWireMessage } from '../src/net/dev-ws-transport';
-import type { PublicLobbySummary } from '../src/shared/transport';
+import { electNextHostPlayerId } from '../src/net/host-migration';
+import type { MigrationCheckpoint, PublicLobbySummary } from '../src/shared/transport';
 
 // 默认监听本地 8787 端口（可通过环境变量 RELAY_PORT 覆盖，与前端 VITE_DEV_WS_URL 保持对齐）。
 // 协议帧方向约定：
@@ -48,6 +54,8 @@ interface ClientSession {
 
 interface ServerLobbyRecord extends DevLobbyDetail {
   passcode?: string;
+  /** 中继内存托管的最新容灾检查点：对局正常进行时不向任何客机浏览器下发，仅在房主真断线时定向移交给唯一顺位继承人 */
+  escrowedCheckpoint?: MigrationCheckpoint;
 }
 
 // 内存态房间注册表与活跃连接集合（本进程遵循“零权威逻辑”原则，不持有也不解析 FullGameState）
@@ -69,7 +77,7 @@ function sendToSocket(ws: WebSocket, msg: RelayWireMessage): void {
  *   -> PublicLobbySummary({ lobbyId:'仙盟_1001', hostName:'韩立', playerCount:2, maxPlayers:4, status:'waiting' })
  */
 function toPublicDetail(rec: ServerLobbyRecord): DevLobbyDetail {
-  const { passcode, ...rest } = rec;
+  const { passcode, escrowedCheckpoint: _escrowed, ...rest } = rec;
   return {
     ...rest,
     hasPasscode: Boolean(passcode),
@@ -120,7 +128,13 @@ wss.on('connection', (ws) => {
   sessions.add(session);
 
   ws.on('message', (raw) => {
-    const msg = JSON.parse(raw.toString()) as RelayWireMessage;
+    let msg: RelayWireMessage;
+    try {
+      msg = JSON.parse(raw.toString()) as RelayWireMessage;
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== 'object') return;
 
     switch (msg.type) {
       // 阶段 1：大厅发现与房间生命周期管理（查询列表、建房、快速匹配、按房间号加入/断线重连）
@@ -223,27 +237,64 @@ wss.on('connection', (ws) => {
           break;
         }
 
-        session.playerId = msg.playerId;
-        session.lobbyId = lobby.lobbyId;
-
         if (lobby.status === 'playing') {
+          // 断线重连安全门禁：
+          // 1. 请求加入的 playerId 必须原本就属于该房间的真人席位（禁止路人中途闯入窥探）；
+          // 2. 该 playerId 此刻不能已有另一条活跃 OPEN 连接在线（禁止伪造在线玩家 ID 窃听其手牌同步帧）！
+          const isExistingHumanSeat = lobby.seats.some(
+            (s) => !s.isBot && s.playerId === msg.playerId,
+          );
+          if (!isExistingHumanSeat) {
+            sendToSocket(ws, {
+              type: 'LOBBY_ERROR',
+              message: '该仙盟牌局已开战，无法中途旁观或插队入座！',
+            });
+            break;
+          }
+          const alreadyOnline = Array.from(sessions).some(
+            (s) =>
+              s !== session &&
+              s.lobbyId === lobby.lobbyId &&
+              s.playerId === msg.playerId &&
+              s.ws.readyState === WebSocket.OPEN,
+          );
+          if (alreadyOnline) {
+            sendToSocket(ws, {
+              type: 'LOBBY_ERROR',
+              message: '该席位当前仍在线，拒绝重复顶号连接！',
+            });
+            break;
+          }
+          session.playerId = msg.playerId;
+          session.lobbyId = lobby.lobbyId;
           broadcastToLobby(lobby.lobbyId, {
             type: 'PEER_RECONNECTED',
             lobbyId: lobby.lobbyId,
             playerId: msg.playerId,
           });
-        } else if (
-          lobby.seats.length < lobby.maxPlayers &&
-          !lobby.seats.some((s) => s.playerId === msg.playerId)
-        ) {
-          lobby.seats.push({
-            playerId: msg.playerId,
-            name: msg.name,
-            lineageId: msg.lineageId,
-            isBot: false,
-          });
-          broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
-          broadcastLobbyList();
+        } else {
+          if (
+            lobby.seats.length >= lobby.maxPlayers &&
+            !lobby.seats.some((s) => s.playerId === msg.playerId)
+          ) {
+            sendToSocket(ws, {
+              type: 'LOBBY_ERROR',
+              message: '该仙盟房间席位已满！',
+            });
+            break;
+          }
+          session.playerId = msg.playerId;
+          session.lobbyId = lobby.lobbyId;
+          if (!lobby.seats.some((s) => s.playerId === msg.playerId)) {
+            lobby.seats.push({
+              playerId: msg.playerId,
+              name: msg.name,
+              lineageId: msg.lineageId,
+              isBot: false,
+            });
+            broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
+            broadcastLobbyList();
+          }
         }
         break;
       }
@@ -251,8 +302,9 @@ wss.on('connection', (ws) => {
       // 阶段 2：开局前房间准备（切换本席修仙流派、房主补齐 AI 傀儡席位、房主宣告正式开局）
       case 'SELECT_LINEAGE': {
         const lobby = lobbies.get(msg.lobbyId);
-        const seat = lobby?.seats.find((s) => s.playerId === msg.playerId);
-        if (lobby && seat && lobby.status === 'waiting') {
+        if (!lobby || session.lobbyId !== lobby.lobbyId || session.playerId !== msg.playerId) break;
+        const seat = lobby.seats.find((s) => !s.isBot && s.playerId === session.playerId);
+        if (seat && lobby.status === 'waiting') {
           seat.lineageId = msg.lineageId;
           broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
         }
@@ -261,7 +313,13 @@ wss.on('connection', (ws) => {
 
       case 'ADD_BOT_SEAT': {
         const lobby = lobbies.get(msg.lobbyId);
-        if (lobby && lobby.status === 'waiting' && lobby.seats.length < lobby.maxPlayers) {
+        if (
+          lobby &&
+          session.lobbyId === lobby.lobbyId &&
+          session.playerId === lobby.hostId &&
+          lobby.status === 'waiting' &&
+          lobby.seats.length < lobby.maxPlayers
+        ) {
           const usedNames = new Set(lobby.seats.map((s) => s.name));
           const botName =
             BOT_DAO_NAMES.find((n) => !usedNames.has(n)) ?? `道友${lobby.seats.length + 1}`;
@@ -280,7 +338,12 @@ wss.on('connection', (ws) => {
 
       case 'START_MATCH': {
         const lobby = lobbies.get(msg.lobbyId);
-        if (lobby) {
+        if (
+          lobby &&
+          session.lobbyId === lobby.lobbyId &&
+          session.playerId === lobby.hostId &&
+          lobby.status === 'waiting'
+        ) {
           lobby.status = 'playing';
           broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
           broadcastLobbyList();
@@ -290,35 +353,63 @@ wss.on('connection', (ws) => {
 
       // 阶段 3：对局期 Host-Authority 点对点消息路由
       // 安全边界：
-      // - CLIENT_ACTION 仅单向路由给当前房主（lobby.hostId），客机之间互不可见彼此未校验的原始意图；
-      // - HOST_SYNC_ENVELOPE 仅单向路由给 targetPlayerId 指定客机，因为其中包含该客机专属脱敏视图（maskedView）
-      //   或仅发给顺位继承人的灾备状态备份（backupFullState），严禁改为房间广播！
+      // - CLIENT_ACTION / CLIENT_QUICK_CHAT 强制用当前套接字已绑定的 session.playerId 覆写 fromPlayerId，彻底封死伪造他人 ID 出牌；
+      // - HOST_SYNC_ENVELOPE 严格校验发送者即当前 lobby.hostId，并将 checkpoint 扣留在中继内存 escrowedCheckpoint，
+      //   向所有客机浏览器下发时一律剥离 checkpoint: undefined，确保对局中任何客机 F12 抓包也无法偷看牌堆与暗牌！
       case 'CLIENT_ACTION':
       case 'CLIENT_QUICK_CHAT': {
         const lobby = lobbies.get(msg.lobbyId);
-        if (!lobby) break;
+        if (!lobby || session.lobbyId !== lobby.lobbyId || !session.playerId) break;
+        const verifiedMsg: RelayWireMessage =
+          msg.type === 'CLIENT_ACTION'
+            ? { ...msg, fromPlayerId: session.playerId }
+            : { ...msg, fromPlayerId: session.playerId };
         for (const s of sessions) {
           if (s.lobbyId === lobby.lobbyId && s.playerId === lobby.hostId) {
-            sendToSocket(s.ws, msg);
+            sendToSocket(s.ws, verifiedMsg);
           }
         }
         break;
       }
 
       case 'HOST_SYNC_ENVELOPE': {
-        // 点对点定向转发：仅投递给 targetPlayerId 对应的单一客户端连接，物理隔绝跨席位嗅探
+        const lobby = lobbies.get(msg.lobbyId);
+        if (!lobby || session.lobbyId !== lobby.lobbyId || session.playerId !== lobby.hostId) break;
+        if (msg.envelope?.checkpoint) {
+          lobby.escrowedCheckpoint = msg.envelope.checkpoint;
+        }
+        // 对非房主客机剥离完整状态检查点后再投递，物理根除客机浏览器内存/网络面板透视隐患
+        const outboundMsg: RelayWireMessage =
+          msg.targetPlayerId === lobby.hostId
+            ? msg
+            : {
+                ...msg,
+                envelope: { ...msg.envelope, checkpoint: undefined },
+              };
         for (const s of sessions) {
           if (s.lobbyId === msg.lobbyId && s.playerId === msg.targetPlayerId) {
-            sendToSocket(s.ws, msg);
+            sendToSocket(s.ws, outboundMsg);
           }
         }
         break;
       }
 
-      // 阶段 4：顺位房主接管登记（原房主掉线后，由持有最新 backupFullState 的顺位真人客机宣告晋升为新 Host）
+      // 阶段 4：顺位房主接管登记（仅在原房主连接确已断开且申请者即当前在线合法真人席位时批准晋升）
       case 'PROMOTE_NEW_HOST': {
         const lobby = lobbies.get(msg.lobbyId);
-        if (lobby) {
+        if (!lobby || session.lobbyId !== lobby.lobbyId || session.playerId !== msg.newHostId) {
+          break;
+        }
+        const oldHostStillConnected = Array.from(sessions).some(
+          (s) =>
+            s.lobbyId === lobby.lobbyId &&
+            s.playerId === lobby.hostId &&
+            s.ws.readyState === WebSocket.OPEN,
+        );
+        const isValidHumanSeat = lobby.seats.some(
+          (s) => !s.isBot && s.playerId === msg.newHostId,
+        );
+        if (!oldHostStillConnected && isValidHumanSeat) {
           lobby.hostId = msg.newHostId;
           broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
           broadcastLobbyList();
@@ -358,12 +449,35 @@ wss.on('connection', (ws) => {
       broadcastToLobby(lobby.lobbyId, { type: 'LOBBY_UPDATED', lobby: toPublicDetail(lobby) });
       broadcastLobbyList();
     } else {
-      broadcastToLobby(lobby.lobbyId, {
-        type: 'PEER_DISCONNECTED',
-        lobbyId: lobby.lobbyId,
-        playerId: session.playerId,
-        wasHost,
-      });
+      // 若断开者恰为当前房主且中继托管有最新检查点，按实时活跃套接字同步修正检查点在线标记后，
+      // 仅向唯一当选的顺位继承人定向附带解封 checkpoint，其余普通客机仅收到无密文的断线信令。
+      let successorId: string | null = null;
+      let syncedCheckpoint: MigrationCheckpoint | undefined = undefined;
+      if (wasHost && lobby.escrowedCheckpoint) {
+        const livePlayerIds = new Set(
+          Array.from(sessions)
+            .filter((s) => s.lobbyId === lobby.lobbyId && s.playerId !== null)
+            .map((s) => s.playerId!),
+        );
+        syncedCheckpoint = {
+          ...lobby.escrowedCheckpoint,
+          seats: lobby.escrowedCheckpoint.seats.map((st) =>
+            st.isBot ? st : { ...st, connected: livePlayerIds.has(st.playerId) },
+          ),
+        };
+        lobby.escrowedCheckpoint = syncedCheckpoint;
+        successorId = electNextHostPlayerId(syncedCheckpoint.seats, session.playerId);
+      }
+      for (const s of sessions) {
+        if (s.lobbyId !== lobby.lobbyId) continue;
+        sendToSocket(s.ws, {
+          type: 'PEER_DISCONNECTED',
+          lobbyId: lobby.lobbyId,
+          playerId: session.playerId,
+          wasHost,
+          checkpoint: wasHost && s.playerId === successorId ? syncedCheckpoint : undefined,
+        });
+      }
     }
   });
 });

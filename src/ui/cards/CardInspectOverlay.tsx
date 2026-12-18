@@ -390,8 +390,8 @@ export const CardInspectOverlay: React.FC = () => {
         {nodeCfg.ring === 'inner' && (
           <div style={{ fontSize: '0.92em', color: '#2dd4bf' }}>
             {isEn
-              ? '🏯 Inner Sect: May stay 0 steps in place (up to 2 turns); 4 sects do not connect directly.'
-              : '🏯 独立宗门：可在宗门内保持 0 步原地闭关（至多连待 2 回合），出宗门仅能走 1 步踏入对应山门。'}
+              ? '🏯 Inner Sect: May stay 0 steps in place (up to 3 turns); 4 sects do not connect directly.'
+              : '🏯 独立宗门：可在宗门内保持 0 步原地闭关（最多原地待 3 回合），出宗门仅能走 1 步踏入对应山门。'}
           </div>
         )}
         {target.herbCount > 0 && (
@@ -430,7 +430,7 @@ export const CardInspectOverlay: React.FC = () => {
       <div className="xx-inspect-overlay" style={{ borderColor: '#c084fc' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ fontSize: '1.22em', fontWeight: 800, color: '#faf5ff', fontFamily: 'var(--font-serif)' }}>
-            📜 《{encText.name}》
+            📜 {isEn ? encText.name : `《${encText.name}》`}
           </span>
           <span className="xx-tag" style={{ background: 'rgba(168,85,247,0.24)', color: '#e9d5ff' }}>
             {isEn ? 'Wilds Encounter' : '大荒奇遇'}
@@ -507,7 +507,7 @@ export const CardInspectOverlay: React.FC = () => {
         )}
         <div>
           <div style={{ fontSize: '1.2em', fontWeight: 800, color: '#fef3c7' }}>
-            {linText.name} · 《{linText.artName}》
+            {linText.name} · {isEn ? linText.artName : `《${linText.artName}》`}
           </div>
           <div style={{ fontSize: '0.88em', color: '#fde68a' }}>
             {linText.tag ? `${linText.tag} · ` : ''}Lv{target.level} {target.branch ? `(${target.branch})` : ''}

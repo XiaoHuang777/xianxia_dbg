@@ -4,8 +4,8 @@
     "category": "onboarding",
     "nameZh": "初问大道",
     "nameEn": "First Step on the Dao",
-    "descZh": "完成序章引导《初入仙门》4 回合试炼",
-    "descEn": "Complete the 4-turn Prologue Tutorial",
+    "descZh": "完成序章引导《初入仙门》7 步教学",
+    "descEn": "Complete the 7-step Prologue Tutorial",
     "rewardTitleId": "title_initiate",
     "rewardCardBackId": "back_qingfeng"
   },
@@ -40,10 +40,10 @@
   {
     "id": "ACH_WIN_ASCENSION",
     "category": "victory",
-    "nameZh": "渡劫元婴",
-    "nameEn": "Nascent Soul Ascension",
-    "descZh": "渡过九天元婴雷劫达成【大道飞升】获胜",
-    "descEn": "Win a match via Nascent Soul Ascension",
+    "nameZh": "踏破问鼎",
+    "nameEn": "Peak Ascension",
+    "descZh": "渡过终极问鼎天劫达成【大道飞升】获胜",
+    "descEn": "Win a match via Grand Ascension",
     "rewardTitleId": "title_yuanying",
     "rewardCardBackId": "back_zixiao"
   },
@@ -151,8 +151,8 @@
     "category": "challenge",
     "nameZh": "极速证道",
     "nameEn": "Lightning Ascension",
-    "descZh": "在 13 轮及以内渡过元婴雷劫获胜",
-    "descEn": "Win via Nascent Ascension within 13 rounds",
+    "descZh": "在 13 轮及以内渡过问鼎天劫获胜",
+    "descEn": "Win via Grand Ascension within 13 rounds",
     "rewardTitleId": "title_swift"
   },
   {
@@ -169,8 +169,8 @@
     "category": "challenge",
     "nameZh": "身外无物",
     "nameEn": "Unburdened Soul",
-    "descZh": "面前 0 件留场法宝且未献祭任何法宝硬抗渡过元婴雷劫",
-    "descEn": "Pass Nascent Tribulation with 0 Treasures equipped or sacrificed",
+    "descZh": "面前 0 件留场法宝且未献祭任何法宝硬抗渡过问鼎天劫",
+    "descEn": "Pass Final Tribulation with 0 Treasures equipped or sacrificed",
     "rewardTokenAuraId": "aura_jade"
   },
   {

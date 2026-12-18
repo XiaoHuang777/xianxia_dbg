@@ -14,6 +14,9 @@
 // - saveProfile / loadProfile：将玩家生涯道果、24 项成就、穿戴外观与天梯段位双轨写入 `userData/saves/xianxia_dbg_profile_v1.json` 与 Steam Cloud；
 // - quitApp：通过主进程 `app:quit` IPC 优雅销毁窗口并同步落盘后再退出至桌面，严禁在渲染层强杀进程导致云存档写半截损坏；
 // - 网页开发环境下 `window.xianxiaBridge` 为 undefined，本模块所有存档读写均无感回退至浏览器 `localStorage`，保证开发联调与桌面生产同构。
+// - v0.3.7 跨轨最新时间戳防回档与天梯元数据固化契约：
+//   1. `SaveSnapshot.matchMeta` 随每次动作持久化写入 `{ mode, seed, difficulty, tribulationTier }`，彻底封堵“拟真补位天梯局中途退回主殿读档变成普通休闲局逃避扣星”的漏洞，并完整保留九天劫数阶位；
+//   2. `loadSinglePlayerSnapshot` 同时解析桌面云端/磁盘快照与 `localStorage` 快照，当同一局（相同 `matchId`）或跨渠道存在两份快照时，严格选取 `savedAt / stateVersion` 更新的一份并回写落后侧，防止旧云档覆盖最新本地进度。
 
 import type { CreateGameOptions } from '../engine';
 import { deserializeState, serializeState } from '../engine';
@@ -21,6 +24,7 @@ import type { GameAction } from '../shared/actions';
 import type {
   GameTransport,
   SaveSnapshot,
+  SaveSnapshotMatchMeta,
   StateSyncEnvelope,
   TransportConnectionStatus,
 } from '../shared/transport';
@@ -36,6 +40,7 @@ declare global {
     xianxiaBridge?: {
       isElectron: boolean;
       setFullscreen?: (enable: boolean) => Promise<boolean>;
+      onFullscreenChanged?: (cb: (fullscreen: boolean) => void) => () => void;
       applyDisplayMode?: (opts: {
         fullscreen: boolean;
         resolution: string;
@@ -76,6 +81,7 @@ export async function persistSinglePlayerSnapshot(snapshot: SaveSnapshot): Promi
     humanPlayerId: snapshot.humanPlayerId,
     stateVersion: snapshot.stateVersion,
     serializedState: serializeState(snapshot.fullState),
+    matchMeta: snapshot.matchMeta,
   });
 
   // 双轨落盘执行顺序：
@@ -89,20 +95,9 @@ export async function persistSinglePlayerSnapshot(snapshot: SaveSnapshot): Promi
   }
 }
 
-/** 读取最近一次单机自动存档（优先读取桌面端 Steam Cloud / 本地文件，回退读取 localStorage） */
-export async function loadSinglePlayerSnapshot(): Promise<SaveSnapshot | null> {
-  // 双轨读档回退链：
-  // 优先从桌面端 Steam Cloud / 本地应用数据目录读取跨设备最新进度；若未命中或处于纯浏览器环境，平滑回退读取 localStorage；
-  // 任何 JSON 解析异常或 schemaVersion 不匹配均静默吞掉并返回 null，保证损坏旧档绝不卡死游戏启动。
-  let raw: string | null = null;
-  if (typeof window !== 'undefined' && window.xianxiaBridge) {
-    raw = await window.xianxiaBridge.loadGame();
-  }
-  if (!raw && typeof window !== 'undefined' && window.localStorage) {
-    raw = window.localStorage.getItem(LOCAL_STORAGE_SAVE_KEY);
-  }
+/** 解析单份原始 JSON 存档字符串并校验结构完整性，损坏或版本不符时安全返回 null */
+function parseRawSaveSnapshot(raw: string | null): SaveSnapshot | null {
   if (!raw) return null;
-
   try {
     const parsed = JSON.parse(raw) as {
       schemaVersion: 1;
@@ -110,6 +105,7 @@ export async function loadSinglePlayerSnapshot(): Promise<SaveSnapshot | null> {
       humanPlayerId: string;
       stateVersion: number;
       serializedState: string;
+      matchMeta?: SaveSnapshotMatchMeta;
     };
     if (parsed?.schemaVersion !== 1 || !parsed.serializedState) return null;
     return {
@@ -118,10 +114,33 @@ export async function loadSinglePlayerSnapshot(): Promise<SaveSnapshot | null> {
       humanPlayerId: parsed.humanPlayerId,
       stateVersion: parsed.stateVersion,
       fullState: deserializeState(parsed.serializedState),
+      matchMeta: parsed.matchMeta,
     };
   } catch {
     return null;
   }
+}
+
+/** 读取最近一次单机自动存档（同时比对桌面端 Steam Cloud/磁盘与 localStorage 时间戳，恒取最新进度防回档） */
+export async function loadSinglePlayerSnapshot(): Promise<SaveSnapshot | null> {
+  let bridgeSnap: SaveSnapshot | null = null;
+  let localSnap: SaveSnapshot | null = null;
+
+  if (typeof window !== 'undefined' && window.xianxiaBridge) {
+    bridgeSnap = parseRawSaveSnapshot(await window.xianxiaBridge.loadGame());
+  }
+  if (typeof window !== 'undefined' && window.localStorage) {
+    localSnap = parseRawSaveSnapshot(window.localStorage.getItem(LOCAL_STORAGE_SAVE_KEY));
+  }
+  if (bridgeSnap && localSnap) {
+    if (bridgeSnap.fullState.matchId === localSnap.fullState.matchId) {
+      return localSnap.stateVersion > bridgeSnap.stateVersion ? localSnap : bridgeSnap;
+    }
+    const bridgeTs = Date.parse(bridgeSnap.savedAt) || 0;
+    const localTs = Date.parse(localSnap.savedAt) || 0;
+    return localTs > bridgeTs ? localSnap : bridgeSnap;
+  }
+  return bridgeSnap ?? localSnap;
 }
 
 /**
@@ -148,6 +167,7 @@ export async function clearSinglePlayerSnapshot(): Promise<void> {
 export class LocalTransport implements GameTransport {
   public readonly mode = 'local' as const;
   private readonly localPlayerId: string;
+  private readonly matchMeta?: SaveSnapshotMatchMeta;
   private readonly room: RoomController;
   private status: TransportConnectionStatus = 'connected';
   private latestEnvelope: StateSyncEnvelope | null = null;
@@ -156,12 +176,14 @@ export class LocalTransport implements GameTransport {
 
   private constructor(
     localPlayerId: string,
+    matchMeta: SaveSnapshotMatchMeta | undefined,
     factory: (
       onDeliver: (recipientId: string, env: StateSyncEnvelope) => void,
       onPersist: (state: FullGameState, ver: number) => void,
     ) => RoomController,
   ) {
     this.localPlayerId = localPlayerId;
+    this.matchMeta = matchMeta;
     this.room = factory(
       (recipientId, envelope) => {
         if (recipientId !== this.localPlayerId) return;
@@ -172,7 +194,7 @@ export class LocalTransport implements GameTransport {
           cb(cleanEnv);
         }
       },
-      // 持久化钩子：对局一经完结立即清档，对局进行中则每步动作实时刷写最新快照（含 Mulberry32 当前种子进度防读档刷骰）
+      // 持久化钩子：对局一经完结立即清档，对局进行中则每步动作实时刷写最新快照（含 Mulberry32 当前种子进度与 matchMeta 模式标记防天梯洗白）
       (state, version) => {
         if (state.phase === 'GAME_OVER') {
           void clearSinglePlayerSnapshot();
@@ -183,19 +205,27 @@ export class LocalTransport implements GameTransport {
             humanPlayerId: this.localPlayerId,
             stateVersion: version,
             fullState: state,
+            matchMeta: this.matchMeta,
           });
         }
       },
     );
   }
 
-  /** 启动一局新单机游戏（1 名真人玩家 + 1~3 名不同性格 AI 对手） */
+  /** 启动一局新单机或天梯补位游戏（1 名真人玩家 + 1~3 名不同性格 AI 对手） */
   static startNewGame(
     localPlayerId: string,
     options: CreateGameOptions,
     aiDelayMs = 420,
+    matchMeta?: SaveSnapshotMatchMeta,
   ): LocalTransport {
-    return new LocalTransport(localPlayerId, (onDeliver, onPersist) =>
+    const resolvedMeta: SaveSnapshotMatchMeta = matchMeta ?? {
+      mode: 'solo',
+      seed: options.seed,
+      difficulty: options.aiDifficulty ?? 'normal',
+      tribulationTier: 0,
+    };
+    return new LocalTransport(localPlayerId, resolvedMeta, (onDeliver, onPersist) =>
       RoomController.createNew(options, {
         hostPlayerId: localPlayerId,
         autoStepAiDelayMs: aiDelayMs,
@@ -205,9 +235,9 @@ export class LocalTransport implements GameTransport {
     );
   }
 
-  /** 从已有存档快照无缝恢复单机对局 */
+  /** 从已有存档快照无缝恢复单机/天梯补位对局（完整保留原局模式、初始 Seed 与九天劫数阶位） */
   static resumeSavedGame(snapshot: SaveSnapshot, aiDelayMs = 420): LocalTransport {
-    return new LocalTransport(snapshot.humanPlayerId, (onDeliver, onPersist) =>
+    return new LocalTransport(snapshot.humanPlayerId, snapshot.matchMeta, (onDeliver, onPersist) =>
       RoomController.fromSavedState(snapshot.fullState, snapshot.stateVersion, {
         hostPlayerId: snapshot.humanPlayerId,
         autoStepAiDelayMs: aiDelayMs,

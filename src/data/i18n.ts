@@ -4,6 +4,7 @@
 // 设计取舍：存档中仅存卡牌与节点 ID（如 "auc_donghuang"、"O-12"），不存翻译后字符串，
 // 确保中文存档切英文界面（或跨语言玩家联机）时零文本污染。
 
+import enUSRaw from '../../locales/en-US.json';
 import zhCNRaw from '../../locales/zh-CN.json';
 import type { LocaleCode, TrophyMaterial } from '../shared/types';
 import { loadGameDatabase } from './loader';
@@ -39,9 +40,10 @@ export interface LocaleBundle {
   encounters: Record<string, { name: string; optA: string; optB: string }>;
 }
 
-// 语言包内存注册表：启动时同步内联默认 zh-CN 以免首屏异步闪烁，en-US 等扩展语种通过 registerLocaleBundle 按需挂载
+// 语言包内存注册表：启动时同步内联中英双语 zh-CN 与 en-US，确保纯 Node 无头单测、CSV 导出脚本与 React 前端在任意模块加载顺序下均可立即安全切换语种
 const bundles: Partial<Record<LocaleCode, LocaleBundle>> = {
   'zh-CN': zhCNRaw as LocaleBundle,
+  'en-US': enUSRaw as LocaleBundle,
 };
 
 // 模块级当前语言游标（修改后由 React 顶层状态触发重绘与 Canvas 2D/Pixi 棋盘节点标签即时刷新）。

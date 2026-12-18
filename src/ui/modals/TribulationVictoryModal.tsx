@@ -43,14 +43,23 @@
 //    - 在单机秘境、论道天梯与万界仙盟正式对局中，`settlement` 非空，自动根据 `rankStarDelta !== 0 || prevRankTier !== newRankTier` 智能决定是否展示天梯段位行，
 //      避免玩家打单机休闲局时看到无关的天梯星数提示；
 //    - 同样仅当 `newlyDiscoveredCardIds.length > 0` 或 `newlyUnlockedAchievementIds.length > 0` 时才渲染新图鉴与新成就勋章栏，界面零空状态废话！
-// 11. 献祭法宝组合透明回显：
-//    - 在 `TRIBULATION_DECISION` 阶段，每颗按钮左侧明确写出 `献祭 N 件常驻法宝（固定加值 +X，仅需 2D6 ≥ Y）`，右侧以翠绿粗体标出 `飞升成功率 Z% →`，
-//      让终局一锤定音的抉择既充满修仙渡劫仪式感，又具备桌游级的完全数学透明度。
+// 11. 交互式法宝献祭勾选清单与动态天劫门槛契约（v0.3.7 升级）：
+//    - 解决旧版 `2^N` 按钮爆炸痛点：当问鼎后期或器修穿满 5~6 件法宝时，旧版直接平铺所有子集按钮会生成 32~64 个冗长选项撑爆屏幕；
+//    - 新版改为单行交互式法宝勾选栏（`sacrificedIds`）：每件非东皇残钟的在场法宝均可单独点击切换 `☐ 留场加成 (+X)` 与 `☑ 已选献祭 (+2)`，
+//      下方唯一确认主按钮实时重算保底总加值、所需最低双骰点数与精确理论飞升成功率，并在 `tribActs` 中按无序集合等价匹配权威动作提交；
+//    - 动态天劫目标分：直接调用引擎同源 `computeTribulationTargetScore(view)`（常规 `9` 点，九天劫数五阶挑战词条下自动对齐 `10` 点），杜绝高阶劫数下胜率虚高误导玩家！
+//    - 暂收卷轴保持勾选：配合 `ModalRouter` 折叠态常驻挂载，玩家勾选献祭组合后暂收卷轴查看桌面再展开，已勾选的法宝列表分毫不丢。
+// 12. 交互式献祭防双计分验算样例：
+//    - 设问鼎后期修士功法 `Lv3 (+3)`，身穿《紫府破婴丹》（留场渡劫 `+2`）与《聚灵蒲团》（留场渡劫 `+0`）：
+//      • 初始未勾选任何献祭：保底 `+3 + 2 = +5`，常规门槛 9 点下只需双骰 `4` 点或以上（成功率 `92%`）；
+//      • 勾选献祭《聚灵蒲团》（`+0 -> +2`）：保底跃升至 `+3 + 2 + 2 = +7`，双骰最低也是 2 点，成功率直接锁死 `100%` 稳飞升；
+//      • 若误勾选献祭《紫府破婴丹》（失去留场 `+2`，换取献祭 `+2`）：保底仍为 `+5`，按钮实时如实反映胜率不变，防止玩家白毁高加成灵丹！
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import { ACHIEVEMENTS_LIST, RANK_TIER_META } from '../../data/profile-store';
+import { computeTribulationTargetScore } from '../../engine';
 import type { GameAction } from '../../shared/actions';
 import type { PostMatchSettlementSummary } from '../../shared/profile';
 import type { PlayerView } from '../../shared/types';
@@ -76,6 +85,12 @@ export const TribulationVictoryModal: React.FC<TribulationVictoryModalProps> = (
   const isEn = getLocale() === 'en-US';
   // 终局榜首天机种子复制成功反馈状态
   const [seedCopied, setSeedCopied] = useState(false);
+  // 渡劫法宝交互式勾选清单（替代旧版 2^N 指数按钮堆砌，5 件法宝不再铺满 32 个按钮！）
+  const [sacrificedIds, setSacrificedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    setSacrificedIds([]);
+  }, [view.phase, view.round]);
 
   // 1. 终局两段式仙榜与生涯道果结算大屏（支持元婴渡劫飞升与大荒唯一幸存两种完局胜利原因）
   if (view.phase === 'GAME_OVER' && view.winnerId) {
@@ -272,16 +287,49 @@ export const TribulationVictoryModal: React.FC<TribulationVictoryModalProps> = (
     );
   }
 
-  // 2. 九天元婴雷劫渡劫决策台
+  // 2. 终极问鼎天劫交互式法宝献祭决策台（支持动态目标分与逐件勾选实时测算胜率）
   const self = view.players.find((p) => p.id === view.viewerId);
   if (view.phase !== 'TRIBULATION_DECISION' || view.priorityPlayerId !== view.viewerId || !self) {
     return null;
   }
 
+  const targetScore = computeTribulationTargetScore(view);
   const tribActs = view.legalActions.filter(
     (a): a is Extract<GameAction, { type: 'RESOLVE_TRIBULATION' }> =>
       a.type === 'RESOLVE_TRIBULATION',
   );
+  const donghuangAct = tribActs.find((a) => Boolean(a.useDonghuangInstanceId));
+  const candidateTreasures = self.treasures.filter((t) => t.cardId !== 'auc_donghuang');
+  const activeSacSet = new Set(
+    sacrificedIds.filter((id) => candidateTreasures.some((t) => t.instanceId === id)),
+  );
+
+  // 同源核算当前勾选方案下的保底加成、所需最低双骰点数与精确理论飞升成功率
+  let fixedBonus =
+    self.lineageLevel +
+    (self.lineageId === 'ti' && self.lineageLevel === 3 && self.lineageBranch === 'A' ? 2 : 0) +
+    activeSacSet.size * 2;
+  for (const eq of self.treasures) {
+    if (!activeSacSet.has(eq.instanceId)) {
+      fixedBonus += db.cardById[eq.cardId]?.treasure?.passiveTribulation ?? 0;
+    }
+  }
+  const needRoll = Math.max(2, targetScore - fixedBonus);
+  const winPct = calc2D6SuccessPercent(needRoll);
+
+  // 在引擎合法动作集中按无序集合精确匹配当前勾选的法宝实例列表
+  const matchedRollAct =
+    tribActs.find((a) => {
+      if (a.useDonghuangInstanceId) return false;
+      const ids = a.sacrificeTreasureIds ?? [];
+      return ids.length === activeSacSet.size && ids.every((id) => activeSacSet.has(id));
+    }) ?? tribActs.find((a) => !a.useDonghuangInstanceId);
+
+  const toggleSacrifice = (instanceId: string) => {
+    setSacrificedIds((prev) =>
+      prev.includes(instanceId) ? prev.filter((x) => x !== instanceId) : [...prev, instanceId],
+    );
+  };
 
   return (
     <div className="xx-modal-backdrop">
@@ -290,68 +338,97 @@ export const TribulationVictoryModal: React.FC<TribulationVictoryModalProps> = (
           <span>
             🌩️{' '}
             {isEn
-              ? 'Final Ascendant Tribulation! (2 Dice + Bonus reaching 9 wins the game!)'
-              : '终极问鼎天劫降临！（两颗骰子点数 + 你的保底加成凑够 9 点即飞升获胜！）'}
+              ? `Final Ascendant Tribulation! (2 Dice + Bonus reaching ${targetScore} wins the game!)`
+              : `终极问鼎天劫降临！（两颗骰子点数 + 你的保底加成凑够 ${targetScore} 点即飞升获胜！）`}
           </span>
         </div>
         <div style={{ color: '#e2e8f0', lineHeight: 1.5 }}>
           {isEn
-            ? `How it works: Roll 2 dice + Class Level (+${self.lineageLevel}) + Equipped Relic bonuses (+2 extra per Relic you sacrifice below) — reach 9 points to win!`
-            : `渡劫大白话算法：投掷两颗骰子 + 你的职业功法等级（+${self.lineageLevel}）+ 留场法宝渡劫加成（每多献祭 1 件身上的法宝还能再多 +2 点），加起来满 9 点直接夺冠！`}
+            ? `How it works: Roll 2 dice + Class Level (+${self.lineageLevel}) + Kept Relic bonuses (+2 per Relic checked below to sacrifice) — reach ${targetScore} points to win!`
+            : `渡劫大白话算法：投掷两颗骰子 + 你的职业功法等级（+${self.lineageLevel}）+ 留场法宝渡劫加成（在下方勾选献祭法宝每件改为 +2 点），加起来满 ${targetScore} 点直接夺冠！`}
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {tribActs.map((act, i) => {
-            if (act.useDonghuangInstanceId) {
-              return (
-                <button
-                  key={i}
-                  className="xx-btn xx-btn-gold"
-                  style={{ padding: '14px 18px', fontSize: '1.08em' }}
-                  onClick={() => onAction(act)}
-                >
-                  🔔{' '}
-                  {isEn
-                    ? 'Banish [Eastern Emperor Bell] → 100% Guaranteed Grand Ascension!'
-                    : '放逐【东皇残钟】镇压天威 → 100% 直接踏破问鼎飞升获胜！'}
-                </button>
-              );
-            }
-            const sacIds = act.sacrificeTreasureIds ?? [];
-            const sacSet = new Set(sacIds);
-            let fixedBonus =
-              self.lineageLevel +
-              (self.lineageId === 'ti' && self.lineageLevel === 3 && self.lineageBranch === 'A'
-                ? 2
-                : 0) +
-              sacIds.length * 2;
-            for (const eq of self.treasures) {
-              if (!sacSet.has(eq.instanceId)) {
-                fixedBonus += db.cardById[eq.cardId]?.treasure?.passiveTribulation ?? 0;
-              }
-            }
-            const needRoll = Math.max(2, 9 - fixedBonus);
-            const winPct = calc2D6SuccessPercent(needRoll);
 
-            return (
-              <button
-                key={i}
-                className="xx-btn xx-btn-gold"
-                style={{ justifyContent: 'space-between', padding: '12px 18px' }}
-                onClick={() => onAction(act)}
-              >
-                <span>
-                  {isEn
-                    ? `Sacrifice ${sacIds.length} Relic(s) (+${fixedBonus} bonus · need ${needRoll} or higher on 2 dice)`
-                    : needRoll <= 2
-                      ? `献祭 ${sacIds.length} 件法宝（保底加成 +${fixedBonus}，两颗骰子最少也是 2 点，稳过天劫！）`
-                      : `献祭 ${sacIds.length} 件法宝（保底加成 +${fixedBonus}，两颗骰子只需掷出 ${needRoll} 点或以上）`}
-                </span>
-                <span style={{ color: '#34d399', fontWeight: 800 }}>
-                  {isEn ? `Win Chance ${winPct}% →` : `飞升成功率 ${winPct}% →`}
-                </span>
-              </button>
-            );
-          })}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {donghuangAct && (
+            <button
+              className="xx-btn xx-btn-gold"
+              style={{ padding: '14px 18px', fontSize: '1.08em' }}
+              onClick={() => onAction(donghuangAct)}
+            >
+              🔔{' '}
+              {isEn
+                ? 'Banish [Eastern Emperor Bell] → 100% Guaranteed Grand Ascension!'
+                : '放逐【东皇残钟】镇压天威 → 100% 直接踏破问鼎飞升获胜！'}
+            </button>
+          )}
+
+          {candidateTreasures.length > 0 && (
+            <div
+              style={{
+                background: 'rgba(16, 62, 76, 0.85)',
+                border: '1px solid rgba(201,164,92,0.38)',
+                borderRadius: 10,
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ fontSize: '0.92em', color: '#fde68a', fontWeight: 700 }}>
+                {isEn
+                  ? 'Optional: Check Relics to Sacrifice (+2 bonus each; unchecked Relics keep passive bonus):'
+                  : '可选献祭法宝助阵（勾选每件毁掉得 +2 点；不勾选则保留法宝自带渡劫加成）：'}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {candidateTreasures.map((eq) => {
+                  const checked = activeSacSet.has(eq.instanceId);
+                  const passive = db.cardById[eq.cardId]?.treasure?.passiveTribulation ?? 0;
+                  const cName = bundle.cards[eq.cardId]?.name ?? eq.cardId;
+                  return (
+                    <button
+                      key={eq.instanceId}
+                      type="button"
+                      className={`xx-btn ${checked ? 'xx-btn-gold' : ''}`}
+                      style={{ padding: '8px 12px' }}
+                      onClick={() => toggleSacrifice(eq.instanceId)}
+                    >
+                      {checked ? '☑ ' : '☐ '}
+                      <strong>《{cName}》</strong>
+                      <span style={{ fontSize: '0.84em', marginLeft: 6, color: checked ? '#fffbeb' : '#cbd5e1' }}>
+                        {isEn
+                          ? checked
+                            ? 'Sacrifice (+2)'
+                            : `Keep (+${passive})`
+                          : checked
+                            ? '已选献祭 (+2)'
+                            : `留场加成 (+${passive})`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {matchedRollAct && (
+            <button
+              className="xx-btn xx-btn-gold"
+              style={{ justifyContent: 'space-between', padding: '13px 18px', fontSize: '1.04em' }}
+              onClick={() => onAction(matchedRollAct)}
+            >
+              <span>
+                ⚡{' '}
+                {isEn
+                  ? `Begin Tribulation · Sacrifice ${activeSacSet.size} Relic(s) (+${fixedBonus} bonus · need ${needRoll} or higher on 2 dice)`
+                  : needRoll <= 2
+                    ? `迎战天劫 · 献祭 ${activeSacSet.size} 件法宝（保底 +${fixedBonus}，两颗骰子最少 2 点，稳过天劫！）`
+                    : `迎战天劫 · 献祭 ${activeSacSet.size} 件法宝（保底 +${fixedBonus}，两颗骰子只需掷出 ${needRoll} 点或以上）`}
+              </span>
+              <span style={{ color: '#34d399', fontWeight: 900 }}>
+                {isEn ? `Win Chance ${winPct}% →` : `飞升成功率 ${winPct}% →`}
+              </span>
+            </button>
+          )}
         </div>
       </div>
     </div>

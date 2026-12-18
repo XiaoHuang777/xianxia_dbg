@@ -10,6 +10,17 @@
 // 六类挂起项（PendingChoice['kind']）与触发源映射：
 // - DISCARD_HAND（卜算天机抽后弃牌）、BANISH_CARDS（净心诀/洗髓/奇遇放逐废牌）、ENCOUNTER_RESOLVE（大荒奇遇 A/B 或双卡择一）；
 // - OUTER_TELEPORT（缩地成寸 1~2 步落点选择）、CLAIM_OUTER_CARD（偷天换日诀任取外圈非妖兽牌）、LOOT_DEFEATED（PVP 重伤胜者二选一掠夺）。
+//
+// v0.3.7 权威动作输入防伪造与多张弃牌代表枚举契约：
+// 1. 洗髓删牌与多张弃牌同构验证：
+//    - `DISCARD_HAND` 当 `count > 1` 时按 `cardId` 频率去重枚举代表子集（避免 6 张吐纳诀组合爆炸），并在 `applyPendingChoiceAction` 校验实例归属与精确张数；
+//    - `BANISH_CARDS` 在结算阶段强校验 `minCount <= length <= maxCount`、无重复实例 ID，且在 `basicOnly === true`（跨筑基/结丹洗髓）时逐张核验 `db.cardById[id].isBasic === true`，
+//      彻底阻断恶意客机绕过前端校验把流派本命卡或高阶废牌伪造塞进基础洗髓列表；
+// 2. 缩地成寸（TELEPORT_OUTER）与机缘取宝（CLAIM_OUTER_CARD）落点白名单校验：
+//    - `RESOLVE_TELEPORT` 结算时通过 `computeLegalOuterTeleportTargets` 二次验证目标格确实位于 1~2 步外圈可达集合内，严禁跨图瞬移进内圈宗门；
+//    - `RESOLVE_CLAIM_OUTER_CARD` 强制核验目标牌确实位于 `outerRow`、类别非 `monster` 且原始灵力费用 `<= maxCost`，防止免费强抓大妖或超费神通；
+// 3. 毒蛊买解药（POISON_RESPONSE）与胜者搜刮（LOOT_DEFEATED）防负资产校验：
+//    - 灵石 `< 2` 时拒绝伪造 `payStones: true` 买解药；战败者无灵草或无指定战利品时拒绝非法搜刮，空背包兜底分支仅在败者确无草与战利品时放行领公共堆 1 枚灵石。
 
 import { loadGameDatabase } from '../../data/loader';
 import type { GameAction } from '../../shared/actions';
@@ -72,14 +83,35 @@ export function getPendingChoiceLegalActions(
       return actions;
     }
 
-    // 强制弃手牌（如卜算天机抽 1 弃 1、天机阁主首次购牌摸 1 弃 1）：
-    // 若玩家抽牌后手牌仍为空（极端删光牌库情形），pushDiscardChoiceIfNeeded 在压栈源头已跳过，故此处 player.hand 必非空。
-    case 'DISCARD_HAND':
-      return player.hand.map((c) => ({
-        type: 'RESOLVE_DISCARD_HAND',
-        playerId: player.id,
-        instanceIds: [c.instanceId],
-      }));
+    // 强制弃手牌（如卜算天机抽 1 弃 1；兼容 count >= 2 的扩展多张弃牌组合枚举防死锁）
+    case 'DISCARD_HAND': {
+      const need = Math.min(top.count, player.hand.length);
+      if (need <= 1) {
+        return player.hand.map((c) => ({
+          type: 'RESOLVE_DISCARD_HAND',
+          playerId: player.id,
+          instanceIds: [c.instanceId],
+        }));
+      }
+      const combos: GameAction[] = [];
+      const pick = (startIdx: number, chosen: string[]) => {
+        if (chosen.length === need) {
+          combos.push({
+            type: 'RESOLVE_DISCARD_HAND',
+            playerId: player.id,
+            instanceIds: [...chosen],
+          });
+          return;
+        }
+        for (let i = startIdx; i <= player.hand.length - (need - chosen.length); i++) {
+          chosen.push(player.hand[i].instanceId);
+          pick(i + 1, chosen);
+          chosen.pop();
+        }
+      };
+      pick(0, []);
+      return combos;
+    }
 
     // 洗髓或删牌法术：
     // 1. 始终在结果首位放入 instanceIds=[]（允许玩家在查看手牌后决定一张都不删，例如手牌全是不舍得删的高阶卡）；
@@ -320,6 +352,18 @@ export function applyPendingChoiceAction(
       if (action.payStones && actor.stones >= 2) {
         actor.stones -= 2;
         source.stones += 2;
+        events.push({
+          type: 'RESOURCE_CHANGED',
+          playerId: actor.id,
+          stonesDelta: -2,
+          reason: 'poison_ransom_paid',
+        });
+        events.push({
+          type: 'RESOURCE_CHANGED',
+          playerId: source.id,
+          stonesDelta: 2,
+          reason: 'poison_ransom_received',
+        });
       } else {
         actor.poisonedBy = source.id;
       }
@@ -337,6 +381,12 @@ export function applyPendingChoiceAction(
       if (action.lootType === 'herb' && loser.herbs > 0) {
         loser.herbs -= 1;
         actor.herbs += 1;
+        events.push({
+          type: 'RESOURCE_CHANGED',
+          playerId: actor.id,
+          herbsDelta: 1,
+          reason: 'loot_defeated_herb',
+        });
       } else if (action.lootType === 'trophy' && action.trophyId) {
         const tIdx = loser.trophies.findIndex((t) => t.id === action.trophyId);
         if (tIdx >= 0) {
@@ -344,6 +394,12 @@ export function applyPendingChoiceAction(
         }
       } else {
         actor.stones += 1;
+        events.push({
+          type: 'RESOURCE_CHANGED',
+          playerId: actor.id,
+          stonesDelta: 1,
+          reason: 'loot_defeated_fallback_stone',
+        });
       }
       restorePhaseAfterPendingPop(state);
       return { handled: true, needRotateNextPlayer: false };

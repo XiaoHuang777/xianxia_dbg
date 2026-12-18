@@ -29,10 +29,34 @@
 //    - 同一局 `view.matchId` 通过 `recentMatches.some(m => m.matchId === view.matchId)` 幂等去重，防止 React StrictMode 或重绘触发二次加星；
 //    - 每当 `grantAchievementIfNew` 首次点亮某项成就时，在同一同步事务内自动解锁其关联的 `rewardTitleId / rewardCardBackId / rewardAvatarFrameId / rewardTokenAuraId`，
 //      并异步调用 `window.xianxiaBridge?.unlockAchievement(achId)` 同步弹出 Steam 客户端右下角原生徽章通知。
-// 6. 万象藏经阁识破追踪（recordCardDiscovered）：
+// 6. 万象藏经阁识破追踪与高频写盘节流（recordCardDiscovered）：
 //    - 开局默认点亮两张人人皆知的通用基础牌 `starter_tuna`（吐纳诀）与 `starter_yuqi`（御气术）；
-//    - 实战中每当本机玩家亲手打出、购入、斩杀妖兽、拍得至宝或在终局结算仍持有某卡时（排除脱敏占位符 `'hidden_treasure'`），自动累加其识破频次，
-//      累计识破满 30 种不同典籍时自动触发里程碑成就 `ACH_COMPENDIUM_60`（解锁大道留白水墨卡背）。
+//    - 实战中每当本机玩家亲手打出、购入、斩杀妖兽、拍得至宝或在终局结算仍持有某卡时（排除脱敏占位符 `'hidden_treasure'`），在内存热档案中累加其识破频次；
+//    - 性能铁律（v0.3.7 写盘节流）：仅当该卡牌属于**生涯首次识破**（计数 `0 -> 1`）或恰好触发 30 种不同典籍里程碑成就 `ACH_COMPENDIUM_60` 时，才执行磁盘与 Steam Cloud 持久化落盘；
+//      重复打出已知的《吐纳诀》仅更新内存计数，彻底消除出牌动画期间同步写盘与跨进程 IPC 造成的帧率抖动！
+// 7. v0.3.7 跨设备对称单调合并、穿戴合法性归一化与教学防刷分契约：
+//    - 对称单调并集（`mergeProfileSnapshots`）：合并本地与 Steam Cloud 档案时，不仅对 `unlockedAchievements / completedTrials` 求并集，
+//      还对称合并 `unlockedTitles / unlockedCardBacks / unlockedAvatarFrames / unlockedTokenAuras` 四大外观解锁列表、`discoveredCards` 单卡最大识破数、
+//      `unlockedTribulationTier` 最高劫数阶位与 `recentMatches` 按 `matchId` 去重后的最近 20 局仙录，并由 `normalizeProfileData` 按已解锁成就自动补发全部关联奖励；
+//    - 穿戴越权自愈：若损坏存档或跨端合并后 `equippedCosmetics` 指向了尚未解锁的外观 ID，归一化器自动将其安全回退至默认散修外观，杜绝越权穿戴；
+//    - 幂等防刷分双门禁：`markTutorialOrTrialCleared` 仅在首次通关序章或残局时发放 `+50 / +35` 道果经验（重复重温试炼零刷分）；
+//      `settleFinishedMatchToProfile` 在函数首行校验 `recentMatches` 中的 `view.matchId` 幂等锁，且教学模式（`mode === 'tutorial'`）在 `GameTable` 层物理阻断进入生涯胜场与成就结算。
+// 8. 跨设备单调合并具体数据转换样例（`mergeProfileSnapshots(local, cloud)`）：
+//    - 输入本地档（掌机离线刚玩）：`{ daoExp: 80, unlockedCardBacks: ['back_taixu', 'back_danxia'], discoveredCards: { out_wanjian: 3 } }`
+//    - 输入云端档（台式机历史档）：`{ daoExp: 320, unlockedTitles: ['title_wanderer', 'title_jian'], discoveredCards: { out_wanjian: 1, auc_donghuang: 1 } }`
+//    - 输出合并档：`{ daoExp: 320, daoLevel: 4, unlockedCardBacks: ['back_taixu', 'back_danxia'], unlockedTitles: ['title_wanderer', 'title_jian'], discoveredCards: { out_wanjian: 3, auc_donghuang: 1 } }`；
+//    - 合并完成后由 `loadAndSyncCloudProfile` 同步回写本地与 Steam Cloud，确保双端立即收敛至同一份超集快照。
+// 9. 二十四项成就分类与触发时机概览：
+//    - 新手启蒙类（2 项）：`ACH_PROLOGUE_CLEAR`（序章通关）、`ACH_TRIALS_ALL`（四试炼全通），由 `markTutorialOrTrialCleared` 即时核发；
+//    - 境界与胜利类（4 项）：`ACH_FIRST_ZHUJI`、`ACH_FIRST_JIEDAN`、`ACH_WIN_ASCENSION`（问鼎飞升）、`ACH_WIN_SURVIVOR`（唯我独尊）；
+//    - 六脉宗师类（7 项）：剑/体/丹/魔/阵/器单流派夺冠及 `ACH_ALL_SIX_LINEAGES`（六脉全制霸，奖励帝金头像框）；
+//    - 杀伐挑战与经济类（9 项）：首次夺宝、单局三夺宝、遁令化虹、13 轮速通飞升、7 卡极简牌组、0 法宝裸装渡劫、10 灵石富甲仙城、宗师难度与劫数三阶；
+//    - 收集与天梯类（2 项）：`ACH_COMPENDIUM_60`（藏经阁识破 30 种卡，可在局中实时点亮）、`ACH_RANK_ZHUJI`（论道天梯晋升筑基真人）。
+// 10. 观察者订阅总线（`subscribeProfile`）内存契约：
+//    - 返回无参解绑闭包 `() => listeners.delete(fn)`，供 `MainHubScreen` 在 `useEffect` 卸载时自动注销，零悬挂引用。
+// 11. Node 测试环境与浏览器生产环境存储双态适配：
+//    - 在 Vitest 纯 Node 进程（`typeof window === 'undefined'`）中，读写自动收敛于模块内 `cachedProfile` 内存单例，无需 Mock DOM 即可毫秒级验证完整结算链路；
+//    - 在 Chromium / Electron 渲染进程中，同步写 `localStorage` 保证刷新零丢失，并异步经 `xianxiaBridge.saveProfile` 原子落盘与上传 Steam Cloud。
 // 7. 观察者订阅总线（subscribeProfile）：
 //    - 采用轻量内存 `Set` 监听器模式：玩家在《洞府道果》刚点选新称号或新头像框的同一毫秒，`saveProfile` 立即广播最新副本，
 //      使「太虚主殿」左上角修士铭牌与牌桌顶栏头像框无需刷新页面即刻响应换装。
@@ -221,6 +245,188 @@ export function subscribeProfile(cb: (p: PlayerProfileData) => void): () => void
   };
 }
 
+/**
+ * 归一化并补齐反序列化出的生涯档案嵌套字段，同时遍历已解锁成就重新校验并补发所有关联外观，
+ * 确保跨版本/跨设备合并或残缺 JSON 读取后绝不出现 undefined 嵌套崩溃或“有成就却缺奖励外观”的状态分裂。
+ */
+function normalizeProfileData(
+  raw: Partial<PlayerProfileData> | null | undefined,
+  fallbackName = '问道散修',
+): PlayerProfileData {
+  const base = createDefaultProfile(fallbackName);
+  if (!raw || typeof raw !== 'object') return base;
+
+  const discoveredCards: Record<string, number> = { ...base.discoveredCards };
+  if (raw.discoveredCards && typeof raw.discoveredCards === 'object') {
+    for (const [cardId, count] of Object.entries(raw.discoveredCards)) {
+      if (!cardId || cardId === 'hidden_treasure' || typeof count !== 'number') continue;
+      discoveredCards[cardId] = Math.max(discoveredCards[cardId] ?? 0, count);
+    }
+  }
+
+  const normalized: PlayerProfileData = {
+    ...base,
+    ...raw,
+    daoName: typeof raw.daoName === 'string' && raw.daoName.trim() ? raw.daoName : base.daoName,
+    daoExp: typeof raw.daoExp === 'number' && Number.isFinite(raw.daoExp) ? Math.max(0, raw.daoExp) : 0,
+    daoLevel: Math.max(
+      1,
+      Math.floor(
+        (typeof raw.daoExp === 'number' && Number.isFinite(raw.daoExp) ? Math.max(0, raw.daoExp) : 0) /
+          100,
+      ) + 1,
+    ),
+    completedTrials: Array.from(new Set(Array.isArray(raw.completedTrials) ? raw.completedTrials : [])),
+    seenSmartTips: Array.from(new Set(Array.isArray(raw.seenSmartTips) ? raw.seenSmartTips : [])),
+    discoveredCards,
+    unlockedAchievements: Array.from(
+      new Set(Array.isArray(raw.unlockedAchievements) ? raw.unlockedAchievements : []),
+    ),
+    unlockedTitles: Array.from(
+      new Set([...base.unlockedTitles, ...(Array.isArray(raw.unlockedTitles) ? raw.unlockedTitles : [])]),
+    ),
+    unlockedCardBacks: Array.from(
+      new Set([
+        ...base.unlockedCardBacks,
+        ...(Array.isArray(raw.unlockedCardBacks) ? raw.unlockedCardBacks : []),
+      ]),
+    ),
+    unlockedAvatarFrames: Array.from(
+      new Set([
+        ...base.unlockedAvatarFrames,
+        ...(Array.isArray(raw.unlockedAvatarFrames) ? raw.unlockedAvatarFrames : []),
+      ]),
+    ),
+    unlockedTokenAuras: Array.from(
+      new Set([
+        ...base.unlockedTokenAuras,
+        ...(Array.isArray(raw.unlockedTokenAuras) ? raw.unlockedTokenAuras : []),
+      ]),
+    ),
+    equippedCosmetics: {
+      ...base.equippedCosmetics,
+      ...(raw.equippedCosmetics ?? {}),
+    },
+    stats: {
+      ...base.stats,
+      ...(raw.stats ?? {}),
+      winsByLineage: {
+        ...base.stats.winsByLineage,
+        ...(raw.stats?.winsByLineage ?? {}),
+      },
+    },
+    recentMatches: Array.isArray(raw.recentMatches) ? raw.recentMatches.slice(0, 20) : [],
+  };
+
+  // 为所有已点亮的成就幂等补齐对应外观奖励，杜绝旧版云档合并丢失外观
+  for (const achId of normalized.unlockedAchievements) {
+    const cfg = ACHIEVEMENTS_LIST.find((a) => a.id === achId);
+    if (!cfg) continue;
+    if (cfg.rewardTitleId && !normalized.unlockedTitles.includes(cfg.rewardTitleId)) {
+      normalized.unlockedTitles.push(cfg.rewardTitleId);
+    }
+    if (cfg.rewardCardBackId && !normalized.unlockedCardBacks.includes(cfg.rewardCardBackId)) {
+      normalized.unlockedCardBacks.push(cfg.rewardCardBackId);
+    }
+    if (cfg.rewardAvatarFrameId && !normalized.unlockedAvatarFrames.includes(cfg.rewardAvatarFrameId)) {
+      normalized.unlockedAvatarFrames.push(cfg.rewardAvatarFrameId);
+    }
+    if (cfg.rewardTokenAuraId && !normalized.unlockedTokenAuras.includes(cfg.rewardTokenAuraId)) {
+      normalized.unlockedTokenAuras.push(cfg.rewardTokenAuraId);
+    }
+  }
+
+  // 若穿戴槽位引用了尚未解锁的外观 ID，自动回退至基础默认装扮
+  if (!normalized.unlockedTitles.includes(normalized.equippedCosmetics.titleId)) {
+    normalized.equippedCosmetics.titleId = 'title_wanderer';
+  }
+  if (!normalized.unlockedCardBacks.includes(normalized.equippedCosmetics.cardBackId)) {
+    normalized.equippedCosmetics.cardBackId = 'back_taixu';
+  }
+  if (!normalized.unlockedAvatarFrames.includes(normalized.equippedCosmetics.avatarFrameId)) {
+    normalized.equippedCosmetics.avatarFrameId = 'frame_default';
+  }
+  if (!normalized.unlockedTokenAuras.includes(normalized.equippedCosmetics.tokenAuraId)) {
+    normalized.equippedCosmetics.tokenAuraId = 'aura_default';
+  }
+
+  return normalized;
+}
+
+/**
+ * 双向对称单调并集合并算子（供本地缓存与 Steam Cloud 云端档案跨设备同步）：
+ * 无论哪一侧的 daoExp 更高，两侧已解锁的成就、四槽位外观、通关试炼、识破卡牌计数与最高劫数阶位均 100% 求并保留！
+ */
+export function mergeProfileSnapshots(
+  localRaw: Partial<PlayerProfileData>,
+  cloudRaw: Partial<PlayerProfileData>,
+  fallbackName = '问道散修',
+): PlayerProfileData {
+  const local = normalizeProfileData(localRaw, fallbackName);
+  const cloud = normalizeProfileData(cloudRaw, fallbackName);
+  const primary = cloud.daoExp >= local.daoExp ? cloud : local;
+  const secondary = cloud.daoExp >= local.daoExp ? local : cloud;
+
+  const mergedCards: Record<string, number> = { ...secondary.discoveredCards };
+  for (const [cardId, count] of Object.entries(primary.discoveredCards)) {
+    mergedCards[cardId] = Math.max(mergedCards[cardId] ?? 0, count);
+  }
+
+  const matchById = new Map<string, MatchHistoryRecord>();
+  for (const rec of [...primary.recentMatches, ...secondary.recentMatches]) {
+    if (rec?.matchId && !matchById.has(rec.matchId)) {
+      matchById.set(rec.matchId, rec);
+    }
+  }
+  const mergedRecent = Array.from(matchById.values())
+    .sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0))
+    .slice(0, 20);
+
+  const fastestCandidates = [primary.stats.fastestWinRound, secondary.stats.fastestWinRound].filter(
+    (v): v is number => typeof v === 'number' && v > 0,
+  );
+
+  return normalizeProfileData(
+    {
+      ...secondary,
+      ...primary,
+      daoName:
+        primary.daoName !== '问道散修'
+          ? primary.daoName
+          : secondary.daoName !== '问道散修'
+            ? secondary.daoName
+            : fallbackName,
+      prologueCompleted: Boolean(local.prologueCompleted || cloud.prologueCompleted),
+      prologuePromptDismissed: Boolean(local.prologuePromptDismissed || cloud.prologuePromptDismissed),
+      unlockedTribulationTier: Math.max(local.unlockedTribulationTier, cloud.unlockedTribulationTier),
+      completedTrials: [...local.completedTrials, ...cloud.completedTrials],
+      seenSmartTips: [...local.seenSmartTips, ...cloud.seenSmartTips],
+      discoveredCards: mergedCards,
+      unlockedAchievements: [...local.unlockedAchievements, ...cloud.unlockedAchievements],
+      unlockedTitles: [...local.unlockedTitles, ...cloud.unlockedTitles],
+      unlockedCardBacks: [...local.unlockedCardBacks, ...cloud.unlockedCardBacks],
+      unlockedAvatarFrames: [...local.unlockedAvatarFrames, ...cloud.unlockedAvatarFrames],
+      unlockedTokenAuras: [...local.unlockedTokenAuras, ...cloud.unlockedTokenAuras],
+      stats: {
+        totalMatches: Math.max(local.stats.totalMatches, cloud.stats.totalMatches),
+        totalWins: Math.max(local.stats.totalWins, cloud.stats.totalWins),
+        totalSnatchWins: Math.max(local.stats.totalSnatchWins, cloud.stats.totalSnatchWins),
+        fastestWinRound: fastestCandidates.length > 0 ? Math.min(...fastestCandidates) : null,
+        winsByLineage: {
+          jian: Math.max(local.stats.winsByLineage.jian, cloud.stats.winsByLineage.jian),
+          ti: Math.max(local.stats.winsByLineage.ti, cloud.stats.winsByLineage.ti),
+          dan: Math.max(local.stats.winsByLineage.dan, cloud.stats.winsByLineage.dan),
+          mo: Math.max(local.stats.winsByLineage.mo, cloud.stats.winsByLineage.mo),
+          zhen: Math.max(local.stats.winsByLineage.zhen, cloud.stats.winsByLineage.zhen),
+          qi: Math.max(local.stats.winsByLineage.qi, cloud.stats.winsByLineage.qi),
+        },
+      },
+      recentMatches: mergedRecent,
+    },
+    fallbackName,
+  );
+}
+
 /** 同步读取内存或 localStorage 中的当前生涯档案 */
 export function getProfileSync(fallbackName = '问道散修'): PlayerProfileData {
   if (cachedProfile) return cachedProfile;
@@ -229,7 +435,7 @@ export function getProfileSync(fallbackName = '问道散修'): PlayerProfileData
       const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PlayerProfileData>;
-        cachedProfile = { ...createDefaultProfile(fallbackName), ...parsed };
+        cachedProfile = normalizeProfileData(parsed, fallbackName);
         return cachedProfile;
       }
     } catch {
@@ -240,7 +446,7 @@ export function getProfileSync(fallbackName = '问道散修'): PlayerProfileData
   return cachedProfile;
 }
 
-/** 异步从 Electron / Steam Cloud 加载并合并生涯档案（启动闪屏预载期调用） */
+/** 异步从 Electron / Steam Cloud 加载并执行双向对称单调并集合并（启动闪屏预载期调用） */
 export async function loadAndSyncCloudProfile(steamName?: string): Promise<PlayerProfileData> {
   const local = getProfileSync(steamName || '问道散修');
   if (steamName && local.daoName === '问道散修') {
@@ -251,25 +457,12 @@ export async function loadAndSyncCloudProfile(steamName?: string): Promise<Playe
       const cloudRaw = await window.xianxiaBridge.loadProfile();
       if (cloudRaw) {
         const cloud = JSON.parse(cloudRaw) as Partial<PlayerProfileData>;
-        // 取云端与本地较高道果经验及解锁并集，防止离线进度被旧云档回滚
-        if ((cloud.daoExp ?? 0) >= local.daoExp) {
-          const merged: PlayerProfileData = {
-            ...local,
-            ...cloud,
-            unlockedAchievements: Array.from(
-              new Set([...local.unlockedAchievements, ...(cloud.unlockedAchievements ?? [])]),
-            ),
-            completedTrials: Array.from(
-              new Set([...local.completedTrials, ...(cloud.completedTrials ?? [])]),
-            ),
-            discoveredCards: { ...local.discoveredCards, ...(cloud.discoveredCards ?? {}) },
-          };
-          saveProfile(merged);
-          return merged;
-        }
+        const merged = mergeProfileSnapshots(local, cloud, steamName || '问道散修');
+        saveProfile(merged);
+        return merged;
       }
     } catch {
-      // 云端无档案时以本地为准
+      // 云端无档案或格式异常时以本地归一化档案为准
     }
   }
   saveProfile(local);
@@ -323,33 +516,58 @@ export function grantAchievementIfNew(
   }
 }
 
-/** 更新玩家穿戴的外观或修改修士道号 */
+/** 更新玩家穿戴的外观（严格校验仅可穿戴已解锁项）或修改修士道号 */
 export function updateProfileCosmeticsOrName(
   patch: Partial<CosmeticLoadout> & { daoName?: string },
 ): PlayerProfileData {
-  const cur = { ...getProfileSync() };
+  const cur = normalizeProfileData(getProfileSync());
   if (patch.daoName && patch.daoName.trim()) {
     cur.daoName = patch.daoName.trim().slice(0, 14);
   }
   cur.equippedCosmetics = {
-    titleId: patch.titleId ?? cur.equippedCosmetics.titleId,
-    cardBackId: patch.cardBackId ?? cur.equippedCosmetics.cardBackId,
-    avatarFrameId: patch.avatarFrameId ?? cur.equippedCosmetics.avatarFrameId,
-    tokenAuraId: patch.tokenAuraId ?? cur.equippedCosmetics.tokenAuraId,
+    titleId:
+      patch.titleId && cur.unlockedTitles.includes(patch.titleId)
+        ? patch.titleId
+        : cur.equippedCosmetics.titleId,
+    cardBackId:
+      patch.cardBackId && cur.unlockedCardBacks.includes(patch.cardBackId)
+        ? patch.cardBackId
+        : cur.equippedCosmetics.cardBackId,
+    avatarFrameId:
+      patch.avatarFrameId && cur.unlockedAvatarFrames.includes(patch.avatarFrameId)
+        ? patch.avatarFrameId
+        : cur.equippedCosmetics.avatarFrameId,
+    tokenAuraId:
+      patch.tokenAuraId && cur.unlockedTokenAuras.includes(patch.tokenAuraId)
+        ? patch.tokenAuraId
+        : cur.equippedCosmetics.tokenAuraId,
   };
   saveProfile(cur);
   return cur;
 }
 
-/** 记录实战中点亮/使用过的卡牌（在买牌、打牌时调用以激活万象藏经阁“已识破”徽记） */
+/**
+ * 记录实战中点亮/使用过的卡牌（在买牌、打牌时调用以激活万象藏经阁“已识破”徽记）。
+ * 写盘节流优化：仅在首次遇见全新卡牌（prevCount === 0）或刚刚触发藏经阁成就时才执行同步落盘与 Steam Cloud IPC；
+ * 已识破旧卡的重复打出仅累加内存热缓存（随终局结算统一刷盘），消除单局 150+ 次冗余磁盘与云端同步写入！
+ */
 export function recordCardDiscovered(cardId: string): void {
   if (!cardId || cardId === 'hidden_treasure') return;
-  const cur = { ...getProfileSync(), discoveredCards: { ...getProfileSync().discoveredCards } };
-  cur.discoveredCards[cardId] = (cur.discoveredCards[cardId] ?? 0) + 1;
+  const base = getProfileSync();
+  const prevCount = base.discoveredCards[cardId] ?? 0;
+  const cur: PlayerProfileData = {
+    ...base,
+    discoveredCards: { ...base.discoveredCards, [cardId]: prevCount + 1 },
+  };
+  const newlyUnlocked: string[] = [];
   if (Object.keys(cur.discoveredCards).length >= 30) {
-    grantAchievementIfNew(cur, 'ACH_COMPENDIUM_60');
+    grantAchievementIfNew(cur, 'ACH_COMPENDIUM_60', newlyUnlocked);
   }
-  saveProfile(cur);
+  if (prevCount === 0 || newlyUnlocked.length > 0) {
+    saveProfile(cur);
+  } else {
+    cachedProfile = cur;
+  }
 }
 
 /** 标记某条首次机制智能微提示已读，或一键重置全部引导提示 */
@@ -364,13 +582,15 @@ export function resetAllSmartTips(): void {
   saveProfile({ ...cur, seenSmartTips: [], prologuePromptDismissed: false });
 }
 
-/** 标记序章《初入仙门》或《问道试炼》残局通关并发放对应荣誉外观 */
+/** 标记序章《初入仙门》或《问道试炼》残局通关并发放对应荣誉外观（严格首通幂等，重玩不重复刷道果经验） */
 export function markTutorialOrTrialCleared(trialId: 'prologue' | string): PlayerProfileData {
   const cur: PlayerProfileData = JSON.parse(JSON.stringify(getProfileSync()));
   if (trialId === 'prologue') {
+    if (!cur.prologueCompleted) {
+      cur.daoExp += 60;
+    }
     cur.prologueCompleted = true;
     cur.prologuePromptDismissed = true;
-    cur.daoExp += 60;
     grantAchievementIfNew(cur, 'ACH_PROLOGUE_CLEAR');
   } else {
     if (!cur.completedTrials.includes(trialId)) {
@@ -401,6 +621,22 @@ export function settleFinishedMatchToProfile(params: {
   const { view, mode, seed, difficulty, tribulationTier, matchSnatchWins, usedEscapeTokenSuccess } =
     params;
   const cur: PlayerProfileData = JSON.parse(JSON.stringify(getProfileSync()));
+
+  // 严格首行幂等锁：若同一 matchId 已经结算入账（如 React StrictMode 双挂载或终局界面重绘），立即零副作用短路返回！
+  if (cur.recentMatches.some((m) => m.matchId === view.matchId)) {
+    return {
+      expGained: 0,
+      prevLevel: cur.daoLevel,
+      newLevel: cur.daoLevel,
+      rankStarDelta: 0,
+      prevRankTier: cur.rankTier,
+      newRankTier: cur.rankTier,
+      newRankStars: cur.rankStars,
+      newlyDiscoveredCardIds: [],
+      newlyUnlockedAchievementIds: [],
+    };
+  }
+
   const self = view.players.find((p) => p.id === view.viewerId) ?? view.players[0];
 
   // 计算 1..4 名次

@@ -56,6 +56,7 @@
 //    流派归属改由 2.2~3px 流派代表色外框表达，本机玩家棋子额外渲染《洞府道果》中穿戴的专属底座光环色（COSMETIC_TOKEN_AURAS）。
 import gsap from 'gsap';
 import { Application, Assets, Container, Graphics, Sprite, Text, type Texture } from 'pixi.js';
+import 'pixi.js/unsafe-eval';
 import { resolveBoardAssetUrl, resolveLineageAvatarUrl } from '../../data/asset-resolver';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
@@ -115,12 +116,85 @@ export class PixiStarBoard {
   // 新手教学走棋步骤强提醒开关：开启时可走目标星宿执行周期性放大弹跳与金白闪烁，离开走棋教学步立即回收补间回归 0% GPU
   private tutorialFocusBoard = false;
   private tutorialPulseTweens: gsap.core.Tween[] = [];
+  private tokenAnimations = new Map<string, gsap.core.Animation>();
   private onDispatchAction: ((action: GameAction) => void) | null = null;
   private onHoverNode: ((nodeId: string | null) => void) | undefined;
 
   // 活跃补间/粒子动画引用计数：>0 时开启满帧 Ticker，归 0 时渲染最后一帧后立即休眠 WebGL 循环
   private activeAnimCount = 0;
   private destroyed = false;
+
+  /**
+   * 递归安全销毁容器内旧一帧的动态子节点（释放 Pixi Text 的离屏字形纹理与 Graphics 几何缓冲防显存泄漏），
+   * 同时对引用全局共享贴图缓存（compassBgTex / avatarTextures）的 Sprite 显式设置 texture: false 保护纹理不被误毁。
+   */
+  private clearAndDestroyChildren(container: Container): void {
+    const removed = container.removeChildren();
+    for (const child of removed) {
+      if (child instanceof Container && child.children.length > 0) {
+        this.clearAndDestroyChildren(child);
+      }
+      if (child instanceof Sprite) {
+        child.destroy({ children: false, texture: false, textureSource: false });
+      } else {
+        child.destroy({ children: true });
+      }
+    }
+  }
+
+  /**
+   * 托管单实体（棋子或宝船）唯一位移动画：启动新动画前必先终止该实体的在途旧补间并对称归还 activeAnimCount，
+   * 彻底杜绝 GSAP 覆盖旧补间导致 onComplete 丢失、进而引发 WebGL Ticker 永不休眠的能耗漏洞。
+   */
+  private runManagedEntityAnim(
+    entityKey: string,
+    factory: (onDone: () => void) => gsap.core.Animation,
+  ): Promise<void> {
+    const existing = this.tokenAnimations.get(entityKey);
+    if (existing) {
+      this.tokenAnimations.delete(entityKey);
+      existing.kill();
+      this.endActiveAnim();
+    }
+    this.beginActiveAnim();
+    return new Promise((resolve) => {
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        this.tokenAnimations.delete(entityKey);
+        this.endActiveAnim();
+        resolve();
+      };
+      const anim = factory(done);
+      this.tokenAnimations.set(entityKey, anim);
+    });
+  }
+
+  /** 计算指定修士棋子在目标星宿外缘弧线上的防遮挡停靠坐标（供静态同步与逐格飞行终点 100% 同源共用） */
+  private computePlayerDockPosition(
+    playerId: string,
+    nodeId: string,
+    view: PlayerView | null,
+  ): Point2D {
+    const isEn = getLocale() === 'en-US';
+    const metrics = computeBoardTypographyMetrics(this.currentFontZoom, isEn);
+    const db = loadGameDatabase();
+    const basePos = this.getNodePosition(nodeId);
+    const nodeCfg = db.mapById[nodeId];
+    const nodeRadius =
+      nodeCfg?.ring === 'inner' ? metrics.innerNodeRadius : metrics.outerNodeRadius;
+    const occupants = view
+      ? view.players.filter((p) => p.alive && p.nodeId === nodeId).map((p) => p.id)
+      : [playerId];
+    const idxInGroup = Math.max(0, occupants.indexOf(playerId));
+    const offsetRadius = nodeRadius + 8 * metrics.zoom;
+    const offsetAngle = -Math.PI * 0.78 + idxInGroup * 0.56;
+    return {
+      x: basePos.x + Math.cos(offsetAngle) * offsetRadius,
+      y: basePos.y + Math.sin(offsetAngle) * offsetRadius,
+    };
+  }
 
   constructor() {
     this.vfxLayer = new StageVfxLayer(
@@ -285,7 +359,7 @@ export class PixiStarBoard {
    * 同心轨道半径自外向内依次为：外海宝船护圈 (340px) -> 大荒 12 星宿环 (286px) -> 过渡辅轨 (206px) -> 宗门 4 圣地环 (126px) -> 禁武阵心 (40px)。
    */
   private drawStaticStarCompass(): void {
-    this.bgLayer.removeChildren();
+    this.clearAndDestroyChildren(this.bgLayer);
     const g = new Graphics();
     const isEn = getLocale() === 'en-US';
     const metrics = computeBoardTypographyMetrics(this.currentFontZoom, isEn);
@@ -419,7 +493,7 @@ export class PixiStarBoard {
 
   /** 渲染全部 16 个星宿圆盘（字号与圆盘半径均随全局字号倍率 100%/115%/130% 联动放大）并绑定悬停检视与移动路径预览 */
   private renderMapNodes(view: PlayerView): void {
-    this.nodesLayer.removeChildren();
+    this.clearAndDestroyChildren(this.nodesLayer);
     const db = loadGameDatabase();
     const bundle = getBundle();
     const isEn = getLocale() === 'en-US';
@@ -484,17 +558,23 @@ export class PixiStarBoard {
       sub.position.set(0, metrics.nodeSubOffsetY);
       nodeWrap.addChild(title, sub);
 
-      // 动态外圈双资源明置光珠：右上角挂载翡翠色野生灵草珠（草1），右下角挂载紫晶奇遇迷雾珠（奇/?，牌面暗置）
+      // 动态外圈双资源明置光珠：右上角挂载翡翠色野生灵草胶囊（完整展示“灵草1”，零单字缩略），右下角挂载紫晶奇遇迷雾珠（奇/?）
       const orbX = radius - 4 * metrics.zoom;
       const herbY = -radius + 5 * metrics.zoom;
       const herbCount = view.nodeHerbs[node.id] ?? 0;
       if (herbCount > 0) {
+        const pillW = (isEn ? 34 : 36) * metrics.zoom;
+        const pillH = Math.max(17 * metrics.zoom, metrics.orbRadius * 1.75);
         const herbOrb = new Graphics();
-        herbOrb.circle(orbX, herbY, metrics.orbRadius).fill({ color: 0x10b981, alpha: 0.96 });
-        herbOrb.circle(orbX, herbY, metrics.orbRadius).stroke({ width: 1.6, color: 0xd1fae5 });
+        herbOrb
+          .roundRect(orbX - pillW / 2, herbY - pillH / 2, pillW, pillH, pillH / 2)
+          .fill({ color: 0x10b981, alpha: 0.96 });
+        herbOrb
+          .roundRect(orbX - pillW / 2, herbY - pillH / 2, pillW, pillH, pillH / 2)
+          .stroke({ width: 1.6, color: 0xd1fae5 });
         const herbLabel = new Text({
-          text: isEn ? `H${herbCount}` : `草${herbCount}`,
-          style: { fontSize: metrics.orbFontSize, fontWeight: 'bold', fill: 0x022c22 },
+          text: isEn ? `Herb${herbCount}` : `灵草${herbCount}`,
+          style: { fontSize: Math.max(9.5, metrics.orbFontSize * 0.92), fontWeight: 'bold', fill: 0x022c22 },
         });
         herbLabel.anchor.set(0.5);
         herbLabel.position.set(orbX, herbY);
@@ -595,7 +675,6 @@ export class PixiStarBoard {
     const bundle = getBundle();
     const isEn = getLocale() === 'en-US';
     const metrics = computeBoardTypographyMetrics(this.currentFontZoom, isEn);
-    const db = loadGameDatabase();
     const boatNodePos = this.getNodePosition(view.auctionTokenNodeId);
     const angle = Math.atan2(boatNodePos.y - CENTER, boatNodePos.x - CENTER);
     const boatPos = {
@@ -612,16 +691,18 @@ export class PixiStarBoard {
     } else if (
       Math.hypot(this.boatToken.x - boatPos.x, this.boatToken.y - boatPos.y) > 1
     ) {
-      this.beginActiveAnim();
-      gsap.to(this.boatToken, {
-        x: boatPos.x,
-        y: boatPos.y,
-        duration: 0.34,
-        ease: 'power2.out',
-        onComplete: () => this.endActiveAnim(),
-      });
+      const targetBoatRef = this.boatToken;
+      void this.runManagedEntityAnim('__auction_boat__', (done) =>
+        gsap.to(targetBoatRef, {
+          x: boatPos.x,
+          y: boatPos.y,
+          duration: 0.34,
+          ease: 'power2.out',
+          onComplete: done,
+        }),
+      );
     }
-    this.boatToken.removeChildren();
+    this.clearAndDestroyChildren(this.boatToken);
     const boatBg = new Graphics();
     const halfBw = metrics.boatWidth / 2;
     const halfBh = metrics.boatHeight / 2;
@@ -638,14 +719,6 @@ export class PixiStarBoard {
     boatLabel.anchor.set(0.5);
     this.boatToken.addChild(boatBg, boatLabel);
 
-    const occupantsByNode = new Map<string, string[]>();
-    for (const p of view.players) {
-      if (!p.alive) continue;
-      const list = occupantsByNode.get(p.nodeId) ?? [];
-      list.push(p.id);
-      occupantsByNode.set(p.nodeId, list);
-    }
-
     for (const p of view.players) {
       let token = this.playerTokens.get(p.id);
       if (!p.alive) {
@@ -653,18 +726,10 @@ export class PixiStarBoard {
         continue;
       }
 
-      // 多人同格扇形防遮挡停靠：沿当前节点缩放后的左上外缘弧线错开排布角色头像玉座棋子，
-      // 既避免多枚棋子互相重叠，又将圆盘中心 100% 让给放大后的地名与编号类型！
-      const basePos = this.getNodePosition(p.nodeId);
-      const nodeCfg = db.mapById[p.nodeId];
-      const nodeRadius =
-        nodeCfg?.ring === 'inner' ? metrics.innerNodeRadius : metrics.outerNodeRadius;
-      const group = occupantsByNode.get(p.nodeId) ?? [p.id];
-      const idxInGroup = group.indexOf(p.id);
-      const offsetRadius = nodeRadius + 8 * metrics.zoom;
-      const offsetAngle = -Math.PI * 0.78 + idxInGroup * 0.56;
-      const targetX = basePos.x + Math.cos(offsetAngle) * offsetRadius;
-      const targetY = basePos.y + Math.sin(offsetAngle) * offsetRadius;
+      // 多人同格扇形防遮挡停靠：与逐格飞行终点共用 computePlayerDockPosition，确保永不压住节点地名
+      const dockPos = this.computePlayerDockPosition(p.id, p.nodeId, view);
+      const targetX = dockPos.x;
+      const targetY = dockPos.y;
 
       // 高辨识度角色头像玉座立牌：内嵌流派卡通人物头像 + 高饱和流派金环 + 底部黑金铭牌 + 本人头顶专属「★我」金冠地标！
       const shortName = formatTokenShortName(p.name);
@@ -682,7 +747,7 @@ export class PixiStarBoard {
       }
 
       token.visible = true;
-      token.removeChildren();
+      this.clearAndDestroyChildren(token);
 
       const tr = metrics.tokenRadius;
       const g = new Graphics();
@@ -806,45 +871,49 @@ export class PixiStarBoard {
       // 仅当目标落点与当前显示坐标距离 `> 1px` 时才调用 `beginActiveAnim()` 唤醒 `app.ticker` 并启动 0.3s `back.out(1.4)` 弹性微跃；
       // 动画结束瞬间在 `onComplete` 中归还 `endActiveAnim()` 计数，使星盘在静态思考期立刻重新挂起 WebGL 循环。
       // 同格多人重排平滑过渡：当第二名修士踏入同一节点导致扇形偏移角 `offA` 重算时，原驻留棋子也会沿此补间优雅微移让位而非生硬闪现。
-      if (Math.hypot(token.x - targetX, token.y - targetY) > 1) {
-        this.beginActiveAnim();
-        gsap.to(token, {
-          x: targetX,
-          y: targetY,
-          duration: 0.3,
-          ease: 'back.out(1.4)',
-          onComplete: () => this.endActiveAnim(),
-        });
+      // 若该棋子尚未由 animateTokenAlongPath 接管逐格飞行且与目标外缘槽位距离 > 1px，启动受控微跃补间
+      if (
+        !this.tokenAnimations.has(p.id) &&
+        Math.hypot(token.x - targetX, token.y - targetY) > 1
+      ) {
+        const tokenRef = token;
+        void this.runManagedEntityAnim(p.id, (done) =>
+          gsap.to(tokenRef, {
+            x: targetX,
+            y: targetY,
+            duration: 0.3,
+            ease: 'back.out(1.4)',
+            onComplete: done,
+          }),
+        );
       }
     }
   }
 
-  /** 沿行进路径逐格飞行棋子，飞行期间开启渲染 Ticker，抵达终点立即归还休眠计数 */
+  /** 沿行进路径逐格飞行棋子并精准落入终点星宿的外缘扇形槽位（单实体单补间托管，零遮挡地名，零 Ticker 计数泄漏） */
   animateTokenAlongPath(playerId: string, path: string[], speedScale = 1): Promise<void> {
     if (this.fallback2D) {
-      if (this.currentView) this.fallback2D.render(this.currentView);
+      if (this.currentView) this.fallback2D.render(this.currentView, this.currentFontZoom);
       return Promise.resolve();
     }
     const token = this.playerTokens.get(playerId);
     if (!token || path.length < 2) return Promise.resolve();
 
-    this.beginActiveAnim();
-    return new Promise((resolve) => {
-      const tl = gsap.timeline({
-        onComplete: () => {
-          this.endActiveAnim();
-          resolve();
-        },
-      });
+    return this.runManagedEntityAnim(playerId, (done) => {
+      const tl = gsap.timeline({ onComplete: done });
       for (let i = 1; i < path.length; i++) {
-        const pt = this.getNodePosition(path[i]);
+        const isFinalHop = i === path.length - 1;
+        const hopPos = isFinalHop
+          ? this.computePlayerDockPosition(playerId, path[i], this.currentView)
+          : this.computePlayerDockPosition(playerId, path[i], null);
         tl.to(token, {
-          x: pt.x - 20,
-          y: pt.y - 20,
+          x: hopPos.x,
+          y: hopPos.y,
           duration: 0.17 / speedScale,
-          ease: 'power1.inOut',
+          ease: isFinalHop ? 'back.out(1.3)' : 'power1.inOut',
         });
       }
+      return tl;
     });
   }
 
@@ -864,12 +933,19 @@ export class PixiStarBoard {
     this.requestSingleFrame();
   }
 
-  /** 彻底销毁星图舞台：断开 ResizeObserver 观察器并释放 WebGL 纹理/上下文，防止返回主菜单后显存泄漏 */
+  /** 彻底销毁星图舞台：终止全部在途 GSAP 补间、断开 ResizeObserver 并释放 WebGL / Canvas2D 上下文，防止返回主菜单后显存泄漏 */
   destroy(): void {
     this.clearTutorialNodePulses();
+    for (const anim of this.tokenAnimations.values()) {
+      anim.kill();
+    }
+    this.tokenAnimations.clear();
+    this.vfxLayer.destroy();
+    this.activeAnimCount = 0;
     this.destroyed = true;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this.fallback2D?.destroy();
     this.fallback2D = null;
     if (this.app) {
       this.app.destroy(true);

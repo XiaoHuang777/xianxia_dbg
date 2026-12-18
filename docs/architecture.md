@@ -5,7 +5,7 @@
 - **语言与构建工具链**：`TypeScript 5.x`（严格模式 `strict: true`）+ `Node.js >= 22` + `Vite`（`manualChunks` 按需分包与生产构建）+ `Vitest`（单元与联机集成测试）。
 - **渲染与视听表现层（精品 2D 国风动态牌桌）**：
   - **2D WebGL 动态舞台与特效**：`PixiJS v8`（双环 16 格星图罗盘、棋子与宝船飞行、对象池化剑虹/破境/雷劫粒子、全屏震屏演出；内置无 WebGL 环境高清 Canvas 2D 同构回退）。
-  - **动画时间轴与飞牌管线**：`GSAP` + 纯 GPU 合成层（`transform: translate3d / scale` + `opacity`）飞牌与飞剑瞄准弧线层，零 Layout 重排。
+  - **动画时间轴与飞牌管线**：`GSAP` + 纯 GPU 合成层（`transform: translate3d / scale` + `opacity`）飞牌与斩妖材料流光层（无跨屏虚线箭头），零 Layout 重排。
   - **HUD 与高密度交互 UI**：`React 19`（宋韵深墨青玉乌木桌面与山间木阁水墨主殿主题、六色稀有度同源 + 三大分类 `📜功法/🔮法宝/👹妖兽` 牌面图层、五态国风 SVG 硬件光标、侧边 `2.2×` 高清悬浮检视器、四阶回合行动罗盘、右栏一屏零滚动、屏幕高度等比矢量缩放 + `100% / 115% / 130%` 全桌与星盘同步字号档位）。
   - **音频总线**：`Howler.js`（默认开启国风仙乐，支持 **7 大场景动态配乐 `650ms` 交叉淡入淡出无缝切歌** 与 **12 项高保真立体声短音效**，主音量/BGM/SFX 三轨独立控制 + 切后台自动静音，缺失外部 `.ogg` 时无缝回退内存合成音）。
 - **桌面打包与 Steam 平台集成**：
@@ -72,13 +72,13 @@ xianxia-dbg/
 │   ├── presentation/                   # 【L5 视听与特效引擎层】（专供美术、舞台与打牌打击感演进）
 │   │   ├── director.ts                 # GameEvent[] 事件序列演出总导演（产出可悬停富文本战报 Token）
 │   │   ├── board/                      # pixi-board.ts（按需休眠 WebGL 舞台 + 道号棋子 + 底座光环）+ canvas2d-fallback.ts
-│   │   ├── vfx/                        # stage-vfx.ts（对象池化粒子/剑虹/雷劫/可开关震屏）+ card-flight.ts（飞牌轨迹与飞剑瞄准线）
+│   │   ├── vfx/                        # stage-vfx.ts（对象池化粒子/剑虹/雷劫/可开关震屏）+ card-flight.ts（飞牌轨迹与斩妖材料流光）
 │   │   └── audio/                      # audio-bus.ts（7场景 650ms 交叉淡入淡出切歌 + 12项SFX + 三轨混音 + 后台静音）
 │   └── ui/                             # 【L6 React 19 商业级界面交互层】（按职责域拆分为高内聚小组件）
 │       ├── main.tsx / App.tsx
 │       ├── state/                      # display-prefs.ts（显示/音频/震屏/跳过AI设置持久化）+ inspect-context.tsx（局部悬停检视总线）
 │       ├── screens/                    # BootSplashScreen.tsx / MainHubScreen.tsx / ModePrepScreen.tsx / TutorialTrialScreen.tsx / CompendiumScreen.tsx / ProfileDaoScreen.tsx / MatchHistoryScreen.tsx / RankedMatchScreen.tsx / LobbyBrowser.tsx / GameTable.tsx
-│       ├── hud/                        # TopSeatsBar.tsx / PhaseSpotlightBanner.tsx / turn-advisor.ts（四阶回合参谋）/ MarketPanel.tsx / HandFanBar.tsx / CultivationDock.tsx / ChronicleLog.tsx / TutorialSpotlightOverlay.tsx
+│       ├── hud/                        # TopSeatsBar.tsx（星盘左右两侧围桌席位 BoardSideSeats）/ PhaseSpotlightBanner.tsx / turn-advisor.ts / MarketPanel.tsx / HandFanBar.tsx / CultivationDock.tsx / ChronicleLog.tsx（300条置顶战报）/ TutorialSpotlightOverlay.tsx
 │       ├── cards/                      # CardView.tsx（5 层 TCG 牌面 + 可穿戴卡背纹样）+ CardInspectOverlay.tsx（2.2× 高清大卡与节点悬浮检视器）
 │       ├── modals/                     # ModalRouter.tsx / EncounterModal.tsx / CleanseDiscardModal.tsx / CombatDuelModal.tsx（含滚骰演出与暂收看桌面） / AuctionModal.tsx / TribulationVictoryModal.tsx / DeckPileModal.tsx / PlayerInspectModal.tsx / SettingsModal.tsx / PauseMenuModal.tsx / RulebookModal.tsx / CreditsModal.tsx
 │       └── styles/                     # xianxia-theme.css（基于屏幕高度等比矢量缩放 + 阶段聚光灯 + GPU 合成层动效）
@@ -106,7 +106,7 @@ electron/  <── 受控窄白名单 IPC ──>  src/ui (L6) + src/presentatio
 ## 关键流程
 
 ### 流程 1：逻辑结算、飞牌轨迹与棋盘特效解耦
-1. 玩家在手牌或仙市悬停/瞄准 → `inspect-context` 局部更新侧边 `2.2×` 高清大卡检视器（不触发整桌重渲染），选目标动作拉出 GPU 合成层金色飞剑瞄准弧线。
+1. 玩家在手牌或仙市悬停 → `inspect-context` 局部更新侧边 `2.2×` 高清大卡检视器（不触发整桌重渲染，无任何跨屏虚线干扰线）。
 2. 点击出牌/买牌/装法宝 → `card-flight` 立即从源 DOM 矩形发射一张残影飞牌飞向舞台/资源球/法宝槽（`0.30s` 纯 `transform3d` 补间，支持连续点击并发飞行不锁死输入），同时 `GameTransport` 将 `GameAction` 送达权威 `RoomController`。
 3. 引擎纯函数 `applyAction` 返回 `{ nextState, events }` → `PresentationDirector` 唤醒休眠中的 `PixiStarBoard` WebGL `Ticker`，从固定容量粒子池取出节点播放剑虹/破境金莲/雷劫震屏与 `Howler` 音效，动画落定后自动重新休眠 `Ticker` 回归 `0% GPU` 待机。
 

@@ -7,7 +7,13 @@
 
 import type { GameAction } from './actions';
 import type { GameEvent } from './events';
-import type { AiProfileId, FullGameState, LineageId, PlayerView } from './types';
+import type {
+  AiDifficulty,
+  AiProfileId,
+  FullGameState,
+  LineageId,
+  PlayerView,
+} from './types';
 
 /** 房间席位公开信息（用于大厅准备室与局内掉线/AI 托管状态指示） */
 export interface RoomSeatInfo {
@@ -33,13 +39,21 @@ export interface PublicLobbySummary {
   isRanked?: boolean;
 }
 
-/** 单机本地/Steam Cloud 存档快照结构 */
+/** 单机/天梯补位本地与 Steam Cloud 存档快照结构（附带可选 matchMeta 防止续玩丢失初始种子、劫数阶与天梯模式标记） */
+export interface SaveSnapshotMatchMeta {
+  mode: 'solo' | 'ranked';
+  seed: number;
+  difficulty: AiDifficulty;
+  tribulationTier: number;
+}
+
 export interface SaveSnapshot {
   schemaVersion: 1;
   savedAt: string;
   humanPlayerId: string;
   stateVersion: number;
   fullState: FullGameState;
+  matchMeta?: SaveSnapshotMatchMeta;
 }
 
 /**
@@ -67,6 +81,12 @@ export interface StateSyncEnvelope {
     playerId: string;
     emoteId: string;
     sentAt: number;
+  };
+  /** 当客机因网络竞态重复发包或提交过期动作被权威房间拒绝时，定向回传非致命提示而不中断连接 */
+  actionRejected?: {
+    playerId: string;
+    reason: string;
+    atMs: number;
   };
 }
 

@@ -19,6 +19,11 @@
 //    - 当身处山门格（O-1/O-4/O-7/O-10）且 `escapeTokens === 0`、道基受损时，赋予 1 步退入宗门补令休整正向防身加分。
 
 import { loadGameDatabase } from '../data/loader';
+import {
+  computeBreakthroughRequirement,
+  computeTribulationTargetScore,
+  getMonsterManaCost,
+} from '../engine';
 import type { GameAction } from '../shared/actions';
 import type {
   AiProfileId,
@@ -262,12 +267,14 @@ export function scoreLegalAction(
       if (card.cardId === 'sig_jian') return 98;
       if (cfg.category === 'treasure') return 95;
       if (card.cardId === 'out_zhanyao') {
-        // 斩妖剑气留到斩妖之后再打可多赚灵石；若当前无妖可斩则直接打出拿法力
-        const canSlayNow = view.outerRow.some((c) => {
+        // 斩妖剑气现已全回合持续生效（先打拿 3 法力再斩妖同样即时领灵石），场上有妖兽可借此凑够法力讨伐时优先打出
+        const canSlayWithBoost = view.outerRow.some((c) => {
           const mCfg = db.cardById[c.cardId];
-          return mCfg.category === 'monster' && player.mana >= mCfg.cost;
+          if (mCfg.category !== 'monster') return false;
+          const mCost = getMonsterManaCost(player, c.cardId, view);
+          return player.mana + 3 >= mCost;
         });
-        return canSlayNow ? 35 : 88;
+        return canSlayWithBoost ? 94 : 88;
       }
       return 90;
     }
@@ -289,26 +296,44 @@ export function scoreLegalAction(
     case 'ACTIVATE_TREASURE': {
       // 主阶段法宝主动激发评估：
       // - 破境仙丹（筑基丹/结金丹）在跨越对应大境界后单吃可白拿 +1 小阶，优先级高于一切常规出牌（120 分）；
-      // - 循环过牌/产源法宝（灵药玉匣、九窍玉佩、灵犀纸鹤、山河社稷图）每回合白赚资源，无副作用必开；
-      // - 一次性弃置爆发法宝（聚灵蒲团 +2 灵力、凌虚飞舟 +3 灵力）仅在“开了就能立刻凑够当回合冲关灵力”时才激发。
+      // - 循环过牌/产源法宝（灵药玉匣、灵犀纸鹤、山河社稷图）每回合白赚资源且高于烧草冲关，保证先领免费灵力再算烧草；
+      // - 一次性放逐/弃置爆发法宝（九窍蕴灵玉、聚灵蒲团 +2 灵力、凌虚飞舟 +3 灵力）仅在手牌已打完且当回合真能助推冲关时才激发，严禁无故空开浪费！
       const eq = player.treasures.find((t) => t.instanceId === action.instanceId);
       if (!eq) return -500;
+      const hasUnplayedHandCard = view.legalActions.some((a) => a.type === 'PLAY_CARD');
       // 已筑基吃筑基丹或已结丹吃结金丹免费升小阶，无脑最高优
       if (eq.cardId === 'auc_zhujidan' || eq.cardId === 'auc_jiedandan') return 120;
-      if (eq.cardId === 'auc_lingyaoxia') return 82;
+      if (eq.cardId === 'auc_lingyaoxia') return 92;
+      if (eq.cardId === 'in_zhihe' || eq.cardId === 'auc_shanhetu') return 91;
       if (eq.cardId === 'out_xukong') {
         return player.escapeTokens === 0 && player.daoBase <= 2 ? 77 : -30;
       }
       if (eq.cardId === 'out_jiuqiao') {
-        return action.mode === 'herb' && getNeededHerbsForNextBottleneck(player) > 0 ? 78 : 74;
+        if (action.mode === 'herb') {
+          return getNeededHerbsForNextBottleneck(player) > 0 ? 78 : -40;
+        }
+        // 冲关减 4 灵力模式：仅在免费手牌已出完、灵草满足门槛且靠这 4 点折扣当回合即可破境（或少烧灵草破境）时才开启
+        if (hasUnplayedHandCard) return -35;
+        const { reqQi, reqHerbs } = computeBreakthroughRequirement(player, undefined, false, view);
+        const spareHerbs = player.herbs - reqHerbs;
+        if (
+          spareHerbs >= 0 &&
+          player.qi < reqQi &&
+          player.qi + 4 + spareHerbs * 3 >= reqQi
+        ) {
+          return 86;
+        }
+        return -45;
       }
-      if (eq.cardId === 'in_zhihe' || eq.cardId === 'auc_shanhetu') return 72;
       if (eq.cardId === 'out_jubaopen') return player.stones < 4 ? 68 : -20;
-      // 聚灵蒲团/凌虚飞舟在差一点灵力即可突破下一阶（特别是大境瓶颈）时主动弃置爆发助推连升
-      const nextRealmQi = db.realms[player.realmIndex].nextCostQi;
-      const burstQi = eq.cardId === 'out_feizhou' ? 3 : 2;
-      if (player.qi < nextRealmQi && player.qi + burstQi >= nextRealmQi) {
-        return 76;
+      // 聚灵蒲团/凌虚飞舟：严格限定仅这两件一次性爆灵法宝在差一点灵力即可突破下一阶时主动弃置助推
+      if (eq.cardId === 'in_putuan' || eq.cardId === 'out_feizhou') {
+        if (hasUnplayedHandCard) return -30;
+        const { reqQi, reqHerbs } = computeBreakthroughRequirement(player, undefined, false, view);
+        const burstQi = eq.cardId === 'out_feizhou' ? 3 : 2;
+        if (player.herbs >= reqHerbs && player.qi < reqQi && player.qi + burstQi >= reqQi) {
+          return 85;
+        }
       }
       return -50;
     }
@@ -325,11 +350,41 @@ export function scoreLegalAction(
     }
 
     case 'BREAKTHROUGH': {
-      // 21 阶连续破境评估：支持同回合厚积薄发连续冲关，同时优先保留跨大境瓶颈刚需灵草，避免在普通小阶无故烧光瓶颈草
+      // 21 阶连续破境评估：
+      // 1. 若当前手牌仍有免费法术/法宝尚未打出，而本条破境方案需要烧毁永久灵草（burnHerbs > 0），
+      //    必须压低分数至出牌（90~98 分）以下，迫使 AI 先打光免费产灵牌再决定是否真需烧草；
+      // 2. 复用引擎同源 computeBreakthroughRequirement 精确核算净耗草量，避免在普通小阶烧光跨大境瓶颈刚需草。
       const curRealm = db.realms[player.realmIndex];
       const isBottleneck = curRealm.isBottleneck;
-      const neededAfter = isBottleneck ? 0 : (player.realmIndex < 15 ? 1 : 2);
-      const herbsLeft = player.herbs - curRealm.nextCostHerbs - action.burnHerbs;
+      const pillInSlot = action.useTreasureInstanceId
+        ? player.treasures.find((t) => t.instanceId === action.useTreasureInstanceId)
+        : undefined;
+      const pillInHand =
+        action.useTreasureInstanceId && !pillInSlot
+          ? hand.find((c) => c.instanceId === action.useTreasureInstanceId)
+          : undefined;
+      const pillCardId = pillInSlot?.cardId ?? pillInHand?.cardId;
+      const { reqHerbs } = computeBreakthroughRequirement(
+        player,
+        pillCardId,
+        Boolean(pillInSlot),
+        view,
+      );
+      const neededAfter = isBottleneck ? 0 : player.realmIndex < 15 ? 1 : 2;
+      const herbsLeft = player.herbs - reqHerbs - action.burnHerbs;
+      const hasFreeQiPlays = view.legalActions.some(
+        (a) =>
+          a.type === 'PLAY_CARD' ||
+          (a.type === 'ACTIVATE_TREASURE' &&
+            player.treasures.some(
+              (t) =>
+                t.instanceId === a.instanceId &&
+                (t.cardId === 'auc_lingyaoxia' || t.cardId === 'in_zhihe'),
+            )),
+      );
+      if (action.burnHerbs > 0 && hasFreeQiPlays) {
+        return 80 - action.burnHerbs * 8;
+      }
       let score = 115 * weights.breakthrough - action.burnHerbs * 7;
       if (action.useTreasureInstanceId) score += 15;
       if (curRealm.triggersTribulation) score += 85;
@@ -477,20 +532,37 @@ export function scoreLegalAction(
         const dieVal = myDice[action.dieIndex ?? 0];
         return dieVal <= 3 && approxGap >= -1 ? 50 - dieVal : 5;
       }
-      // 已经稳赢（领先 >=3 点）时保留一次性/循环法宝不浪费；落后但能靠爆发翻盘时果断交反应！
+      // 已经稳赢（领先 >=3 点）时保留一次性/循环法宝不浪费；落后但能靠爆发翻盘时优先焚弃牌堆废符/回弃牌堆循环法宝，其次再交一次性消耗品！
       if (approxGap >= 0 && approxGap <= 6) {
-        return 40;
+        if (action.reactionType === 'zhen_burn_spell') return 44;
+        if (action.reactionType === 'treasure' && action.instanceId) {
+          const tr = player.treasures.find((t) => t.instanceId === action.instanceId);
+          const lifecycle = tr ? db.cardById[tr.cardId]?.treasure?.lifecycle : undefined;
+          return lifecycle === 'cycle' ? 43 : 37;
+        }
+        return 38;
       }
       return 5;
     }
 
     case 'CHOOSE_DEFEAT_OUTCOME': {
       // 战败三选一止损策略：
-      // 1. 若装有替劫免罚法宝（玄龟甲/东皇残钟）且当前仅剩 1 道基或正在护道渡劫，最高优激发免死（100 分）；
-      // 2. 濒死（daoBase<=1）、处于大境初阶（不可退阶将直接崩毁道基）或护道渡劫期，必交灵石买命逃往空外圈格（90 分）；
-      // 3. 道基充裕且不在大境初阶时，若灵石拮据（<5 石）则主动选受罚跌 1 小阶回宗门休整，保留灵石竞争力。
+      // 1. 严格区分终极至宝《东皇残钟》与常规替劫法宝（如玄龟护心甲）：
+      //    《东皇残钟》可无视点数直接保送终极问鼎天劫，除非当前正处于问鼎护道期（保住护道资格下回合即胜）
+      //    或处于仅剩 1 道基且买不起灵石买命的必死绝境，否则绝不为省 2 灵石或 1 小阶而白白烧掉残钟！
+      // 2. 濒死（daoBase<=1）、处于大境初阶（不可退阶将直接崩毁道基）或问鼎护道期，优先交灵石买命或碎普通玉牌；
+      // 3. 道基充裕且不在大境初阶时，若灵石拮据（<5 灵石）则主动选受罚跌 1 小阶回宗门休整，保留灵石竞争力。
       if (action.outcome === 'prevent_treasure') {
-        return player.daoBase <= 1 || player.tribulationPending ? 100 : 65;
+        const tr = player.treasures.find((t) => t.instanceId === action.treasureInstanceId);
+        if (tr?.cardId === 'auc_donghuang') {
+          if (player.tribulationPending) return 125;
+          const canPayEscape = view.legalActions.some(
+            (a) => a.type === 'CHOOSE_DEFEAT_OUTCOME' && a.outcome === 'pay_escape',
+          );
+          const wouldDieFromHeavyInjury = player.daoBase <= 1 && player.realmIndex % 3 === 0;
+          return wouldDieFromHeavyInjury && !canPayEscape ? 115 : 5;
+        }
+        return player.daoBase <= 1 || player.tribulationPending ? 105 : 65;
       }
       if (action.outcome === 'pay_escape') {
         const isCritical =
@@ -526,27 +598,32 @@ export function scoreLegalAction(
     }
 
     case 'RESOLVE_TRIBULATION': {
-      // 元婴雷劫献祭策略：若装有东皇残钟则直接 200 分最高优保送飞升；
-      // 否则计算当前留场被动加值，按需献祭法宝使总固定加值 >=5（配合 2D6 均值 7 达到期望 12 >= 9，兼顾高成功率与少损法宝）。
+      // 问鼎天劫献祭策略：若装有东皇残钟则直接 200 分最高优保送飞升；
+      // 否则接入引擎动态天劫门槛（标准 9 点 / 九天劫数高阶 10 点），按需仅献祭低天劫加值法宝凑够稳健修正，绝不倒贴献祭自带 >=+2 护体加值的法宝。
       if (action.useDonghuangInstanceId) return 200;
-      let passive = player.lineageLevel;
-      for (const eq of player.treasures) {
-        passive += db.cardById[eq.cardId].treasure?.passiveTribulation ?? 0;
-      }
-      if (player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'A') {
-        passive += 2;
-      }
+      const targetScore = computeTribulationTargetScore(view);
+      const safeModifierGoal = Math.max(4, targetScore - 4);
       const sacIds = action.sacrificeTreasureIds ?? [];
-      // 献祭后期望 2D6(7) + 修正 >= 11（即修正 >= 4）即可拥有 ~83%+ 高渡劫率
       const sacSet = new Set(sacIds);
-      let remainPassive = player.lineageLevel + (player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'A' ? 2 : 0);
+      let remainPassive =
+        player.lineageLevel +
+        (player.lineageId === 'ti' && player.lineageLevel === 3 && player.lineageBranch === 'A'
+          ? 2
+          : 0);
+      let wastedHighPassivePenalty = 0;
       for (const eq of player.treasures) {
+        const passiveTrib = db.cardById[eq.cardId]?.treasure?.passiveTribulation ?? 0;
         if (!sacSet.has(eq.instanceId)) {
-          remainPassive += db.cardById[eq.cardId].treasure?.passiveTribulation ?? 0;
+          remainPassive += passiveTrib;
+        } else if (passiveTrib >= 2) {
+          // 自带 >=+2 渡劫加值的法宝留场即享同等或更高收益，献祭纯属净亏法宝，施加高额负分过滤
+          wastedHighPassivePenalty += 60;
         }
       }
       const totalMod = remainPassive + sacIds.length * 2;
-      return totalMod >= 5 ? 100 - sacIds.length * 5 : totalMod * 15;
+      const base =
+        totalMod >= safeModifierGoal ? 100 - sacIds.length * 6 : totalMod * 15 - sacIds.length * 2;
+      return base - wastedHighPassivePenalty;
     }
 
     case 'RESOLVE_ENCOUNTER_PICK':
@@ -568,9 +645,15 @@ export function scoreLegalAction(
     }
 
     case 'RESOLVE_DISCARD_HAND': {
-      const c = hand.find((item) => item.instanceId === action.instanceIds[0]);
-      if (!c) return 0;
-      return db.cardById[c.cardId].isBasic ? 50 : 10 - db.cardById[c.cardId].cost;
+      // 支持单张或多张（如心魔反噬弃 2 张）组合评分：优先弃置 0 费基础牌，保留高费进阶牌
+      let total = 0;
+      for (const id of action.instanceIds) {
+        const c = hand.find((item) => item.instanceId === id);
+        if (!c) continue;
+        const cfg = db.cardById[c.cardId];
+        total += cfg.isBasic ? 50 : 10 - cfg.cost;
+      }
+      return total;
     }
 
     case 'RESOLVE_BANISH_CARDS': {

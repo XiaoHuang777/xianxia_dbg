@@ -12,6 +12,7 @@ import type { EncounterOutcome, FullGameState, PlayerFullState } from '../../sha
 import type { SeededRng } from '../core/rng';
 import {
   checkLastSurvivorVictory,
+  cleanupEliminatedPlayerArtifacts,
   drawCardsForPlayer,
   promoteFreeSmallRealm,
 } from '../core/state-utils';
@@ -136,6 +137,39 @@ export function applyEncounterOption(
   if (outcome.disablePvpAttackThisTurn) {
     player.turnFlags.disablePvpAttack = true;
   }
+  // 所有大荒奇遇结算完毕后统一放回 state.encounterDeck 队列尾部循环复用，并压入带双骰点数明细的 ENCOUNTER_RESOLVED 视觉事件
+  state.encounterDeck.push(encounterId);
+
+  events.push({
+    type: 'ENCOUNTER_RESOLVED',
+    playerId: player.id,
+    encounterId,
+    choice,
+    rolledDice,
+    succeeded,
+  });
+
+  // 先执行致死判定：若玩家道基归零陨落，绝不向 pendingChoices 压入属于死者的删牌/取牌挂起项（防 LIFO 优先权死锁在死人身上），
+  // 并将死者灵石/灵草掉落原地格、实体妖兽战利品归还外圈弃牌堆。
+  if (player.daoBase <= 0) {
+    player.alive = false;
+    state.pendingChoices = state.pendingChoices.filter((c) => {
+      const ownerId = c.kind === 'LOOT_DEFEATED' ? c.winnerId : c.playerId;
+      return ownerId !== player.id;
+    });
+    const drop = state.groundDrops[player.nodeId] ?? { stones: 0, herbs: 0 };
+    state.groundDrops[player.nodeId] = {
+      stones: drop.stones + player.stones,
+      herbs: drop.herbs + player.herbs,
+    };
+    player.stones = 0;
+    player.herbs = 0;
+    cleanupEliminatedPlayerArtifacts(state, player);
+    events.push({ type: 'PLAYER_ELIMINATED', playerId: player.id, killerId: null });
+    checkLastSurvivorVictory(state, events);
+    return;
+  }
+
   if (outcome.banishMax) {
     pushBanishChoiceIfAvailable(state, player, outcome.banishMax, false, true, true);
   }
@@ -149,33 +183,5 @@ export function applyEncounterOption(
         destination: 'discard',
       });
     }
-  }
-
-  // 所有大荒奇遇结算完毕后统一放回 state.encounterDeck 队列尾部循环复用，并压入带双骰点数明细的 ENCOUNTER_RESOLVED 视觉事件
-  state.encounterDeck.push(encounterId);
-
-  events.push({
-    type: 'ENCOUNTER_RESOLVED',
-    playerId: player.id,
-    encounterId,
-    choice,
-    rolledDice,
-    succeeded,
-  });
-
-  // 奇遇意外陨落遗产掉落规则（规则 7 边界条款）：
-  // 死于天劫或奇遇而非死于其他修士 PVP 击杀时，死者生前持有的全部灵石与灵草写入 state.groundDrops[nodeId]，
-  // 后续任意移动停留或缩地成寸瞬移踏上该格的修士自动全额拾取，随后检查场上是否仅剩最后 1 人达成【唯我独尊】获胜。
-  if (player.daoBase <= 0) {
-    player.alive = false;
-    const drop = state.groundDrops[player.nodeId] ?? { stones: 0, herbs: 0 };
-    state.groundDrops[player.nodeId] = {
-      stones: drop.stones + player.stones,
-      herbs: drop.herbs + player.herbs,
-    };
-    player.stones = 0;
-    player.herbs = 0;
-    events.push({ type: 'PLAYER_ELIMINATED', playerId: player.id, killerId: null });
-    checkLastSurvivorVictory(state, events);
   }
 }

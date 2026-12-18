@@ -59,12 +59,22 @@ export function installWildAndAuctionEffects(): void {
         }
       }
     },
-    out_zhanyao: ({ player }) => {
-      // 斩妖剑气：本回合若已先用其他法力斩杀过妖兽，后打此牌可按已斩妖数额外结灵石
+    out_zhanyao: ({ player, events }) => {
+      // 斩妖剑气（本回合全回合生效）：提供 +3 法力，对本回合已斩杀妖兽立即补发 1 灵石/只，
+      // 并将 zhanyaoBonusActiveCount +1，使同回合后续每次斩妖均即时额外获赠 +1 灵石！
       player.mana += 3;
-      if (player.turnFlags.slainMonsterCount > 0) {
-        player.stones += player.turnFlags.slainMonsterCount;
+      const alreadySlain = player.turnFlags.slainMonsterCount;
+      if (alreadySlain > 0) {
+        player.stones += alreadySlain;
+        events.push({
+          type: 'RESOURCE_CHANGED',
+          playerId: player.id,
+          stonesDelta: alreadySlain,
+          reason: 'zhanyao_retro_bonus',
+        });
       }
+      player.turnFlags.zhanyaoBonusActiveCount =
+        (player.turnFlags.zhanyaoBonusActiveCount ?? 0) + 1;
     },
     out_tuotai: ({ state, player }) => {
       // 脱胎换骨诀：+3 灵力并可跨手牌/弃牌堆一次性放逐至多 2 张任意废牌
@@ -111,9 +121,9 @@ export function installWildAndAuctionEffects(): void {
       }
     },
     auc_dameng: ({ player, events }) => {
-      // 大梦千秋功：不占每回 1 次冲关限额直接升 1 同境小阶，打出后自身永久放逐
-      promoteFreeSmallRealm(player, events);
-      return { banishPlayedCard: true };
+      // 大梦千秋功：立即免费晋升 1 个非瓶颈小阶并永久放逐此牌（若异常在瓶颈阶触发未升阶则保护不放逐）
+      const promoted = promoteFreeSmallRealm(player, events);
+      return { banishPlayedCard: promoted };
     },
   });
 }

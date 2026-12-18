@@ -15,16 +15,32 @@
 import { loadGameDatabase } from '../../data/loader';
 import type { GameAction } from '../../shared/actions';
 import type { GameEvent } from '../../shared/events';
-import type { FullGameState, PlayerFullState } from '../../shared/types';
+import type { ChallengeModifiers, FullGameState, PlayerFullState } from '../../shared/types';
 import { SeededRng } from '../core/rng';
 import { refillCentralRow, replaceCentralRowSlot } from '../core/state-utils';
 
 /**
+ * 计算坊市拍品的最低起拍底价（基础配表价 + 2人局修正+1 + 九天劫数二阶以上词条修正）。
+ * 导出供引擎与前端 AuctionModal 同源渲染，彻底杜绝劫数模式下 UI 显示底价与权威起拍价脱节。
+ */
+export function computeAuctionBasePrice(
+  cardId: string,
+  state?: { playerCount?: number; challengeModifiers?: ChallengeModifiers } | null,
+): number {
+  const db = loadGameDatabase();
+  return (
+    db.cardById[cardId].cost +
+    (state?.playerCount === 2 ? 1 : 0) +
+    (state?.challengeModifiers?.auctionBasePriceBonus ?? 0)
+  );
+}
+
+/**
  * 计算指定玩家若以 bid 价格拍得当前拍品时，扣除坊市东道主与流派优惠后的实付灵石（最低 1）。
- * 数据样例：站在 O-4 坊市格的 Lv2 器修以 bid=4 拍下番天古印（法宝） -> 东道主-1 且器修法宝-1 -> 实付 max(1, 4-2) = 2 灵石。
+ * 数据样例：站在 O-3 坊市格的 Lv2 器修以 bid=4 拍下番天古印（法宝） -> 东道主-1 且器修法宝-1 -> 实付 max(1, 4-2) = 2 灵石。
  */
 export function computeActualAuctionPayment(
-  player: PlayerFullState,
+  player: Pick<PlayerFullState, 'nodeId' | 'lineageId' | 'lineageLevel' | 'lineageBranch'>,
   cardId: string,
   bid: number,
 ): number {
@@ -143,8 +159,8 @@ export function advanceAuctionClockAtTurnEnd(
     replaceCentralRowSlot(state, state.outerDeck, state.outerDiscard, state.outerRow, oldestIdx, rng);
   }
 
-  // 坊市事件 ③：若外圈有存活玩家且拍卖行有牌，启动起拍选牌
-  refillCentralRow(state.auctionDeck, state.auctionDiscard, state.auctionRow, 3, rng);
+  // 坊市事件 ③：若外圈有存活玩家且拍卖行有牌，启动起拍选牌（补牌时同步写入单调递增 enteredSeq）
+  refillCentralRow(state.auctionDeck, state.auctionDiscard, state.auctionRow, 3, rng, state);
   const outerBidders = getClockwiseOuterAlivePlayers(state, state.activePlayerIndex);
   if (outerBidders.length === 0 || state.auctionRow.length === 0) {
     return false;
@@ -170,16 +186,12 @@ export function advanceAuctionClockAtTurnEnd(
  * 为防止 2 人局底价白捡至宝破坏经济节奏，所有坊市拍品起拍底价统一 +1 灵石（例如 2 石筑基灵丹变为 3 石起拍）。
  */
 export function selectAuctionCard(state: FullGameState, instanceId: string): void {
-  const db = loadGameDatabase();
   const auction = state.auction!;
   const idx = state.auctionRow.findIndex((c) => c.instanceId === instanceId);
   if (idx < 0) throw new Error('所选拍卖牌不在展示槽中');
 
   const [picked] = state.auctionRow.splice(idx, 1);
-  const baseCost =
-    db.cardById[picked.cardId].cost +
-    (state.playerCount === 2 ? 1 : 0) +
-    (state.challengeModifiers?.auctionBasePriceBonus ?? 0);
+  const baseCost = computeAuctionBasePrice(picked.cardId, state);
 
   auction.selectedCard = picked;
   auction.minNextBid = baseCost;
@@ -237,16 +249,34 @@ export function applyAuctionBid(
     auction.minNextBid = bid + 1;
   }
 
-  // 情形 A：所有人都放弃且无人出价 -> 流拍（原拍品退回展示槽后，淘汰最旧 1 张拍品并补新）
+  // 情形 A：所有人都放弃且无人出价 -> 流拍（原拍品放回展示槽后，按 enteredSeq 最小值精准淘汰驻场最旧 1 张拍品并原位补新）
   if (auction.activeBidderIds.length === 0 && auction.highestBidderId === null) {
-    // 流拍回收细节：先把刚挑出来的 card 放回展示槽头部保持原先后次序，再 shift 淘汰最左侧驻留最久的老拍品，
-    // 防止高费冷门至宝长期无人问津卡死坊市 3 格展示位。
-    state.auctionRow.unshift(card);
-    if (state.auctionRow.length > 0) {
-      const oldest = state.auctionRow.shift()!;
-      state.auctionDiscard.push(oldest);
+    if (card.enteredSeq === undefined) {
+      card.enteredSeq = state.nextRowSeq++;
     }
-    refillCentralRow(state.auctionDeck, state.auctionDiscard, state.auctionRow, 3, rng);
+    state.auctionRow.push(card);
+    if (state.auctionRow.length > 0) {
+      let oldestIdx = 0;
+      let oldestSeq = state.auctionRow[0].enteredSeq ?? 0;
+      for (let i = 1; i < state.auctionRow.length; i++) {
+        const seq = state.auctionRow[i].enteredSeq ?? 0;
+        if (seq < oldestSeq) {
+          oldestSeq = seq;
+          oldestIdx = i;
+        }
+      }
+      const oldest = state.auctionRow[oldestIdx];
+      state.auctionDiscard.push(oldest);
+      replaceCentralRowSlot(
+        state,
+        state.auctionDeck,
+        state.auctionDiscard,
+        state.auctionRow,
+        oldestIdx,
+        rng,
+      );
+    }
+    refillCentralRow(state.auctionDeck, state.auctionDiscard, state.auctionRow, 3, rng, state);
     state.auction = null;
     events.push({
       type: 'AUCTION_CONCLUDED',
@@ -268,7 +298,7 @@ export function applyAuctionBid(
     winner.stones -= paid;
     // 规则 8 核心奖励：拍得稀有牌直接置于个人抽牌堆顶，下回合必抽到手！
     winner.deck.unshift(card);
-    refillCentralRow(state.auctionDeck, state.auctionDiscard, state.auctionRow, 3, rng);
+    refillCentralRow(state.auctionDeck, state.auctionDiscard, state.auctionRow, 3, rng, state);
     state.auction = null;
     events.push({
       type: 'AUCTION_CONCLUDED',

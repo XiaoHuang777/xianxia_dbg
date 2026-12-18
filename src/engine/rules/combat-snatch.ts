@@ -27,7 +27,22 @@
 // 4. 【破财逃脱中断元婴护道铁律】：
 //    - 处于 `tribulationPending === true` 的结丹后期护道修士，只要因【宗门遁令突围】、【战败破财消灾（pay_escape）】、【宗门护身玉牌逃脱（in_yupai）】
 //      或【重伤跌境退回宗门（heavy_injury）】发生位移或跌境，其 `tribulationPending` 立即置为 `false` 并退还 `+1` 株保底灵草！
-//    - 全游戏唯独万宝镇教至宝【东皇残钟（auc_donghuang）】的原地无损免罚分支不产生位移、不中断元婴护道！
+//    - 全游戏唯独万宝镇教至宝【东皇残钟（auc_donghuang）】的原地无损免罚分支不产生位移、不中断问鼎护道！
+// 5. v0.3.7 边界安全加固契约：
+//    - 外圈满员防碰撞兜底：当外圈极其罕见地无空安全格可供宗门遁令挪移时，突围成功后保留原格免战而不写入 `undefined` 坐标；
+//    - 战败退宗门（heavy_injury）回满遁令且重置 `innerStayTurns = 0`，保证被击退回宗门的修士重新享有完整的 3 回合安全闭关休整窗口；
+//    - 同源主动挑战算费导出（`getAttackManaCost`）：统一聚合基础 3 法力、剑修首战 `-1 法力`、剑修诛仙剑狂固定 `2 法力` 与阵符修周天阵皇守方 `+2 法力`，供引擎、AI 与 UI 共享。
+// 6. 决斗三级平局仲裁链与夺宝风险对称性（resolveCombatConclusion）：
+//    - 第一级比双方最终 `total` 总战力：点数高者直接获胜；
+//    - 第二级（总战力相同时）比双方当前 `realmIndex`（0..20 二十一阶刻度）：小阶境界更高者凭借深厚修为压制获胜；
+//    - 第三级（总战力与小阶境界均相同时）：一律裁定**防守方稳守获胜**（常规遭遇战守方毫发无伤，杀人夺宝战原买家稳保新牌而抢夺者白白轮空下回合）；
+//    - 这一“平局归守方”铁律从数学期望上抑制了低战力散修无脑赌骰子强抢他人重宝的混乱体验。
+// 7. 道首悬赏追赶经济（Leader Bounty）计算公式：
+//    - 每当决斗胜者的 `realmIndex` 严格低于败者时，系统从天道公共堆额外奖励胜者 `Math.min(3, loser.realmIndex - winner.realmIndex)` 枚悬赏灵石；
+//    - 数据样例：练气后期（阶 2）剑修以弱胜强击败结丹前期（阶 6）领跑者 -> 阶差 `4` -> 封顶获颁 `+3` 枚悬赏灵石，驱动落后方联手阻击领跑道首！
+// 8. 魔修血海魔尊（Lv3-A）嗜血晋升边界：
+//    - 当血海魔尊作为决斗胜者迫使败者选择 `heavy_injury`（重伤扣道基跌境）时，仅在魔尊自身尚未抵达当前大境后期瓶颈（`realmIndex % 3 < 2`）时当场免费晋升 1 小阶，
+//      严守“跨大境必须走正式灵草冲关”的底层数值防线。
 // 5. 【道首悬赏】（天道落后追赶机制）：
 //    - 在 `concludePvpCombat` 中，当低境界修士战胜小阶高于自己的领先者（`loser.realmIndex > winner.realmIndex`）时，
 //      胜者额外获颁天道悬赏 `+Math.min(3, loser.realmIndex - winner.realmIndex)` 枚公共堆灵石，鼓励中游联合阻击领跑道首！
@@ -41,19 +56,23 @@ import { getOuterDistance, getUnoccupiedOuterNodeIds } from './map-logic';
 import { SeededRng } from '../core/rng';
 import {
   checkLastSurvivorVictory,
+  cleanupEliminatedPlayerArtifacts,
   enforceTreasureCap,
   getPlayerLineageTier,
   promoteFreeSmallRealm,
 } from '../core/state-utils';
 
 /**
- * 计算玩家购买中央牌列非妖兽卡的实际灵力费用。
+ * 计算玩家购买中央牌列非妖兽卡的实际灵力费用（兼容权威完整状态与前端 PlayerView 席位投影）。
  * 双重减费叠加规则：
  * - 阵符修《奇门天机策》Lv2+：每回合首次从中央牌列购牌灵力 -1；
  * - 器修《百炼天工典》Lv2+：购买任何法宝卡（category === 'treasure'）灵力 -1；
  * - 无论叠加多少减免，单次购卡最低实付保底为 1 点灵力（不存在 0 费白嫖中央牌列）。
  */
-export function getBuyCardQiCost(player: PlayerFullState, cardId: string): number {
+export function getBuyCardQiCost(
+  player: Pick<PlayerFullState, 'lineageId' | 'lineageLevel' | 'turnFlags'>,
+  cardId: string,
+): number {
   const db = loadGameDatabase();
   const cfg = db.cardById[cardId];
   let cost = cfg.cost;
@@ -83,8 +102,8 @@ export function getBuyCardQiCost(player: PlayerFullState, cardId: string): numbe
  * 4. 若守方为周天阵皇（阵符修 Lv3-A），护体大阵迫使任何主动进攻者额外多付 +2 法力（即 4~5 法力）。
  */
 export function getActivePvpManaCost(
-  attacker: PlayerFullState,
-  defender: PlayerFullState,
+  attacker: Pick<PlayerFullState, 'lineageId' | 'lineageLevel' | 'lineageBranch' | 'turnFlags'>,
+  defender: Pick<PlayerFullState, 'lineageId' | 'lineageLevel' | 'lineageBranch'>,
 ): number {
   let cost = 3;
   if (
@@ -257,6 +276,12 @@ export function resolveEscapeTokenDecision(
   if (defender.tribulationPending) {
     defender.tribulationPending = false;
     defender.herbs += 1;
+    events.push({
+      type: 'RESOURCE_CHANGED',
+      playerId: defender.id,
+      herbsDelta: 1,
+      reason: 'tribulation_interrupted_refund',
+    });
   }
 
   events.push({
@@ -555,8 +580,11 @@ export function applyCombatReaction(
   if (action.reactionType === 'treasure') {
     const idx = player.treasures.findIndex((t) => t.instanceId === action.instanceId);
     if (idx < 0) throw new Error('反应法宝不存在');
+    const tCfg = db.cardById[player.treasures[idx].cardId].treasure;
+    if (!tCfg || tCfg.activeTiming !== 'combat') {
+      throw new Error('该法宝不支持在决斗反应窗口激发');
+    }
     const [eq] = player.treasures.splice(idx, 1);
-    const tCfg = db.cardById[eq.cardId].treasure!;
 
     // 保留该战斗法宝入战时的面板常驻加成，并叠加主动爆发值（多宝天君同时补偿因离场少计的 +1）
     const duobaoComp =
@@ -580,9 +608,15 @@ export function applyCombatReaction(
       }
     }
 
-    // 生命周期分流：追魂神雷与诛仙剑阵图（lifecycle='once'）激发后直接送入全局放逐堆，其余循环飞剑/古印归入个人弃牌堆
+    // 生命周期分流：追魂神雷与诛仙剑阵图（lifecycle='once'）激发后直接送入全局放逐堆并广播焚毁事件，其余循环飞剑/古印归入个人弃牌堆
     if (tCfg.lifecycle === 'once') {
       state.banishedCards.push({ instanceId: eq.instanceId, cardId: eq.cardId });
+      events.push({
+        type: 'CARDS_BANISHED',
+        playerId: player.id,
+        cardIds: [eq.cardId],
+        reason: 'combat_once_treasure',
+      });
     } else {
       player.discard.push({ instanceId: eq.instanceId, cardId: eq.cardId });
     }
@@ -601,6 +635,15 @@ export function applyCombatReaction(
   // 为什么选 max(before, fresh) 而非直接覆盖：规则 4 明确约定“重投 1 颗骰取较高值”，从机制上消除重投越投越低的正反馈挫败感；
   // 数据样例：原骰面 [2, 5]，指定重投 dieIndex=0，若新掷出 6 -> 更新为 [6, 5] (+4 战力)；若新掷出 1 -> 维持 [2, 5] (+0 战力)。
   if (action.reactionType === 'jian_reroll') {
+    const alreadyRerolled = isAttacker ? combat.attackerRerolled : combat.defenderRerolled;
+    if (
+      alreadyRerolled ||
+      player.lineageId !== 'jian' ||
+      player.lineageLevel !== 3 ||
+      player.lineageBranch !== 'A'
+    ) {
+      throw new Error('不满足诛仙剑狂重投骰子条件');
+    }
     const dieIdx = action.dieIndex ?? 0;
     const fresh = rng.rollD6();
     const targetDice = isAttacker ? combat.attackerDice : combat.defenderDice;
@@ -621,10 +664,27 @@ export function applyCombatReaction(
   // 反应动作 3：神符天师（阵符修 Lv3-B）将个人弃牌堆中的废旧法术牌转化为实战杀伤力
   // 构筑协同效应：前期用来过渡的 0 费吐纳诀/御气术进入弃牌堆后，在决斗中既能烧掉永久精简卡组厚度，又能白拿 +2 决斗战力！
   if (action.reactionType === 'zhen_burn_spell') {
+    const talismanUsed = isAttacker ? combat.attackerTalismanUsed : combat.defenderTalismanUsed;
+    if (
+      talismanUsed ||
+      player.lineageId !== 'zhen' ||
+      player.lineageLevel !== 3 ||
+      player.lineageBranch !== 'B'
+    ) {
+      throw new Error('不满足神符天师焚符条件');
+    }
     const idx = player.discard.findIndex((c) => c.instanceId === action.instanceId);
-    if (idx < 0) throw new Error('未找到要焚毁的弃牌堆法术');
+    if (idx < 0 || db.cardById[player.discard[idx].cardId]?.category !== 'spell') {
+      throw new Error('未找到要焚毁的弃牌堆法术');
+    }
     const [burned] = player.discard.splice(idx, 1);
     state.banishedCards.push(burned);
+    events.push({
+      type: 'CARDS_BANISHED',
+      playerId: player.id,
+      cardIds: [burned.cardId],
+      reason: 'zhen_burn_spell',
+    });
     if (isAttacker) {
       combat.attackerTalismanUsed = true;
       combat.attackerReactionBonus += 2;
@@ -643,14 +703,24 @@ export function applyCombatReaction(
   }
 
   // 反应动作 4：破界巨灵（器修 Lv3-B）在战中引爆任意在场循环法宝（不限战斗类，聚灵蒲团/神行纸鹤亦可引爆）
-  // 循环法宝仅退入个人弃牌堆而非放逐，下轮抽到还能重新装回场上，赋予多法宝器修极强的攻防威慑上限。
+  // 关键数值守恒：若被引爆的恰好是带常驻攻防面板的循环战斗法宝（如番天古印常驻+3），将其移出法宝槽会导致 computeCombatPowerBreakdown 少算常驻值，
+  // 因此必须与上方普通法宝激发一致，先将离场损失的 preservedPassive 补入 ReactionBonus，再叠加巨灵固定的 +4 引爆战力！
   if (action.reactionType === 'qi_Detonate') {
+    if (player.lineageId !== 'qi' || player.lineageLevel !== 3 || player.lineageBranch !== 'B') {
+      throw new Error('不满足破界巨灵引爆循环法宝条件');
+    }
     const idx = player.treasures.findIndex((t) => t.instanceId === action.instanceId);
-    if (idx < 0) throw new Error('未找到破界巨灵要引爆的循环法宝');
+    if (idx < 0 || db.cardById[player.treasures[idx].cardId]?.treasure?.lifecycle !== 'cycle') {
+      throw new Error('未找到破界巨灵要引爆的循环法宝');
+    }
     const [eq] = player.treasures.splice(idx, 1);
+    const tCfg = db.cardById[eq.cardId].treasure;
+    const preservedPassive =
+      (tCfg?.passiveCombat ?? 0) + (!isAttacker ? (tCfg?.passiveDefense ?? 0) : 0);
+    const totalDelta = preservedPassive + 4;
     player.discard.push({ instanceId: eq.instanceId, cardId: eq.cardId });
-    if (isAttacker) combat.attackerReactionBonus += 4;
-    else combat.defenderReactionBonus += 4;
+    if (isAttacker) combat.attackerReactionBonus += totalDelta;
+    else combat.defenderReactionBonus += totalDelta;
     events.push({
       type: 'COMBAT_REACTION_USED',
       playerId: player.id,
@@ -815,7 +885,30 @@ export function getLegalDefeatChoiceActions(
   const emptyOuter = getUnoccupiedOuterNodeIds(state);
   const actions: GameAction[] = [];
 
-  // 1. 免罚法宝：宗门护身玉牌（逃往外圈空格）或东皇残钟（无损留原地）
+  // 1. 破财消灾：灵石足够时支付买命钱，移至任意外圈无人空格（置于首位防止超时默认动作误烧珍贵免死至宝）
+  const escapeCost = computeEscapeStoneCost(loser, winner);
+  if (loser.stones >= escapeCost) {
+    for (const nodeId of emptyOuter) {
+      actions.push({
+        type: 'CHOOSE_DEFEAT_OUTCOME',
+        playerId: loser.id,
+        outcome: 'pay_escape',
+        targetOuterNodeId: nodeId,
+      });
+    }
+  }
+
+  // 2. 重伤损道：退回内圈宗门（I-1..I-4 任选落脚）
+  for (const innerId of ['I-1', 'I-2', 'I-3', 'I-4']) {
+    actions.push({
+      type: 'CHOOSE_DEFEAT_OUTCOME',
+      playerId: loser.id,
+      outcome: 'heavy_injury',
+      targetInnerNodeId: innerId,
+    });
+  }
+
+  // 3. 免罚法宝：宗门护身玉牌（逃往外圈空格）或东皇残钟（无损留原地）
   for (const eq of loser.treasures) {
     if (eq.cardId === 'auc_donghuang') {
       actions.push({
@@ -835,29 +928,6 @@ export function getLegalDefeatChoiceActions(
         });
       }
     }
-  }
-
-  // 2. 破财消灾：灵石足够时支付买命钱，移至任意外圈无人空格
-  const escapeCost = computeEscapeStoneCost(loser, winner);
-  if (loser.stones >= escapeCost) {
-    for (const nodeId of emptyOuter) {
-      actions.push({
-        type: 'CHOOSE_DEFEAT_OUTCOME',
-        playerId: loser.id,
-        outcome: 'pay_escape',
-        targetOuterNodeId: nodeId,
-      });
-    }
-  }
-
-  // 3. 重伤损道：退回内圈宗门（I-1..I-4 任选落脚）
-  for (const innerId of ['I-1', 'I-2', 'I-3', 'I-4']) {
-    actions.push({
-      type: 'CHOOSE_DEFEAT_OUTCOME',
-      playerId: loser.id,
-      outcome: 'heavy_injury',
-      targetInnerNodeId: innerId,
-    });
   }
 
   return actions;
@@ -881,15 +951,36 @@ export function applyDefeatChoice(
 
   if (action.outcome === 'prevent_treasure') {
     const idx = loser.treasures.findIndex((t) => t.instanceId === action.treasureInstanceId);
-    if (idx < 0) throw new Error('免罚法宝不存在');
+    if (
+      idx < 0 ||
+      (loser.treasures[idx].cardId !== 'auc_donghuang' && loser.treasures[idx].cardId !== 'in_yupai')
+    ) {
+      throw new Error('免罚法宝不存在或不具备免罚属性');
+    }
     const [eq] = loser.treasures.splice(idx, 1);
     state.banishedCards.push({ instanceId: eq.instanceId, cardId: eq.cardId });
-    if (eq.cardId === 'in_yupai' && action.targetOuterNodeId) {
+    events.push({
+      type: 'CARDS_BANISHED',
+      playerId: loser.id,
+      cardIds: [eq.cardId],
+      reason: 'defeat_prevent_treasure',
+    });
+    if (eq.cardId === 'in_yupai') {
+      const emptyOuter = getUnoccupiedOuterNodeIds(state);
+      if (!action.targetOuterNodeId || !emptyOuter.includes(action.targetOuterNodeId)) {
+        throw new Error('护身玉牌逃脱目标必须为外圈无人空格');
+      }
       loser.nodeId = action.targetOuterNodeId;
-      // 护身玉牌传送逃离原地（非东皇残钟原地镇守）：若正处于元婴护道期，离阵逃跑同样中断护道并退还 1 株灵草
+      // 护身玉牌传送逃离原地（非东皇残钟原地镇守）：若正处于问鼎护道期，离阵逃跑同样中断护道并退还 1 株灵草
       if (loser.tribulationPending) {
         loser.tribulationPending = false;
         loser.herbs += 1;
+        events.push({
+          type: 'RESOURCE_CHANGED',
+          playerId: loser.id,
+          herbsDelta: 1,
+          reason: 'tribulation_interrupted_refund',
+        });
       }
     }
     events.push({
@@ -905,16 +996,26 @@ export function applyDefeatChoice(
 
   if (action.outcome === 'pay_escape') {
     const cost = computeEscapeStoneCost(loser, winner);
-    if (loser.stones < cost || !action.targetOuterNodeId) {
-      throw new Error('买命灵石不足或未指定外圈逃脱空格');
+    const emptyOuter = getUnoccupiedOuterNodeIds(state);
+    if (
+      loser.stones < cost ||
+      !action.targetOuterNodeId ||
+      !emptyOuter.includes(action.targetOuterNodeId)
+    ) {
+      throw new Error('买命灵石不足或未指定合法外圈逃脱空格');
     }
     loser.stones -= cost;
     winner.stones += cost;
     loser.nodeId = action.targetOuterNodeId;
-    // v0.3.0 核心修正：破财逃脱移往外圈空格同样导致离开渡劫阵眼，立即中断元婴护道并退还 1 株保底灵草！
     if (loser.tribulationPending) {
       loser.tribulationPending = false;
       loser.herbs += 1;
+      events.push({
+        type: 'RESOURCE_CHANGED',
+        playerId: loser.id,
+        herbsDelta: 1,
+        reason: 'tribulation_interrupted_refund',
+      });
     }
     events.push({
       type: 'PLAYER_DEFEAT_ESCAPED',
@@ -933,16 +1034,42 @@ export function applyDefeatChoice(
   // 立即调用 enforceTreasureCap 将超出新槽位上限的法宝自动卸入弃牌堆或放逐堆。
   if (loser.realmIndex === 0) {
     loser.daoBase -= 2;
+    events.push({
+      type: 'RESOURCE_CHANGED',
+      playerId: loser.id,
+      daoBaseDelta: -2,
+      reason: 'heavy_injury',
+    });
   } else {
+    const prevRealm = loser.realmIndex;
     loser.daoBase -= 1;
     loser.realmIndex -= 1;
+    events.push({
+      type: 'RESOURCE_CHANGED',
+      playerId: loser.id,
+      daoBaseDelta: -1,
+      reason: 'heavy_injury',
+    });
+    events.push({
+      type: 'REALM_CHANGED',
+      playerId: loser.id,
+      fromRealm: prevRealm,
+      toRealm: loser.realmIndex,
+      tribulationStarted: false,
+    });
     enforceTreasureCap(state, loser, events);
   }
 
-  // 若败者正处于元婴引劫护道期，因跌境并退回内圈导致渡劫中断，退还 1 株灵草
+  // 若败者正处于问鼎引劫护道期，因跌境并退回内圈导致渡劫中断，退还 1 株灵草
   if (loser.tribulationPending) {
     loser.tribulationPending = false;
     loser.herbs += 1;
+    events.push({
+      type: 'RESOURCE_CHANGED',
+      playerId: loser.id,
+      herbsDelta: 1,
+      reason: 'tribulation_interrupted_refund',
+    });
   }
 
   // 血海魔尊（魔修 Lv3-A）：打跌对手道基或境界时，自己免费升 1 同境小阶
@@ -953,15 +1080,14 @@ export function applyDefeatChoice(
   state.combat = null;
 
   // 道基彻底崩毁（loser.daoBase <= 0）淘汰结算（规则 7）：
-  // 与死于天劫/奇遇（遗产掉在地图原地格）不同，在 PVP 决斗中被其他修士亲手击杀时，
-  // 败者生前积攒的全部灵石与灵草当场由胜者全额缴获（winner.stones += loser.stones），随后立即核查是否达成【唯我独尊】吃鸡胜利！
+  // 败者生前积攒的全部灵石与灵草当场由胜者全额缴获，同时将其面前实体妖兽战利品归还至外圈中央弃牌堆并清理毒标！
   if (loser.daoBase <= 0) {
     loser.alive = false;
-    // 被玩家击杀淘汰：胜者全额缴获其全部灵石与灵草
     winner.stones += loser.stones;
     winner.herbs += loser.herbs;
     loser.stones = 0;
     loser.herbs = 0;
+    cleanupEliminatedPlayerArtifacts(state, loser);
     events.push({ type: 'PLAYER_ELIMINATED', playerId: loser.id, killerId: winner.id });
     if (checkLastSurvivorVictory(state, events)) {
       return;

@@ -36,6 +36,7 @@ export function createEmptyTurnFlags(): PlayerFullState['turnFlags'] {
     breakthroughUsed: false,
     activeAttackUsed: false,
     slainMonsterCount: 0,
+    zhanyaoBonusActiveCount: 0,
     hasSlainOrAttacked: false,
     jianDiscountUsed: false,
     zhenFirstBuyUsed: false,
@@ -176,8 +177,45 @@ export function getPlayerLineageTier(
 }
 
 /**
+ * 判断指定法宝卡在从手牌装备入常驻槽时是否默认进入【暗藏纳戒】（revealed = false）保密态。
+ * 判定契约：仅纯攻防战斗法宝（treasure.kind === 'combat' 且无回合初显式灵力/法力产出）默认暗藏；
+ * 资源类法宝及每回合初显式产法力的《赤霄灵剑》《诛仙古剑阵》入槽即明置公开。
+ */
+export function isTreasureConcealedOnEquip(cardId: string): boolean {
+  const db = loadGameDatabase();
+  const t = db.cardById[cardId]?.treasure;
+  if (!t) return false;
+  return t.kind === 'combat' && (t.passiveQi ?? 0) === 0 && (t.passiveMana ?? 0) === 0;
+}
+
+/**
+ * 清理已淘汰出局玩家（PVP 击杀 / 天劫陨落 / 奇遇陨落）遗留的跨实体引用与实体妖兽牌：
+ * 1. 将死者面前所有带真实 sourceInstanceId 的实体妖兽战利品归还至中央 state.outerDiscard 循环池，防止全牌池稀缺材料怪随死人永久蒸发；
+ * 2. 清除场上仍存活修士身上指向该死者的毒蛊标记（poisonedBy）。
+ */
+export function cleanupEliminatedPlayerArtifacts(
+  state: FullGameState,
+  deadPlayer: PlayerFullState,
+): void {
+  for (const tr of deadPlayer.trophies) {
+    if (tr.sourceInstanceId !== null) {
+      state.outerDiscard.push({
+        instanceId: tr.sourceInstanceId,
+        cardId: tr.cardId,
+      });
+    }
+  }
+  deadPlayer.trophies = [];
+  for (const p of state.players) {
+    if (p.poisonedBy === deadPlayer.id) {
+      p.poisonedBy = null;
+    }
+  }
+}
+
+/**
  * 计算玩家当前常驻法宝槽上限（规则 2）。
- * 公式样例：练气期(2) / 筑基期(3) / 结丹期(4) + 器修《百炼天工典》Lv1 起常驻被动(+1) -> 最高可达 5 槽。
+ * 公式样例：练气(2) / 筑基结丹(3) / 元婴化神(4) / 婴变问鼎(5) + 器修《百炼天工典》常驻被动(+1) -> 最高可达 6 槽。
  */
 export function getPlayerTreasureCap(player: PlayerFullState): number {
   const db = loadGameDatabase();
@@ -449,6 +487,7 @@ export function checkLastSurvivorVictory(state: FullGameState, events: GameEvent
     state.victoryReason = 'last_survivor';
     state.pendingChoices = [];
     state.snatchWindow = null;
+    state.tokenEscapeWindow = null;
     state.combat = null;
     state.auction = null;
     state.tribulation = null;

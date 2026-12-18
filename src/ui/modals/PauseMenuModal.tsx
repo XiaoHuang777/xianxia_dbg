@@ -18,13 +18,19 @@
 //      才在面板底部原地展开赤红警示框，明确说明当前存档保护状态或联机弃席后果；
 //    - 点击外层半透明遮罩或按下键盘 `[ESC]` 键等价于点击首行金色主按钮【▶ 继续论道 (ESC)】，实现零阻力秒回牌局；
 //    - 从本暂停菜单点击【⚙️ 系统设置】或【📖 查阅《仙门律典》】时，父组件自动收起暂停框并平滑切入对应全局模态框，杜绝多层遮罩叠黑。
-// 5. 六项菜单动作可见性与安全矩阵一览：
-//    - 【▶ 继续论道 (ESC)】       : 全模式可见，置顶鎏金主按钮，一击恢复牌桌操作；
-//    - 【⚙️ 系统设置】            : 全模式可见，局内随时调整全屏/窗口、100%~130% 字号、三轨音量、震屏与 AI 加速；
-//    - 【📖 查阅《仙门律典》(?)】 : 全模式可见，零中断翻阅六卷权威规则与快捷键表；
-//    - 【🔄 同配置重新开局】      : 仅单机秘境与试炼关卡（`canRestartSolo === true`）可见，联机与天梯模式物理隐藏防误操作；
-//    - 【🏛️ 保存并返回太虚主殿】  : 单机模式直接利用已自动落盘的双轨快照秒退回主殿；联机模式自动切为需二次确认的“退出房间”；
-//    - 【🚪 退出游戏至桌面】      : 全模式带二次确认保护，确认后调用 `requestQuitApplication()` 安全关闭桌面宿主进程。
+// 5. 六项菜单动作可见性与四字等宽对齐规范（v0.3.7 极简视觉升级）：
+//    - 遵循用户极简对齐要求，所有中文菜单项统一收敛为工整四字短语，并采用左侧固定 `22u` 图标槽 + 右侧等宽文字排版（消除长短参差不齐感）：
+//      • 【▶ 继续游戏】(`Resume`)  : 全模式可见，置顶鎏金主按钮，一击恢复牌桌操作；
+//      • 【⚙️ 系统设置】(`Settings`): 全模式可见，局内随时调整窗口/全屏、100%~130% 字号、三轨音量、震屏、中英双语与 AI 加速；
+//      • 【📖 游戏规则】(`Rulebook`): 全模式可见，零中断翻阅《仙门律典》六卷权威规则与快捷键表；
+//      • 【🔄 重新开局】(`Restart`) : 仅单机秘境与试炼关卡（`canRestartSolo === true`）可见，联机与天梯模式物理隐藏防误操作；
+//      • 【🏛️ 返回主殿】(`Main Hub`): 单机模式利用已自动落盘的双轨快照秒退回主殿；联机模式自动切为需二次确认的“退出房间”；
+//      • 【🚪 退出游戏】(`Quit`)    : 全模式带二次确认保护，确认后调用 `requestQuitApplication()` 安全关闭桌面宿主进程。
+// 6. 顶层全局模态 ESC 优先级协同：
+//    - 当玩家从本菜单点开【系统设置】或【游戏规则】后，`App.tsx` 捕获阶段优先拦截 `Escape` 关闭顶层设置/规则窗，不会误把底层牌桌暂停状态反向弹开。
+// 7. 视觉宽度与无模糊渲染保障：
+//    - 菜单主体宽度锁定 `min(calc(400 * var(--u)), 90vw)` 紧凑居中，遮罩层严格禁用高开销 `backdrop-filter: blur()`，4K 分辨率下呼出与收起均为零掉帧瞬时响应；
+//    - 每次切换 `confirmAction` 二次确认态时原位展开内联提示框，不弹嵌套浏览器 `window.confirm` 原生阻塞窗，保持全屏仙侠视觉统一。
 
 import React, { useState } from 'react';
 import type { LocaleCode } from '../../shared/types';
@@ -103,53 +109,94 @@ export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
           )}
         </div>
 
-        {/* 暂停控制主动作栈：按继续论道、系统设置、仙门律典、单机重开、保存回主殿、退回桌面高频优先级自上而下排布 */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-          <button className="xx-btn xx-btn-gold" style={{ padding: '10px 16px' }} onClick={onResume}>
-            ▶ {isZh ? '继续论道 (ESC)' : 'Resume Match (ESC)'}
-          </button>
-
-          <button className="xx-btn" style={{ padding: '10px 16px' }} onClick={onOpenSettings}>
-            ⚙️ {isZh ? '系统设置（画面 / 音量 / 热键）' : 'System Settings'}
-          </button>
-
-          <button className="xx-btn" style={{ padding: '10px 16px' }} onClick={onOpenRulebook}>
-            📖 {isZh ? '查阅《仙门律典》图文规则 (?)' : 'Illustrated Rulebook (?)'}
-          </button>
-
-          {/* 单机与试炼专属重开按钮：联机/天梯对局中 `canRestartSolo === false` 自动隐藏，防止多人同步局误触 */}
-          {canRestartSolo && onRestartSolo && (
-            <button
-              className="xx-btn"
-              style={{ padding: '10px 16px' }}
-              onClick={() => setConfirmAction('restart')}
-            >
-              🔄 {isZh ? '同配置重新开局' : 'Restart Solo Match'}
-            </button>
-          )}
-
-          <button
-            className="xx-btn"
-            style={{ padding: '10px 16px' }}
-            onClick={() => (isOnlineMatch ? setConfirmAction('exit') : onExitToHub())}
-          >
-            🏛️{' '}
-            {isOnlineMatch
-              ? isZh
-                ? '退出房间返回太虚主殿'
-                : 'Leave Room to Main Hub'
-              : isZh
-                ? '保存进度并返回太虚主殿'
-                : 'Save & Return to Main Hub'}
-          </button>
-
-          <button
-            className="xx-btn xx-btn-danger"
-            style={{ padding: '10px 16px' }}
-            onClick={() => setConfirmAction('quit')}
-          >
-            🚪 {isZh ? '退出游戏至桌面' : 'Quit to Desktop'}
-          </button>
+        {/* 暂停控制主动作栈：统一精简为工整对齐的 4 字短词（固定图标列宽 + 等宽文字居中列，视觉首尾严丝合缝对齐） */}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 9,
+          }}
+        >
+          {(
+            [
+              {
+                key: 'resume',
+                icon: '▶',
+                zh: '继续游戏',
+                en: 'Resume',
+                cls: 'xx-btn xx-btn-gold',
+                show: true,
+                onClick: onResume,
+              },
+              {
+                key: 'settings',
+                icon: '⚙️',
+                zh: '系统设置',
+                en: 'Settings',
+                cls: 'xx-btn',
+                show: true,
+                onClick: onOpenSettings,
+              },
+              {
+                key: 'rulebook',
+                icon: '📖',
+                zh: '游戏规则',
+                en: 'Rulebook',
+                cls: 'xx-btn',
+                show: true,
+                onClick: onOpenRulebook,
+              },
+              {
+                key: 'restart',
+                icon: '🔄',
+                zh: '重新开局',
+                en: 'Restart',
+                cls: 'xx-btn',
+                show: Boolean(canRestartSolo && onRestartSolo),
+                onClick: () => setConfirmAction('restart'),
+              },
+              {
+                key: 'hub',
+                icon: '🏛️',
+                zh: '返回主殿',
+                en: 'Main Hub',
+                cls: 'xx-btn',
+                show: true,
+                onClick: () => (isOnlineMatch ? setConfirmAction('exit') : onExitToHub()),
+              },
+              {
+                key: 'quit',
+                icon: '🚪',
+                zh: '退出游戏',
+                en: 'Quit',
+                cls: 'xx-btn xx-btn-danger',
+                show: true,
+                onClick: () => setConfirmAction('quit'),
+              },
+            ] as const
+          )
+            .filter((item) => item.show)
+            .map((item) => (
+              <button
+                key={item.key}
+                className={item.cls}
+                style={{
+                  width: 'calc(248 * var(--u))',
+                  padding: '10px 18px',
+                  display: 'grid',
+                  gridTemplateColumns: 'calc(28 * var(--u)) 1fr calc(28 * var(--u))',
+                  alignItems: 'center',
+                }}
+                onClick={item.onClick}
+              >
+                <span style={{ textAlign: 'center' }}>{item.icon}</span>
+                <span style={{ textAlign: 'center', letterSpacing: isZh ? '2px' : '0.5px', fontWeight: 700 }}>
+                  {isZh ? item.zh : item.en}
+                </span>
+                <span />
+              </button>
+            ))}
         </div>
 
         {/* 关键不可逆动作二次确认区 */}

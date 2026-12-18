@@ -18,6 +18,7 @@ import type {
   PlayerProjectedState,
   PlayerView,
 } from '../../shared/types';
+import { isTreasureConcealedOnEquip } from './state-utils';
 
 /**
  * 将权威完整状态裁剪为特定观察者（viewerId）的专属安全视图。
@@ -151,15 +152,29 @@ export function buildProjectedPlayerView(
 }
 
 /**
- * 按接收者裁剪事件流：剥离其他玩家抽牌事件中的暗牌 cardIds。
- * 安全原因：若不过滤事件流，客机虽无法从 PlayerView 看到他人手牌，却能通过监听每回合初的 CARDS_DRAWN 事件重建他人完整手牌。
+ * 按接收者裁剪事件流：
+ * 1. 剥离其他玩家抽牌事件（CARDS_DRAWN）中的暗牌 cardIds；
+ * 2. 对其他玩家装备入槽的暗藏纳戒战斗法宝（CARD_PLAYED），同步掩码 cardId 为 'hidden_treasure' 且抹去含卡名前缀的原始 instanceId，
+ *    彻底杜绝旁观客机从战报事件或网络包实例 ID 反推对手纳戒底牌。
  */
 export function projectEventsForViewer(events: GameEvent[], viewerId: string): GameEvent[] {
-  // 为什么对非抽牌事件仍执行 structuredClone：
-  // 单机模式下权威端与前端共享同一 JS 堆，深拷贝事件对象可阻断前端动画层意外修改事件属性反污染回放日志。
+  // 对非脱敏事件仍执行 structuredClone，阻断单机模式下前端动画层意外修改事件属性污染回放日志
   return events.map((ev) => {
     if (ev.type === 'CARDS_DRAWN' && ev.playerId !== viewerId) {
       return { ...ev, cardIds: [] };
+    }
+    if (
+      ev.type === 'CARD_PLAYED' &&
+      ev.equippedAsTreasure &&
+      ev.playerId !== viewerId &&
+      (ev.concealed || isTreasureConcealedOnEquip(ev.cardId))
+    ) {
+      return {
+        ...ev,
+        cardId: 'hidden_treasure',
+        instanceId: 'concealed_played',
+        concealed: true,
+      };
     }
     return structuredClone(ev);
   });

@@ -78,7 +78,7 @@ export const ModalRouter: React.FC<ModalRouterProps> = ({
   let modalTitle = '';
 
   if (view.phase === 'TRIBULATION_DECISION') {
-    modalTitle = isEn ? 'Nascent Soul Tribulation' : '九天元婴雷劫决断';
+    modalTitle = isEn ? 'Final Peak Tribulation' : '终极问鼎天劫决断';
     activeModal = (
       <TribulationVictoryModal
         view={view}
@@ -114,33 +114,36 @@ export const ModalRouter: React.FC<ModalRouterProps> = ({
 
   if (!activeModal) return null;
 
-  // 折叠态：仅在屏幕顶部居中悬挂醒目鎏金召回条，完全放开底层星盘、仙市与顶栏对手席位点击检视！
+  // 折叠态：仅在屏幕顶部居中悬挂醒目鎏金召回条，完全放开底层星盘、仙市与两侧道友席位点击检视，同时以 display:none 保持子弹窗草稿勾选态不丢失！
   if (collapsed) {
     return (
-      <div
-        style={{
-          position: 'fixed',
-          top: 'calc(66 * var(--u))',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 92,
-          background: 'rgba(16, 62, 76, 0.96)',
-          border: '2px solid #facc15',
-          borderRadius: 999,
-          padding: '8px 18px',
-          boxShadow: '0 10px 28px rgba(0,0,0,0.85), 0 0 18px rgba(250,204,21,0.35)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-        }}
-      >
-        <span style={{ color: '#fef08a', fontWeight: 700 }}>
-          📜 {isEn ? `Paused: ${modalTitle}` : `已暂收【${modalTitle}】· 可自由点击顶栏席位查看法宝/弃牌`}
-        </span>
-        <button className="xx-btn xx-btn-gold" onClick={() => setCollapsed(false)}>
-          👁️ {isEn ? 'Expand Decision' : '展开卷轴继续决断'}
-        </button>
-      </div>
+      <>
+        <div
+          style={{
+            position: 'fixed',
+            top: 'calc(66 * var(--u))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 92,
+            background: 'rgba(16, 62, 76, 0.96)',
+            border: '2px solid #facc15',
+            borderRadius: 999,
+            padding: '8px 18px',
+            boxShadow: '0 10px 28px rgba(0,0,0,0.85), 0 0 18px rgba(250,204,21,0.35)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+          }}
+        >
+          <span style={{ color: '#fef08a', fontWeight: 700 }}>
+            📜 {isEn ? `Paused: ${modalTitle}` : `已暂收【${modalTitle}】· 可自由点击星盘两侧名牌查看法宝/弃牌`}
+          </span>
+          <button className="xx-btn xx-btn-gold" onClick={() => setCollapsed(false)}>
+            👁️ {isEn ? 'Expand Decision' : '展开卷轴继续决断'}
+          </button>
+        </div>
+        <div style={{ display: 'none' }}>{activeModal}</div>
+      </>
     );
   }
 

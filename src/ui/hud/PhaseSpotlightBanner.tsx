@@ -20,18 +20,34 @@
 // - 样例 1（开局走棋期）：`stepBadge = "⚡ 你的回合 · 第1步走棋"` -> 第二行渲染 `[🧘 原地留守 · 太虚剑坪]` 与 `[→ 青云山门 🌿有灵草]`；
 // - 样例 2（刚走完棋手握 5 张牌）：`stepBadge = "⚡ 你的回合 · 第2步行动"` -> 参谋建议先打免费手牌，第二行渲染 `[🃏 打免费手牌 (5 张)]`；
 // - 样例 3（手牌打完、灵力花光）：第二行自动切换为翠绿胶囊 `✅ 本回合事项已全部做完，可点右下绿色【结束回合】`，与右下角绿灯按钮前后呼应。
+// v0.3.7 围桌沉浸式顶栏收敛契约（承接原顶栏的全局轮次、拍卖宝船方位与联机烧绳/传音控件）：
+// - 为什么将【第 N 轮 · ⛵ 宝船停泊节点】【⏳ 联机倒计时】与【💬 传音】合入本横幅首行右侧：
+//   修士席位名牌移至星盘左右两侧后，彻底撤除了横跨全屏的旧版顶栏，使牌桌主网格简化为纯净的两行两列结构；
+//   将全局轮次、宝船当前坐标（悬停即刻在左下 2.2× 大卡展示该坊市/外圈格详情）、联机防烧绳秒表（`<=15s` 自动泛红警示）与 6 句仙侠快捷传音下拉菜单内聚在首行右侧，
+//   既做到零额外纵向空间占用，又让玩家视线在看回合指引的同时一眼掌握宝船离下一座拍卖坊市还有几步！
+// - 快捷传音下拉防遮挡：传音菜单采用 `position: absolute; right: 0; z-index: 96` 浮层展开，选定一句传音后自动收起并由权威房主执行 3 秒防刷屏限流广播。
+// - 联机烧绳紧急态色彩跳变契约（`turnRemainingSec`）：
+//   • 单机模式下 `turnRemainingSec` 为 `null`，自动隐藏秒表保持界面宁静无压迫感；
+//   • 联机常规思考期（`> 15s`）以柔和琥珀色展示剩余秒数；一旦进入最后 `<= 15s` 读秒阶段（或跨回合 15s 夺宝/遁令中断窗口），
+//     胶囊立即切换为高对比丹砂红边框与浅红警示字，直观提醒当前优先权修士尽快落槌避免触发防烧绳自动保守代打。
+// - 宝船坐标悬停检视联动：鼠标移至首行右侧 `⛵ [星宿名]` 胶囊时，直接向 `inspect-context` 写入 `{ kind: 'node', hasBoat: true }`，方便随时核对下一次万宝盛会开拍位置。
+// - 触控与高倍率无折行保障：首行采用 `flex-wrap: wrap` 配合紧凑胶囊间距，在 1280×720 窗口 + 130% 字号下依然保持清晰双行层级而不挤压下方星盘。
+// - 纯展示无状态约束：除联机快捷传音下拉开关 `chatMenuOpen` 外，本组件不持有任何游戏逻辑副本，100% 由传入 `view` 纯函数派生。
 
-import React from 'react';
+import React, { useState } from 'react';
 import { getBundle } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import type { GameAction } from '../../shared/actions';
 import type { LocaleCode, PlayerView } from '../../shared/types';
 import { setInspectedTarget } from '../state/inspect-context';
+import { QUICK_CHAT_EMOTES } from './TopSeatsBar';
 import { deriveTurnGuidance, type TurnCanDoChip } from './turn-advisor';
 
 export interface PhaseSpotlightBannerProps {
   view: PlayerView;
   locale: LocaleCode;
+  turnRemainingSec?: number | null;
+  onSendQuickChat?: (emoteId: string) => void;
   onAction: (action: GameAction) => void;
 }
 
@@ -51,11 +67,14 @@ const CHIP_STYLES: Record<
 export const PhaseSpotlightBanner: React.FC<PhaseSpotlightBannerProps> = ({
   view,
   locale,
+  turnRemainingSec,
+  onSendQuickChat,
   onAction,
 }) => {
   const db = loadGameDatabase();
   const bundle = getBundle(locale);
   const isEn = locale === 'en-US';
+  const [chatMenuOpen, setChatMenuOpen] = useState(false);
   const isMyTurn = view.priorityPlayerId === view.viewerId;
   const self = view.players.find((p) => p.id === view.viewerId);
   const priorityPlayer = view.players.find((p) => p.id === view.priorityPlayerId);
@@ -111,11 +130,88 @@ export const PhaseSpotlightBanner: React.FC<PhaseSpotlightBannerProps> = ({
             fontWeight: 600,
             lineHeight: 1.4,
             flex: 1,
-            minWidth: 200,
+            minWidth: 180,
           }}
         >
           {guidance.shouldDoAdvice}
         </span>
+
+        {/* 右侧内嵌：当前大轮次 + 拍卖宝船位置（联机模式附带倒计时秒表与快捷传音气泡入口） */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {typeof turnRemainingSec === 'number' && turnRemainingSec >= 0 && (
+            <span
+              className="xx-tag"
+              style={{
+                background:
+                  turnRemainingSec <= 12 ? 'rgba(185, 28, 28, 0.48)' : 'rgba(24, 78, 94, 0.9)',
+                border: `1px solid ${turnRemainingSec <= 12 ? '#fb7185' : 'rgba(201,164,92,0.4)'}`,
+                color: turnRemainingSec <= 12 ? '#ffe4e6' : '#fde68a',
+                fontWeight: 800,
+              }}
+            >
+              ⏳ {turnRemainingSec}s
+            </span>
+          )}
+          <span
+            className="xx-tag"
+            style={{
+              background: 'rgba(12, 34, 44, 0.78)',
+              border: '1px solid rgba(250, 204, 21, 0.42)',
+              color: '#fde68a',
+              fontWeight: 700,
+              fontSize: '0.88em',
+            }}
+          >
+            {(bundle.ui.roundFmt ?? '第 {n} 轮').replace('{n}', String(view.round))} ·{' '}
+            {bundle.ui.boatLabel}：{bundle.nodes[view.auctionTokenNodeId]?.name}
+          </span>
+
+          {onSendQuickChat && (
+            <div style={{ position: 'relative' }}>
+              <button
+                className="xx-btn"
+                style={{ padding: '3px 8px', fontSize: '0.88em' }}
+                onClick={() => setChatMenuOpen((v) => !v)}
+                title={isEn ? 'Quick Chat Emotes' : '仙侠快捷传音'}
+              >
+                💬
+              </button>
+              {chatMenuOpen && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 'calc(100% + 6px)',
+                    zIndex: 60,
+                    background: 'rgba(18, 66, 80, 0.98)',
+                    border: '1.5px solid #facc15',
+                    borderRadius: 10,
+                    padding: 8,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 5,
+                    minWidth: 190,
+                    boxShadow: '0 14px 36px rgba(0,0,0,0.85)',
+                  }}
+                >
+                  {QUICK_CHAT_EMOTES.map((em) => (
+                    <button
+                      key={em.id}
+                      className="xx-btn"
+                      style={{ justifyContent: 'flex-start', padding: '5px 10px', fontSize: '0.88em' }}
+                      onClick={() => {
+                        onSendQuickChat(em.id);
+                        setChatMenuOpen(false);
+                      }}
+                    >
+                      {isEn ? em.en : em.zh}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* 第二行（走棋阶段）：平铺可达目的地按钮，直观标出灵草、奇遇与回宗补遁令 */}

@@ -15,7 +15,7 @@
 
 - **对应目录**：`src/engine/`（细分为 `core/`、`rules/`、`effects/` 三级子目录及 `tutorial-controller.ts`）
 - **职责**：
-  - `index.ts`：引擎唯一对外门面（支持可选 `challengeModifiers` 驱动九天劫数进阶词条，并在 `TURN_ACTION` 完整枚举无留牌与携带 `keepCardInstanceId` 的 `END_TURN` 供权威门禁校验）。
+  - `index.ts`：引擎唯一对外门面（支持可选 `challengeModifiers` 驱动九天劫数进阶词条，导出同源算费函数 `getBuyCardQiCost / getMonsterManaCost / getAttackManaCost / computeBreakthroughRequirement / computeAuctionBasePrice / computeActualAuctionPayment / computeTribulationTargetScore`，并在 `TURN_ACTION` 完整枚举无留牌与携带 `keepCardInstanceId` 的 `END_TURN` 供权威门禁校验）。
   - `tutorial-controller.ts`：基于 `data/core/tutorials.json` 编排序章 **7 步强锁步全盘聚光 + 目标放大闪烁实操局《初入仙门》** 与 4 关残局《问道试炼》。
   - `core/`：确定性 `SeededRng`、20 倍极速扁平深拷贝 `fastCloneFullState`、**原位槽位补牌**与法宝槽容量原语、LIFO 二次选择挂起栈、`projectPlayerView`（对他人暗手牌及**未亮明的暗藏纳戒战斗法宝 `concealed`** 严格脱敏裁剪）与存档序列化。
   - `rules/`：双环独立宗门（双向单步进出、入宗补满 1 枚宗门遁令、至多 3 回合原地闭关）与外圈每大轮动态刷 4 奇遇 + 3 灵草、**七大境二十一阶厚积薄发连续突破**（主动烧草抵 3 灵力 + 前人余韵追赶减费 + 破财/遁令均中断护道）、外圈斩妖双分支公开转职、宗门遁令突围 + 道首悬赏与双骰决斗、万宝楼船 **`3 - 5 - 4` 不规则坊市周期**。
@@ -30,7 +30,7 @@
 ## L4：联机权威房间、房主迁移与多通道传输模块
 
 - **对应目录**：`src/net/`、`scripts/dev-ws-relay.ts`
-- **职责**：`RoomController` 唯一持有权威状态、白名单核验动作、管理 30 秒断线宽限期、**联机 75s/15s 烧绳超时自动安全放行**与 **6 句国风快捷互动气泡（3s 冷却）**；支持公开房间、**4 位口令私密好友房**与论道天梯 20 秒双保险匹配。
+- **职责**：`RoomController` 唯一持有权威状态、白名单核验动作（越权或竞态过期动作回推 `actionRejected` 自愈快照）、开启联机真随机熵混入防种子剧透、仅向顺位继承人（中继模式由服务端托管剥离）下发迁移检查点、管理 30 秒断线宽限期（跨房主迁移延续倒计时）、**联机 75s/15s 烧绳超时自动安全放行**与 **6 句国风快捷互动气泡（3s 冷却）**；支持公开房间、**4 位口令私密好友房**与论道天梯 20 秒双保险匹配。
 
 ## L5：按需休眠星图舞台、对象池特效与飞牌视听引擎模块
 
@@ -45,8 +45,8 @@
 
 - **对应目录**：`src/ui/`（细分为 `state/`、`screens/`、`hud/`、`cards/`、`modals/`、`styles/`）
 - **职责**：
-  - `screens/` & `styles/`：统一采用**宋韵深墨青玉乌木茶案（`table_bg.webp`）+ 山间木阁水墨云海（`hub_bg.webp`）**高级感桌面背景与五态国风硬件光标；`BootSplashScreen` → `MainHubScreen`（太虚主殿）→ `ModePrepScreen` → `TutorialTrialScreen` / `CompendiumScreen`（三大标准分类 `📜功法 / 🔮法宝 / 👹妖兽` 筛选与 16 奇遇插画全览）/ `ProfileDaoScreen` / `MatchHistoryScreen` / `RankedMatchScreen` / `LobbyBrowser` → `GameTable`（集成切回合横幅 + `your_turn.ogg` 玉磬音、**2.6s 夺宝/对决高潮战果揭晓金榜**与实战首遇锦囊）。
-  - `hud/` & `modals/`：`turn-advisor.ts` + `PhaseSpotlightBanner` 构成**四阶回合行动罗盘**（联动 `HandFanBar` 古风「留」字玉印与无事可做自动变翠绿的结束回合按钮）；右栏 `MarketPanel`（`88u` 微缩牌面，全态势悬停微抬与差额摇头反馈）+ `CultivationDock`（21 阶连续突破、单行法宝槽与单行内联升级材料进度的职业功法条）实现 **100% 一屏零滚动**；`CombatDuelModal` 提供夺宝前双方保底战力对比、对决台赌注重宝展示及全弹窗共用的**【暂收卷轴】**。
+  - `screens/` & `styles/`：统一采用**宋韵深墨青玉乌木茶案（`table_bg.webp`）+ 山间木阁水墨云海（`hub_bg.webp`）**高级感桌面背景与五态国风硬件光标；`BootSplashScreen` → `MainHubScreen`（太虚主殿）→ `ModePrepScreen` → `TutorialTrialScreen` / `CompendiumScreen`（三大标准分类 `📜功法 / 🔮法宝 / 👹妖兽` 筛选与 16 奇遇插画全览）/ `ProfileDaoScreen` / `MatchHistoryScreen` / `RankedMatchScreen` / `LobbyBrowser` → `GameTable`（星盘左右双侧围桌席位 `BoardSideSeats`、右上唯一 `☰ 菜单` 与四字对齐暂停菜单、**6.0s 夺宝/对决/遁令高潮战果揭晓金榜**与实战首遇锦囊）。
+  - `hud/` & `modals/`：`turn-advisor.ts` + `PhaseSpotlightBanner` 构成**四阶回合行动罗盘**（内嵌轮次、拍卖宝船方位与联机烧绳/传音，联动 `HandFanBar` 古风「留」字玉印与无事可做自动变翠绿的结束回合按钮）；右栏 `MarketPanel`（单行 `仙市商店` 标题、`88u` 微缩牌面，全态势悬停微抬与同源折后费用回显）+ `CultivationDock`（21 阶连续突破、单行法宝槽与单行内联升级材料进度的职业功法条）+ `ChronicleLog`（300 条自动置顶天机战报）实现 **100% 一屏零滚动**；`TribulationVictoryModal` 提供交互式法宝献祭勾选台，`CombatDuelModal` 提供夺宝前双方保底战力对比、对决台赌注重宝展示及全弹窗共用的**【暂收卷轴】**（折叠期间保留多选草稿态）。
 
 ## 桌面宿主与自动化测试模块
 

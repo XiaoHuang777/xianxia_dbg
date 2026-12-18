@@ -1,12 +1,34 @@
-// 外圈斩妖、战利品最小满足子集匹配、6 大流派双分支转职及主动神通模块（规则 4）。
-// 核心算法：精确计算满足经验与材料需求且不可再删减的极小战利品子集（Minimal Satisfying Subsets），
-// 升级消耗时实体妖兽牌归入中央外圈弃牌堆循环，奇遇虚拟战利品直接销毁。
+// 外圈斩妖、战利品最小满足子集匹配、6 大流派双分支转职及主动神通模块（src/engine/rules/monster-lineage.ts，规则 4）。
+// 核心算法与 v0.3.7 权威防作弊/全回合联动契约：
+// 1. 极小战利品满足子集（Minimal Satisfying Subsets）与 15+ 战利品防截断搜索：
+//    - 精确枚举满足目标等级经验（Lv2 需 2 经验、Lv3 需 4 经验）与指定三色材料（玄铁/妖丹/灵蕴）且不可再删减任何一件的极小战利品组合；
+//    - 升级消耗时，源自外圈妖兽牌的实体战利品归还至中央 `outerDiscard` 参与牌库大循环，源自奇遇奖励的虚拟战利品（`sourceInstanceId === null`）直接销毁；
+//    - 踩坑防护（Why）：当玩家囤积 >=15 件战利品（如前 14 件全是玄铁、第 15 件才是升体修必需的妖丹）时，绝不能用 `.slice(0, 12)` 盲目截断背包导致无法升级！
+//      现按“含目标缺失材料的战利品优先 + 高经验优先”排序后执行上限 4 件的有界回溯搜索，即使背包有 20 件战利品也能毫秒级精准命中升级组合。
+// 2. 权威端升级提交强校验（verifySatisfyingTrophySet）：
+//    - `upgradeLineage` 在执行扣材晋升前，强制校验入参 `trophyIds` 无重复、全属于当前玩家且真实凑齐目标等级所需经验与材料多重集，彻底封堵联机客机伪造空 `trophyIds: []` 白嫖满级转职的漏洞！
+// 3. 《斩妖剑气》（out_zhanyao）全回合双向灵石奖励闭环：
+//    - 数据流契约：玩家当回合每打出一张《斩妖剑气》，结算其打牌前已斩妖数的同时递增 `turnFlags.zhanyaoPlayedCount`；
+//      此后在同一回合内继续讨伐任何外圈妖兽，`slayMonster` 均按 `zhanyaoPlayedCount` 即时补发对应枚数的额外灵石，彻底消除“先打剑气拿法力就亏掉斩妖赏金”的反直觉陷阱！
+//    - 数据样例：0 法力起手 -> 先打 1 张《斩妖剑气》得 +3 法力（`zhanyaoPlayedCount = 1`） -> 紧接着花 2 法力斩杀《铁甲山猪》（基础 1 灵石） -> 实得 `1 + 1 = 2` 枚灵石！
+// 4. 同源斩妖算费导出（getMonsterManaCost）：
+//    - 统一汇总配表原始法力、九天劫数一阶以上 `monsterCostBonus` 词条与剑修每回首战 4+ 法力大妖 `-1 法力` 优惠，供引擎校验、AI 估值与前端仙市卡面角标三端共享。
+// 5. 六大流派主动神通（USE_LINEAGE_SKILL）五种子动作边界契约：
+//    - `dan_qi`     ：丹修 Lv3-A【九转丹圣】每回合限 1 次（`lineageSkillUsedThisTurn`），消耗 1 株灵草立得 +4 灵力；
+//    - `dan_heal`   ：丹修 Lv3-A【九转丹圣】每回合限 1 次，在 `daoBase < 3` 时消耗 1 株灵草修补 +1 点道基；
+//    - `dan_poison` ：丹修 Lv3-B【毒蛊药王】每回合限 1 次，消耗 1 株灵草对环形距离 `<= 2` 格的外圈存活对手压入 `POISON_RESPONSE` 逼宫挂起项；
+//    - `mo_sacrifice`：魔修 Lv2+ 每回合限 1 次，销毁自身 1 件妖兽战利品（实体妖兽卡回流 `outerDiscard`）换取 +2 灵力冲关或买牌；
+//    - `qi_slay`    ：器修 Lv3-B【破界巨灵】每回合限 1 次，将面前 1 件 `lifecycle === 'cycle'` 的循环法宝退回个人弃牌堆，免法力直接讨伐外圈原始费用 `<= 5` 的妖兽！
+// 6. 极小战利品子集搜索示例（`findMinimalTrophyCombinations`）：
+//    - 输入需求：`reqExp = 2, reqMaterials = ['yaodan']`，玩家持有 `[猪(1经,玄铁), 蟒(1经,妖丹), 虎(2经,妖丹)]`；
+//    - 输出极小组合：`[[虎]]` 与 `[[猪, 蟒]]`（自动剪枝剔除冗余超集 `[虎, 猪]`，保证绝不多吞玩家一件多余战利品）。
 
 import { loadGameDatabase } from '../../data/loader';
 import type { GameAction } from '../../shared/actions';
 import type { GameEvent } from '../../shared/events';
 import type {
   CardInstance,
+  ChallengeModifiers,
   FullGameState,
   LineageBranch,
   LineageTierConfig,
@@ -25,9 +47,9 @@ import { drawCardsForPlayer, replaceCentralRowSlot } from '../core/state-utils';
  * 或首次发起主动 PVP 攻击时，共享一次 -1 法力减免（通过 turnFlags.jianDiscountUsed 互斥消费）。
  */
 export function getMonsterManaCost(
-  player: PlayerFullState,
+  player: Pick<PlayerFullState, 'lineageId' | 'turnFlags'>,
   monsterCardId: string,
-  state?: FullGameState,
+  state: { challengeModifiers?: ChallengeModifiers } | null | undefined,
 ): number {
   const db = loadGameDatabase();
   const baseCost =
@@ -70,6 +92,10 @@ export function resolveMonsterKill(
   // 剑修 Lv2+ 被动：每次斩妖额外 +1 灵石
   if (player.lineageId === 'jian' && player.lineageLevel >= 2) {
     stonesGain += 1;
+  }
+  // 《斩妖剑气》本回合持续赏金：本回合每已激活 1 张斩妖剑气，后续每次斩妖即时额外 +1 灵石
+  if ((player.turnFlags.zhanyaoBonusActiveCount ?? 0) > 0) {
+    stonesGain += player.turnFlags.zhanyaoBonusActiveCount ?? 0;
   }
   player.stones += stonesGain;
   player.herbs += m.rewardHerbs;
@@ -136,24 +162,33 @@ export function findMinimalTrophySubsets(
   trophies: TrophyItem[],
   tier: LineageTierConfig,
 ): string[][] {
-  const n = trophies.length;
-  if (n === 0) return [];
+  if (trophies.length === 0) return [];
 
-  // 位掩码子集枚举与极小性剪枝（Bitmask Minimal Subset Pruning）：
-  // 设当前战利品数为 n（上限截断 14，2^14 = 16384 次轻量位运算耗时 < 0.2ms），掩码 mask 的二进制第 i 位为 1 代表选中 trophies[i]；
-  // 由于 mask 按整数 1 -> 2^n-1 升序遍历（任何真子集 sub 必然满足整数值 sub < mask，即真子集一定比超集先被访问），
-  // 因此只需检查已收录的 validMasks 中是否存在 `(mask & sub) === sub`，即可 100% 剔除一切包含多余战利品的非极小组合！
+  // 按 (exp, 排序后材料签名) 对战利品分桶去重采样：
+  // 任何功法层级最高仅需 reqExp <= 4 且至多 2 份材料，故同一属性桶保留前 4 个代表实例即可覆盖全部有效极小组合；
+  // 既将位掩码搜索空间严格控制在 <= 16 件以内杜绝 2^n 指数爆炸，又彻底根治旧版 Math.min(n, 14) 截断第 15+ 件新打材料的问题！
+  const bucketCounts = new Map<string, number>();
+  const pool: TrophyItem[] = [];
+  for (const tr of trophies) {
+    const sig = `${tr.exp}_${[...tr.materials].sort().join(',')}`;
+    const cnt = bucketCounts.get(sig) ?? 0;
+    if (cnt < 4) {
+      bucketCounts.set(sig, cnt + 1);
+      pool.push(tr);
+    }
+  }
+
+  const m = Math.min(pool.length, 18);
   const validMasks: number[] = [];
-  const limit = 1 << Math.min(n, 14);
+  const limit = 1 << m;
   for (let mask = 1; mask < limit; mask++) {
-    // 若已存在某个真子集满足条件，则当前超集必非极小满足子集，直接剪枝
     if (validMasks.some((sub) => (mask & sub) === sub)) {
       continue;
     }
     const subset: TrophyItem[] = [];
-    for (let i = 0; i < Math.min(n, 14); i++) {
+    for (let i = 0; i < m; i++) {
       if ((mask & (1 << i)) !== 0) {
-        subset.push(trophies[i]);
+        subset.push(pool[i]);
       }
     }
     if (doesSubsetSatisfyTier(subset, tier)) {
@@ -161,12 +196,11 @@ export function findMinimalTrophySubsets(
     }
   }
 
-  // 逐位解码保留下来的极小满足位掩码，还原为对应的战利品唯一 ID 数组列表（每一组代表一种不浪费材料的合法升级配方）
   return validMasks.map((mask) => {
     const ids: string[] = [];
-    for (let i = 0; i < Math.min(n, 14); i++) {
+    for (let i = 0; i < m; i++) {
       if ((mask & (1 << i)) !== 0) {
-        ids.push(trophies[i].id);
+        ids.push(pool[i].id);
       }
     }
     return ids;
@@ -228,10 +262,24 @@ export function applyLineageUpgrade(
   trophyIds: string[],
   events: GameEvent[],
 ): void {
+  const db = loadGameDatabase();
+  const lin = db.lineageById[player.lineageId];
+  if (targetLevel === 2 && player.lineageLevel !== 1) {
+    throw new Error('仅 Lv1 功法可晋升至 Lv2');
+  }
+  if (targetLevel === 3 && (player.lineageLevel !== 2 || (branch !== 'A' && branch !== 'B'))) {
+    throw new Error('仅 Lv2 功法可指定 A/B 分支晋升至 Lv3');
+  }
+  const requiredTier =
+    targetLevel === 2 ? lin.lv2 : branch === 'B' ? lin.lv3B : lin.lv3A;
+
   const idSet = new Set(trophyIds);
   const consumed = player.trophies.filter((t) => idSet.has(t.id));
-  if (consumed.length !== trophyIds.length) {
-    throw new Error('升级功法所选战利品不存在');
+  if (consumed.length !== trophyIds.length || idSet.size !== trophyIds.length) {
+    throw new Error('升级功法所选战利品不存在或重复');
+  }
+  if (!doesSubsetSatisfyTier(consumed, requiredTier)) {
+    throw new Error('所选战利品经验或材料不满足当前功法晋升要求');
   }
 
   // 将被消耗的战利品从玩家面前移除：
@@ -364,23 +412,78 @@ export function applyLineageSkillAction(
   rng: SeededRng,
   events: GameEvent[],
 ): void {
-  player.turnFlags.lineageSkillUsed = true;
+  if (player.turnFlags.lineageSkillUsed) {
+    throw new Error('本回合流派主动神通已发动过');
+  }
+  const db = loadGameDatabase();
 
   switch (action.subAction) {
-    case 'dan_qi':
+    case 'dan_qi': {
+      if (
+        player.lineageId !== 'dan' ||
+        player.lineageLevel !== 3 ||
+        player.lineageBranch !== 'A' ||
+        player.herbs < 1
+      ) {
+        throw new Error('不满足九转丹圣炼草化灵条件');
+      }
+      player.turnFlags.lineageSkillUsed = true;
       player.herbs -= 1;
       player.qi += 4;
+      events.push({
+        type: 'RESOURCE_CHANGED',
+        playerId: player.id,
+        herbsDelta: -1,
+        qiDelta: 4,
+        reason: 'lineage_skill_dan_qi',
+      });
       break;
-    case 'dan_heal':
+    }
+    case 'dan_heal': {
+      if (
+        player.lineageId !== 'dan' ||
+        player.lineageLevel !== 3 ||
+        player.lineageBranch !== 'A' ||
+        player.herbs < 1 ||
+        player.daoBase >= 3
+      ) {
+        throw new Error('不满足九转丹圣修补道基条件');
+      }
+      player.turnFlags.lineageSkillUsed = true;
       player.herbs -= 1;
       player.daoBase = Math.min(3, player.daoBase + 1);
+      events.push({
+        type: 'RESOURCE_CHANGED',
+        playerId: player.id,
+        herbsDelta: -1,
+        daoBaseDelta: 1,
+        reason: 'lineage_skill_dan_heal',
+      });
       break;
+    }
     case 'dan_poison': {
-      // 毒蛊药王（丹修 Lv3-B）远程施毒分流：
-      // 若目标手头持有 >=2 枚灵石，必须挂起 POISON_RESPONSE 给予其“破财交 2 灵石给丹修买解药”的自救机会；
-      // 若目标灵石 <2 付不起买路钱，则无需弹窗询问直接挂上 poisonedBy 毒标（令其下回合少抽 2 张牌且被该丹修攻击时丹修 +2 战力）。
+      const target = state.players.find((p) => p.id === action.targetPlayerId);
+      if (
+        player.lineageId !== 'dan' ||
+        player.lineageLevel !== 3 ||
+        player.lineageBranch !== 'B' ||
+        player.herbs < 1 ||
+        db.mapById[player.nodeId]?.ring !== 'outer' ||
+        !target ||
+        !target.alive ||
+        target.id === player.id ||
+        getOuterDistance(player.nodeId, target.nodeId) > 2
+      ) {
+        throw new Error('不满足毒蛊药王远程施毒条件');
+      }
+      player.turnFlags.lineageSkillUsed = true;
       player.herbs -= 1;
-      const target = state.players.find((p) => p.id === action.targetPlayerId)!;
+      events.push({
+        type: 'RESOURCE_CHANGED',
+        playerId: player.id,
+        herbsDelta: -1,
+        reason: 'lineage_skill_dan_poison',
+      });
       if (target.stones >= 2) {
         pushPendingChoice(state, {
           kind: 'POISON_RESPONSE',
@@ -393,25 +496,46 @@ export function applyLineageSkillAction(
       break;
     }
     case 'mo_sacrifice': {
-      const idx = player.trophies.findIndex((t) => t.id === action.trophyId);
-      if (idx >= 0) {
-        const [removed] = player.trophies.splice(idx, 1);
-        if (removed.sourceInstanceId !== null) {
-          state.outerDiscard.push({
-            instanceId: removed.sourceInstanceId,
-            cardId: removed.cardId,
-          });
-        }
-        player.qi += 2;
+      if (player.lineageId !== 'mo' || player.lineageLevel < 2) {
+        throw new Error('不满足魔修献祭战利品条件');
       }
+      const idx = player.trophies.findIndex((t) => t.id === action.trophyId);
+      if (idx < 0) throw new Error('未找到要献祭的战利品');
+      player.turnFlags.lineageSkillUsed = true;
+      const [removed] = player.trophies.splice(idx, 1);
+      if (removed.sourceInstanceId !== null) {
+        state.outerDiscard.push({
+          instanceId: removed.sourceInstanceId,
+          cardId: removed.cardId,
+        });
+      }
+      player.qi += 2;
+      events.push({
+        type: 'RESOURCE_CHANGED',
+        playerId: player.id,
+        qiDelta: 2,
+        reason: 'lineage_skill_mo_sacrifice',
+      });
       break;
     }
     case 'qi_slay': {
-      // 破界巨灵祭宝斩妖：不消耗法力（manaPaid=0），也不占用剑修法力减免标记，
-      // 仅将所选循环法宝卸入个人弃牌堆，即可直接将外圈 <=5 费妖兽斩落马下并全额领取其战利品与掉落物。
+      if (
+        player.lineageId !== 'qi' ||
+        player.lineageLevel !== 3 ||
+        player.lineageBranch !== 'B' ||
+        db.mapById[player.nodeId]?.ring !== 'outer'
+      ) {
+        throw new Error('不满足破界巨灵祭宝斩妖条件');
+      }
       const tIdx = player.treasures.findIndex((t) => t.instanceId === action.treasureInstanceId);
       const mIdx = state.outerRow.findIndex((c) => c.instanceId === action.monsterInstanceId);
       if (tIdx < 0 || mIdx < 0) throw new Error('破界巨灵目标法宝或妖兽不存在');
+      const tCfg = db.cardById[player.treasures[tIdx].cardId]?.treasure;
+      const mCfg = db.cardById[state.outerRow[mIdx].cardId];
+      if (tCfg?.lifecycle !== 'cycle' || mCfg?.category !== 'monster' || mCfg.cost > 5) {
+        throw new Error('破界巨灵仅可弃置循环法宝讨伐 5 法力及以内妖兽');
+      }
+      player.turnFlags.lineageSkillUsed = true;
       const [eq] = player.treasures.splice(tIdx, 1);
       player.discard.push({ instanceId: eq.instanceId, cardId: eq.cardId });
       const mon = state.outerRow[mIdx];

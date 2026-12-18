@@ -22,9 +22,10 @@
 import { Howl, Howler } from 'howler';
 import { resolveAudioAssetUrl } from '../../data/asset-resolver';
 
-/** 全游戏 12 类交互、桌面拟音与修仙战斗音效槽位主键 */
+/** 全游戏 13 类交互、桌面拟音与修仙战斗音效槽位主键 */
 export type SfxKey =
   | 'ui_click'
+  | 'ui_deny'
   | 'card_hover'
   | 'card_draw'
   | 'card_play'
@@ -148,6 +149,13 @@ const FALLBACK_SFX_SPECS: Record<SfxKey, { dur: number; layers: ToneLayer[] }> =
   ui_click: {
     dur: 0.11,
     layers: [{ freqStart: 660, freqEnd: 880, durationSec: 0.09, gain: 0.24 }],
+  },
+  ui_deny: {
+    dur: 0.16,
+    layers: [
+      { freqStart: 270, freqEnd: 185, durationSec: 0.13, gain: 0.26 },
+      { freqStart: 210, freqEnd: 150, durationSec: 0.1, delaySec: 0.04, gain: 0.2 },
+    ],
   },
   card_hover: {
     dur: 0.07,
@@ -342,10 +350,13 @@ class XianxiaAudioBus {
     // 取消目标曲目自身可能残留的旧淡出停止定时器，防止切走又切回时被旧定时器误停
     this.clearFadeTimer(nextScene);
 
-    // 幂等守卫：若目标曲目已在独占播放中（例如从藏经阁切去洞府道果均属 bgm_sanctuary），仅确保其余非目标轨全部静默即可
-    if (this.playingBgmKey === nextScene && nextHowl.playing()) {
-      nextHowl.volume(this.bgmVolume);
-      return;
+    // 幂等守卫：若目标曲目已被选为当前活跃 BGM（含正在播放或尚处于异步流式解码 loading 期，或已播完的单次终局 Jingle），
+    // 直接更新其目标音量并返回，严防异步加载期间二次调用 play() 造成双声轨错拍混音！
+    if (this.playingBgmKey === nextScene) {
+      if (nextHowl.playing() || nextHowl.state() === 'loading' || isOneShotJingle(nextScene)) {
+        nextHowl.volume(this.bgmVolume);
+        return;
+      }
     }
 
     this.playingBgmKey = nextScene;
@@ -483,7 +494,7 @@ class XianxiaAudioBus {
           howl.stop();
         }
         this.playingBgmKey = null;
-      } else if (this.gestureUnlocked) {
+      } else if (this.gestureUnlocked && this.playingBgmKey !== this.desiredBgmScene) {
         this.transitionToScene(this.desiredBgmScene);
       }
     }

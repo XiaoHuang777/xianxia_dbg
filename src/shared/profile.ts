@@ -2,7 +2,9 @@
 // 公平性红线（对应商业化定稿决策 3）：
 // 1. 生涯等级（daoLevel）、成就（unlockedAchievements）与天梯段位（rankTier）100% 仅解锁道号称号、卡背纹样、头像框、棋子光环及进阶挑战词条；
 // 2. 严禁任何生涯字段反向注入局内初始灵力、灵石、道基或掷骰概率，确保买断制竞技绝对公平；
-// 3. 本模块处于 L0 最底层，零外部依赖，同时服务于本地存储、Steam Cloud 云同步与主殿/赛后结算界面。
+// 3. 本模块处于 L0 最底层，零外部依赖，同时服务于本地存储、Steam Cloud 云同步与主殿/赛后结算界面；
+// 4. 跨端序列化稳定性契约：所有接口字段均为纯 JSON 可序列化的原始标量、字符串数组或键值字典（不含 Date / Map / Set 实例），
+//    确保在 Electron IPC 结构化克隆、`localStorage` 与 Steam Cloud 跨操作系统同步时 100% 无损往返。
 
 import type { AiDifficulty, LineageBranch, LineageId, VictoryReason } from './types';
 

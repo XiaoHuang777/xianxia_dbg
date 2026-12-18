@@ -93,8 +93,21 @@ export const LobbyBrowser: React.FC<LobbyBrowserProps> = ({
   const [currentLobby, setCurrentLobby] = useState<DevLobbyDetail | null>(null);
 
   const transportRef = useRef<DevWsTransport | null>(null);
-  // 为同机多浏览器窗口联调生成 4 位随机尾号席位标识（样例：`peer_4821`），保证同一台电脑开启 4 个标签页互不顶号
-  const localIdRef = useRef(`peer_${Math.floor(1000 + Math.random() * 9000)}`);
+  // 为同机多浏览器窗口联调在 sessionStorage 持久化 4 位随机尾号席位标识（既保证 4 个独立标签页互不顶号，又支持单标签页刷新后原号断线重连！）
+  const localIdRef = useRef(
+    (() => {
+      const fallback = `peer_${Math.floor(1000 + Math.random() * 9000)}`;
+      try {
+        if (typeof window === 'undefined' || !window.sessionStorage) return fallback;
+        const cached = window.sessionStorage.getItem('xianxia_online_peer_id');
+        if (cached) return cached;
+        window.sessionStorage.setItem('xianxia_online_peer_id', fallback);
+        return fallback;
+      } catch {
+        return fallback;
+      }
+    })(),
+  );
   // 连接句柄所有权移交锁：`false` 表示仍在准备室浏览（卸载需断连），`true` 表示已收到首帧 `STATE_SYNC` 移交牌桌接管
   const handedOffRef = useRef(false);
 
@@ -118,13 +131,18 @@ export const LobbyBrowser: React.FC<LobbyBrowserProps> = ({
     const t = new DevWsTransport(localIdRef.current, playerName, relayUrl);
     transportRef.current = t;
 
-    t.onLobbyList((list) => setLobbies(list.filter((l) => !l.isRanked)));
-    t.onLobbyDetail((detail) => {
+    const unsubList = t.onLobbyList((list) => setLobbies(list.filter((l) => !l.isRanked)));
+    const unsubDetail = t.onLobbyDetail((detail) => {
       setErrorMsg(null);
       setCurrentLobby(detail);
     });
-    t.onLobbyError((msg) => setErrorMsg(msg));
-    t.onSync((envelope) => {
+    const unsubErr = t.onLobbyError((msg) => setErrorMsg(msg));
+    // 首包权威同步帧到达后立即注销大厅准备期的全部一次性回调，防止局内每帧重复触发 App 层 setMatchMeta 重绘
+    const unsubSync = t.onSync((envelope) => {
+      unsubSync();
+      unsubList();
+      unsubDetail();
+      unsubErr();
       handedOffRef.current = true;
       onMatchStarted(t, envelope);
     });

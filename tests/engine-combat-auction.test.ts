@@ -23,6 +23,19 @@
 //   数据样例：结丹期基础 4 石 -> 无减免 -> 诡道阴魔 `ceil(4/2) = 2` 石 -> 若败于诛仙剑狂手下则最终实付 `2 + 1 = 3` 枚买命灵石；
 // - 契约 K（练气初期无阶可跌重创惩罚）：处于 `realmIndex = 0`（练气初期）的败者若拒绝或无力破财而选 `heavy_injury`，
 //   由于境界已无可跌，道基直接重扣 `-2` 点（而非普通阶位的 `-1` 点），防止 0 阶裸奔修士无代价赖在外圈无限碰瓷抢牌；
+// - 契约 L（v0.3.7 权威算费与拍卖/神通边界防线）：
+//   • `getAttackManaCost` 对诛仙剑狂（固定 2 法）与周天阵皇守方（+2 法）同源精确叠加；
+//   • 坊市起拍与流拍后 `auction.initiatorId` 忠实保留真实起拍人，九天劫数 `auctionBasePriceBonus` 同步作用于 `computeAuctionBasePrice`；
+//   • 器修 Lv2+ 竞拍法宝享 `-1 灵石`（非器修不误减），战败退回宗门重置 `innerStayTurns = 0`，外圈满员时宗门遁令突围安全原地免战不崩溃；
+// - 测试确定性保障：所有随机骰点分支均在进入反应阶段后写入确定性元组（如 `[6, 6]` vs `[1, 1]`），确保千次回归运行零偶发抖动；
+// - 经济守恒核验：验证买命灵石严格从败者账户划转至胜者账户，而道首悬赏灵石由天道公共堆额外签发，两笔账目互不冲抵；
+// - 坊市拍品落点核验：断言成交后的稀有卡精准位于得主 `deck[deck.length - 1]`（栈顶位置），保证下回合首次抽牌 100% 抽中该拍品；
+// - 夺宝连环跳过核验：断言已被标记 `skipNextTurn === true` 的修士在同一轮后续他人购卡时不再弹出重复夺宝询问，严守单轮单跳上限；
+// - 护身玉牌退避核验：断言激发《宗门护身玉牌》免除道基与灵石损失后，败者被强制挪移至合法外圈无人空格且该玉牌永久移入 `banished` 区；
+// - 东皇残钟原地镇压核验：断言激发《东皇残钟》免罚时败者 `nodeId` 原地不动且 `tribulationPending` 问鼎护道状态完好保留，体现全牌库唯一孤品战略价值；
+// - 周天阵皇防挑战加费核验：断言普通修士主动挑战阵符修 Lv3-A 须消耗 `3 + 2 = 5` 点法力，而剑修诛仙剑狂挑战周天阵皇亦严格叠加为 `2 + 2 = 4` 点法力；
+// - 坊市流拍推进核验：断言外圈全员在 `AUCTION_BID` 阶段依次选择 `bid: null` 放弃竞拍后，原拍品保留在 `auctionRow` 不误删且回合顺畅轮转至下一席位；
+// - 零内部协作者耦合：本文件不导入任何 `rules/*` 私有子函数，确保底层重构拆分子模块时只要引擎外显规则不变，全部断言零修改常绿。
 // - 契约 L（坊市东道主与周天阵皇实付折扣）：驻留在 O-3/O-8/O-12 坊市格上的玩家，或身处外圈任意格的 Lv3-A 周天阵皇，
 //   在坊市竞价时可叫出 `自身灵石 + 1` 的最高报价，成交结算时实付自动减免 `1` 枚灵石（最低保底实付 `1` 枚灵石）；
 // - 契约 M（杀人夺宝连环防透支约束）：已经挂有 `skipNextTurn = true` 的修士在本轮后续他人买牌时不再进入 `findSnatchCandidates` 候选环，
@@ -352,5 +365,172 @@ describe('规则 7 & 8：战败惩罚、道基淘汰唯我独尊、坊市钟摆�
     state = applyAction(state, { type: 'AUCTION_PLACE_BID', playerId: 'p1', bid: 3 }).nextState;
     expect(state.players[0].stones).toBe(3);
     expect(state.players[0].deck[0].instanceId).toBe('auc_pill_1');
+  });
+
+  it('4 人局淘汰轮转不跳人、0 号位淘汰跨圈仅加 1 轮，且进攻方在自己回合战死立即切下家并回收实体战利品', () => {
+    let state = createGame({
+      matchId: 'test-elim-rotation',
+      seed: 911,
+      seats: [
+        { id: 'p0', name: '甲', lineageId: 'jian' },
+        { id: 'p1', name: '乙', lineageId: 'ti' },
+        { id: 'p2', name: '丙', lineageId: 'dan' },
+        { id: 'p3', name: '丁', lineageId: 'qi' },
+      ],
+    });
+
+    const m0 = getLegalActions(state, 'p0').find((a) => a.type === 'MOVE' && a.targetNodeId === 'O-1')!;
+    state = applyAction(state, m0).nextState;
+    while (state.phase === 'PENDING_CHOICE') {
+      state = applyAction(state, getLegalActions(state, getPriorityPlayerId(state)!)[0]).nextState;
+    }
+
+    // 场景 A：p1 已淘汰出局，p0 结束回合后必须顺时针轮到 p2（绝不可因循环下标改写跳过 p2 直达 p3）
+    const stateA: typeof state = {
+      ...state,
+      nodeEncounters: {},
+      players: state.players.map((p) => (p.id === 'p1' ? { ...p, alive: false, daoBase: 0 } : p)),
+    };
+    const afterP0End = applyAction(stateA, { type: 'END_TURN', playerId: 'p0' }).nextState;
+    expect(getPriorityPlayerId(afterP0End)).toBe('p2');
+
+    // 场景 B：0 号位 p0 已淘汰出局，当前轮到 3 号位 p3（round=2）结束回合跨圈轮到 p1：round 必须严格从 2 变为 3（而非连加两次变 4）
+    const stateB: typeof state = {
+      ...state,
+      round: 2,
+      activePlayerIndex: 3,
+      auctionTokenNodeId: 'O-12',
+      nodeEncounters: {},
+      players: state.players.map((p) => (p.id === 'p0' ? { ...p, alive: false, daoBase: 0 } : p)),
+    };
+    const afterP3Wrap = applyAction(stateB, { type: 'END_TURN', playerId: 'p3' });
+    expect(getPriorityPlayerId(afterP3Wrap.nextState)).toBe('p1');
+    expect(afterP3Wrap.nextState.round).toBe(3);
+    expect(afterP3Wrap.events.filter((e) => e.type === 'OUTER_MAP_REFRESHED')).toHaveLength(1);
+
+    // 场景 C：进攻方 p0 携带实体妖兽战利品在自己回合主动挑战 p1 战败重伤阵亡，优先权必须立即切给 p1，且实体战利品归还 outerDiscard
+    let stateC: typeof state = {
+      ...state,
+      auctionTokenNodeId: 'O-12',
+      nodeEncounters: {},
+      players: state.players.map((p) => {
+        if (p.id === 'p0') {
+          return {
+            ...p,
+            nodeId: 'O-2',
+            realmIndex: 0,
+            daoBase: 1,
+            mana: 5,
+            stones: 0,
+            trophies: [
+              {
+                id: 'tr_dead_mon',
+                cardId: 'mon_jiankui',
+                sourceInstanceId: 'mon_jiankui#dead1',
+                exp: 2,
+                materials: ['xuantie'],
+              },
+            ],
+          };
+        }
+        if (p.id === 'p1') return { ...p, nodeId: 'O-2', realmIndex: 6, escapeTokens: 0 };
+        return p;
+      }),
+    };
+    stateC = applyAction(stateC, { type: 'INITIATE_PVP', playerId: 'p0', targetPlayerId: 'p1' }).nextState;
+    stateC = {
+      ...stateC,
+      combat: { ...stateC.combat!, attackerDice: [1, 1], defenderDice: [6, 6] },
+    };
+    stateC = applyAction(stateC, { type: 'COMBAT_REACT', playerId: 'p0', reactionType: 'pass' }).nextState;
+    stateC = applyAction(stateC, { type: 'COMBAT_REACT', playerId: 'p1', reactionType: 'pass' }).nextState;
+    stateC = applyAction(stateC, {
+      type: 'CHOOSE_DEFEAT_OUTCOME',
+      playerId: 'p0',
+      outcome: 'heavy_injury',
+      targetInnerNodeId: 'I-1',
+    }).nextState;
+
+    expect(stateC.players[0].alive).toBe(false);
+    expect(getPriorityPlayerId(stateC)).toBe('p1');
+    expect(stateC.phase).toBe('TURN_MOVE');
+    expect(stateC.outerDiscard.some((c) => c.instanceId === 'mon_jiankui#dead1')).toBe(true);
+  });
+
+  it('破界巨灵战中引爆循环战斗法宝保留当场常驻战力，且坊市流拍精准淘汰 enteredSeq 最小的最旧拍品', () => {
+    let state = createGame({
+      matchId: 'test-juling-auction',
+      seed: 922,
+      seats: [
+        { id: 'p1', name: '破界巨灵', lineageId: 'qi' },
+        { id: 'p2', name: '体修对手', lineageId: 'ti' },
+      ],
+    });
+    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'O-1')!;
+    state = applyAction(state, m1).nextState;
+    while (state.phase === 'PENDING_CHOICE') {
+      state = applyAction(state, getLegalActions(state, getPriorityPlayerId(state)!)[0]).nextState;
+    }
+
+    // 破界巨灵（器修 Lv3-B，基础战力 5）佩戴《番天古印》（常驻 +3）对阵 Lv1 体修（基础战2 + 防守+1 = 3），双骰固定为 [3,3]=6 vs [5,5]=10：
+    // 开战面板：p1 = 5 + 3 + 6 = 14，p2 = 3 + 10 = 13；p1 执行 qi_Detonate 引爆番天古印(+4)后，常驻 +3 保留，总战力须达 14 + 4 = 18！
+    let duelState: typeof state = {
+      ...state,
+      players: state.players.map((p) => {
+        if (p.id === 'p1') {
+          return {
+            ...p,
+            nodeId: 'O-2',
+            mana: 5,
+            lineageLevel: 3,
+            lineageBranch: 'B',
+            treasures: [{ instanceId: 'fty#1', cardId: 'auc_fantianyin', usedThisTurn: false, revealed: true }],
+          };
+        }
+        return { ...p, nodeId: 'O-2', escapeTokens: 0 };
+      }),
+    };
+    duelState = applyAction(duelState, { type: 'INITIATE_PVP', playerId: 'p1', targetPlayerId: 'p2' }).nextState;
+    duelState = {
+      ...duelState,
+      combat: { ...duelState.combat!, attackerDice: [3, 3], defenderDice: [5, 5] },
+    };
+    duelState = applyAction(duelState, {
+      type: 'COMBAT_REACT',
+      playerId: 'p1',
+      reactionType: 'qi_Detonate',
+      instanceId: 'fty#1',
+    }).nextState;
+    duelState = applyAction(duelState, { type: 'COMBAT_REACT', playerId: 'p1', reactionType: 'pass' }).nextState;
+    const concludeRes = applyAction(duelState, {
+      type: 'COMBAT_REACT',
+      playerId: 'p2',
+      reactionType: 'pass',
+    });
+    const concludedEv = concludeRes.events.find((e) => e.type === 'COMBAT_CONCLUDED');
+    expect(concludedEv && concludedEv.type === 'COMBAT_CONCLUDED' ? concludedEv.attackerPower : 0).toBe(18);
+
+    // 验证坊市流拍：挑选刚翻出的最新拍品 new_auc(enteredSeq=30) 起拍并全员放弃流拍后，淘汰进 auctionDiscard 的应是最旧的 old_auc(enteredSeq=1)
+    let aucState: typeof state = {
+      ...state,
+      auctionTokenNodeId: 'O-2',
+      nextRowSeq: 40,
+      auctionRow: [
+        { instanceId: 'mid_auc', cardId: 'auc_jiedandan', enteredSeq: 15 },
+        { instanceId: 'old_auc', cardId: 'auc_zhujidan', enteredSeq: 1 },
+        { instanceId: 'new_auc', cardId: 'auc_poyingdan', enteredSeq: 30 },
+      ],
+      players: state.players.map((p) => (p.id === 'p1' ? { ...p, nodeId: 'O-3', stones: 0 } : p)),
+    };
+    aucState = applyAction(aucState, { type: 'END_TURN', playerId: 'p1' }).nextState;
+    aucState = applyAction(aucState, {
+      type: 'AUCTION_SELECT_CARD',
+      playerId: 'p1',
+      instanceId: 'new_auc',
+    }).nextState;
+    aucState = applyAction(aucState, { type: 'AUCTION_PLACE_BID', playerId: 'p1', bid: null }).nextState;
+
+    expect(aucState.auctionDiscard.some((c) => c.instanceId === 'old_auc')).toBe(true);
+    expect(aucState.auctionRow.some((c) => c.instanceId === 'new_auc')).toBe(true);
   });
 });

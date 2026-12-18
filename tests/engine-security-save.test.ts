@@ -10,7 +10,10 @@
 //    投影给对手 p2 的 `PlayerView` JSON 全文中既不能出现 `"out_zhuihunlei"` 卡牌 ID，也不能出现 `"out_zhuihunlei#1"` 原始实例 ID，
 //    必须被彻底替换为 `{ cardId: "hidden_treasure", instanceId: "concealed_p1_0" }`，直至进入决斗或渡劫后方对全桌揭晓；
 // 4. 存档幂等往返数据样例：`serializeState(s0)` -> JSON 字符串 -> `deserializeState(raw)` -> 连续执行相同动作链 `a1..ak`，
-//    断言恢复态与未中断原态的 `rngState`、双方 2D6 掷骰元组及牌库顶抽牌序列 100% 逐位全等，杜绝单机读档刷骰（Save-Scumming）。
+//    断言恢复态与未中断原态的 `rngState`、双方 2D6 掷骰元组及牌库顶抽牌序列 100% 逐位全等，杜绝单机读档刷骰（Save-Scumming）；
+// 5. v0.3.7 暗翻二选一奇遇事件流防泄漏与损坏存档结构校验：
+//    - 阵符修在 `ENCOUNTER_PICK_CARD` 挑选奇遇时，`ENCOUNTER_PICKED` 事件投影给旁观客机时必须隐藏具体 `encounterId`（直至选完 A/B 结算时公开）；
+//    - `deserializeState` 对缺失 `players` 数组、`phase` 非法或 `rngState` 非数字的篡改/截断 JSON 必须主动抛出明确异常，配合上层读档容错回退。
 
 import { describe, expect, it } from 'vitest';
 import {
@@ -104,6 +107,54 @@ describe('规则 9：projectPlayerView 暗手牌与未翻牌库防客机抓包�
     if (p2DrawForP2?.type === 'CARDS_DRAWN') {
       expect(p2DrawForP2.cardIds).toHaveLength(5);
     }
+
+    // 验证打出暗藏战斗法宝（如《子母追魂雷》）时，对手收到的 CARD_PLAYED 事件同时脱敏 cardId 与 instanceId（防从实例前缀偷窥卡名）
+    const p2Move = getLegalActions(state, 'p2').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-2')!;
+    let equipState = applyAction(state, p2Move).nextState;
+    equipState = {
+      ...equipState,
+      players: equipState.players.map((p) =>
+        p.id === 'p2'
+          ? {
+              ...p,
+              treasures: [],
+              hand: [
+                { instanceId: 'out_zhuihunlei#1', cardId: 'out_zhuihunlei' },
+                { instanceId: 'in_putuan#1', cardId: 'in_putuan' },
+              ],
+            }
+          : p,
+      ),
+    };
+    const playConcealed = applyAction(equipState, {
+      type: 'PLAY_CARD',
+      playerId: 'p2',
+      instanceId: 'out_zhuihunlei#1',
+    });
+    const evForRival = projectEventsForViewer(playConcealed.events, 'p1');
+    const evForOwner = projectEventsForViewer(playConcealed.events, 'p2');
+    expect(JSON.stringify(evForRival).includes('out_zhuihunlei')).toBe(false);
+    const rivalPlayed = evForRival.find((e) => e.type === 'CARD_PLAYED');
+    expect(rivalPlayed && rivalPlayed.type === 'CARD_PLAYED' ? rivalPlayed.cardId : '').toBe(
+      'hidden_treasure',
+    );
+    const ownerPlayed = evForOwner.find((e) => e.type === 'CARD_PLAYED');
+    expect(ownerPlayed && ownerPlayed.type === 'CARD_PLAYED' ? ownerPlayed.cardId : '').toBe(
+      'out_zhuihunlei',
+    );
+
+    // 明置资源法宝（如《聚灵蒲团》）入槽时对全桌正常公开卡名
+    const playPublic = applyAction(playConcealed.nextState, {
+      type: 'PLAY_CARD',
+      playerId: 'p2',
+      instanceId: 'in_putuan#1',
+    });
+    const pubForRival = projectEventsForViewer(playPublic.events, 'p1').find(
+      (e) => e.type === 'CARD_PLAYED',
+    );
+    expect(pubForRival && pubForRival.type === 'CARD_PLAYED' ? pubForRival.cardId : '').toBe(
+      'in_putuan',
+    );
   });
 });
 

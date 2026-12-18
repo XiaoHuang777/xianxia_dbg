@@ -16,7 +16,16 @@
 // - 九阶冲关曲线已调优为 `5/6/6, 8/9/9, 10/11/12`，使四人标准局完局均值稳定落在 ~17.6 轮的黄金策略博弈区间；
 // - 主动烧草置换：即使玩家当前灵力已足够直接冲关（如拥有 6 灵力 + 2 灵草冲筑基），`getLegalBreakthroughActions` 仍会同时枚举
 //   `burnHerbs: 0`（耗 6 灵 + 1 草）与 `burnHerbs: 1`（耗 3 灵 + 2 草）两个合法分支，允许玩家主动烧草留出 3 点灵力在当回合买牌；
-// - 前人余韵追赶：场上每有 1 名存活修士的大境界高于当前冲关者，突破灵力自动减免 1 点（封顶 -2 灵），防止先手破境者单向碾压。
+// - 前人余韵追赶：场上每有 1 名存活修士的大境界高于当前冲关者，突破灵力自动减免 1 点（封顶 -2 灵），防止先手破境者单向碾压；
+// - v0.3.7 二十一阶破境丹药、全回合《斩妖剑气》与 15+ 战利品防截断回归断言：
+//   • 《九窍蕴灵玉》（`out_jiuqiao`）减费跨同回合连续突破精准清零不无限白嫖，且《九转结金丹》《紫府破婴丹》《大梦千秋功》严格匹配 21 阶大境瓶颈定义；
+//   • 《斩妖剑气》（`out_zhanyao`）无论在斩妖前还是斩妖后打出，本回合每讨伐 1 只妖兽均稳定补发 +1 灵石；
+//   • 背包积压 15 件以上战利品时仍能准确搜出极小升级组合，且伪造空 `trophyIds` 或走棋期伪造 `END_TURN` 均被权威 `applyAction` 抛错拦截；
+// - 连续突破无上限核验：断言二十一阶体系下只要灵力与灵草充足，单回合内可从小境界一路连续突破跨越大境界瓶颈，不再受旧版单回合一次锁死限制；
+// - 渡劫受挫容错核验：断言终极问鼎天劫总分未达门槛时扣减 1 点道基并退回前一小阶，只要剩余道基 `>= 1` 即保留存活资格继续后续回合角逐；
+// - 破境仙丹跨大境映射核验：断言《筑基灵丹》《九转结金丹》《紫府破婴丹》在二十一阶体系下分别精准覆盖对应大境瓶颈，越过目标大境后也可化作免费晋升 1 小阶的灵药；
+// - 大梦千秋功瓶颈禁令核验：断言处于大境后期（`realmIndex % 3 === 2`）跨大境瓶颈时禁止用《大梦千秋功》逃课免灵草破境，仅限同大境前/中期顿悟飞跃；
+// - 战利品回流守恒核验：断言消耗外圈妖兽战利品晋升功法后，中央 `outerDiscard` 牌堆张数精确增加对应实体妖兽卡数，保障长局外圈怪物生态永不枯竭。
 
 import { describe, expect, it } from 'vitest';
 import { applyAction, createGame, getLegalActions, getPriorityPlayerId } from '../src/engine';
@@ -351,5 +360,110 @@ describe('规则 4：外圈斩妖、战利品与 6 流派双分支转职', () =>
     expect(state.players[0].lineageBranch).toBe('B');
     // 仅实体妖兽战利品进入外圈弃牌堆（+1），奇遇虚拟战利品直接销毁
     expect(state.outerDiscard).toHaveLength(outerDiscardBefore + 1);
+  });
+
+  it('九天劫数妖兽 +1 法力真实扣费、《斩妖剑气》全回合生效、瓶颈阶禁打《大梦千秋功》、渡劫自选献祭与 15+ 战利品升级门禁', () => {
+    let state = createGame({
+      matchId: 'test-audit-rules',
+      seed: 314,
+      challengeModifiers: { monsterCostBonus: 1, tribulationTargetBonus: 1 },
+      seats: [
+        { id: 'p1', name: '体修', lineageId: 'ti' },
+        { id: 'p2', name: '器修', lineageId: 'qi' },
+      ],
+    });
+    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'O-1')!;
+    state = applyAction(state, m1).nextState;
+    while (state.phase === 'PENDING_CHOICE') {
+      state = applyAction(state, getLegalActions(state, getPriorityPlayerId(state)!)[0]).nextState;
+    }
+
+    // 1. 先打《斩妖剑气》(+3法力)，再斩原费 2 法的《铁甲山猪》（劫数 +1 后实扣 3 法力剩 0），同时触发《斩妖剑气》全回合赏金多拿 +1 灵石（共 +2 石）
+    // 2. 处于瓶颈阶（练气后期 realmIndex=2）时，《大梦千秋功》不得出现在 PLAY_CARD 合法列表中避免白白放逐自毁
+    state = {
+      ...state,
+      outerRow: [{ instanceId: 'pig#1', cardId: 'mon_shanzhu' }, ...state.outerRow.slice(1)],
+      players: state.players.map((p, idx) =>
+        idx === 0
+          ? {
+              ...p,
+              realmIndex: 2,
+              mana: 0,
+              stones: 0,
+              hand: [
+                { instanceId: 'zy#1', cardId: 'out_zhanyao' },
+                { instanceId: 'dm#1', cardId: 'auc_dameng' },
+              ],
+            }
+          : p,
+      ),
+    };
+    expect(
+      getLegalActions(state, 'p1').some((a) => a.type === 'PLAY_CARD' && a.instanceId === 'dm#1'),
+    ).toBe(false);
+
+    state = applyAction(state, { type: 'PLAY_CARD', playerId: 'p1', instanceId: 'zy#1' }).nextState;
+    expect(state.players[0].mana).toBe(3);
+    state = applyAction(state, { type: 'SLAY_MONSTER', playerId: 'p1', instanceId: 'pig#1' }).nextState;
+    expect(state.players[0].mana).toBe(0);
+    expect(state.players[0].stones).toBe(2);
+
+    // 3. 渡劫献祭允许跳过槽位 0 的玄龟盾（被动渡劫+2），单独献祭槽位 1 的聚灵蒲团
+    const tribState: typeof state = {
+      ...state,
+      phase: 'TRIBULATION_DECISION',
+      tribulation: { playerId: 'p1', rolledDice: null },
+      players: state.players.map((p, idx) =>
+        idx === 0
+          ? {
+              ...p,
+              realmIndex: 20,
+              tribulationPending: true,
+              treasures: [
+                { instanceId: 'shield_0', cardId: 'out_xuangui', usedThisTurn: false, revealed: true },
+                { instanceId: 'mat_1', cardId: 'in_putuan', usedThisTurn: false, revealed: true },
+              ],
+            }
+          : p,
+      ),
+    };
+    const tribLegal = getLegalActions(tribState, 'p1');
+    expect(
+      tribLegal.some(
+        (a) =>
+          a.type === 'RESOLVE_TRIBULATION' &&
+          a.sacrificeTreasureIds?.length === 1 &&
+          a.sacrificeTreasureIds[0] === 'mat_1',
+      ),
+    ).toBe(true);
+
+    // 4. 战利品积压 15 件（前 14 件全为玄铁，第 15 件为升体修 Lv2 必需的妖丹）时仍能正常识别升级；且无材料伪造 UPGRADE_LINEAGE 必须被 applyAction 拒绝
+    const manyTrophies: (typeof state.players)[0]['trophies'] = Array.from({ length: 14 }, (_, i) => ({
+      id: `iron_${i}`,
+      cardId: 'mon_shanzhu',
+      sourceInstanceId: null,
+      exp: 1,
+      materials: ['xuantie'],
+    }));
+    manyTrophies.push({
+      id: 'core_15th',
+      cardId: 'mon_dumang',
+      sourceInstanceId: null,
+      exp: 1,
+      materials: ['yaodan'],
+    });
+    const upgState: typeof state = {
+      ...state,
+      players: state.players.map((p, idx) => (idx === 0 ? { ...p, trophies: manyTrophies } : p)),
+    };
+    expect(
+      getLegalActions(upgState, 'p1').some((a) => a.type === 'UPGRADE_LINEAGE' && a.targetLevel === 2),
+    ).toBe(true);
+    expect(() =>
+      applyAction(state, { type: 'UPGRADE_LINEAGE', playerId: 'p1', targetLevel: 2, trophyIds: [] }),
+    ).toThrow();
+    expect(() =>
+      applyAction({ ...state, phase: 'TURN_MOVE' }, { type: 'END_TURN', playerId: 'p1' }),
+    ).toThrow();
   });
 });

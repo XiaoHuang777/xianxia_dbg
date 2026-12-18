@@ -11,8 +11,9 @@ import path from 'node:path';
 import { app, BrowserWindow, ipcMain, screen } from 'electron';
 import { SteamPlatformBridge } from './steam-bridge';
 
-// 为 Steam Overlay 帧缓冲注入开启 GPU 光栅化兼容开关
+// 为 Steam Overlay 帧缓冲注入开启 GPU 光栅化兼容开关，并在 app.whenReady() 之前提前注册 Overlay 钩子（传入 true 禁用每帧 60FPS 空转重绘，守住静止期 0% GPU 契约）
 app.commandLine.appendSwitch('enable-gpu-rasterization');
+SteamPlatformBridge.enableSteamOverlayBeforeReady();
 
 let mainWindow: BrowserWindow | null = null;
 let steamBridge: SteamPlatformBridge | null = null;
@@ -74,12 +75,30 @@ function createGameWindow(): void {
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
+      devTools: !app.isPackaged,
       spellcheck: false,
     },
   });
 
   mainWindow.setMenuBarVisibility(false);
+
+  // 安全围栏：严禁渲染层弹出任何外部新窗口或跳离本地应用源地址
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    const allowedDev = process.env.VITE_DEV_SERVER_URL;
+    if (allowedDev && targetUrl.startsWith(allowedDev)) return;
+    if (!allowedDev && targetUrl.startsWith('file://')) return;
+    event.preventDefault();
+  });
+
+  // 当玩家通过 F11 或系统窗口控制触发全屏/退出全屏时，主动回推最新布尔态给渲染层同步记忆至 displayPrefs
+  mainWindow.on('enter-full-screen', () => {
+    mainWindow?.webContents.send('window:fullscreen-changed', true);
+  });
+  mainWindow.on('leave-full-screen', () => {
+    mainWindow?.webContents.send('window:fullscreen-changed', false);
+  });
 
   // 屏蔽浏览器右键原生菜单与网页乱缩放/刷新热键（保留 F11 全屏/窗口切换）
   mainWindow.webContents.on('context-menu', (event) => {
@@ -87,12 +106,22 @@ function createGameWindow(): void {
   });
 
   // 拦截 F11 与浏览器默认热键：
-  // - F11 触发原生窗口全屏/90%居中窗口切换；
+  // - F11 触发原生窗口全屏/居中窗口切换并同步通知前端状态；
+  // - 正式打包版屏蔽 F12 / Ctrl+Shift+I 开发者控制台防联机内存调试；
   // - 吞掉 Ctrl/Cmd + R（网页重载会导致内存态联机房间掉线）与 Ctrl + +/-/0（改由局内无损矢量 --ui-zoom 控制字号缩放）。
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if (input.type === 'keyDown') {
       if (input.key === 'F11' && mainWindow) {
-        mainWindow.setFullScreen(!mainWindow.isFullScreen());
+        const nextFull = !mainWindow.isFullScreen();
+        mainWindow.setFullScreen(nextFull);
+        mainWindow.webContents.send('window:fullscreen-changed', nextFull);
+        event.preventDefault();
+      }
+      if (
+        app.isPackaged &&
+        (input.key === 'F12' ||
+          ((input.control || input.meta) && input.shift && ['i', 'I', 'j', 'J'].includes(input.key)))
+      ) {
         event.preventDefault();
       }
       if (

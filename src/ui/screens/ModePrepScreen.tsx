@@ -600,7 +600,7 @@ export const ModePrepScreen: React.FC<ModePrepScreenProps> = ({
                       id: 'hard',
                       zh: '🔥 大荒争锋（宗师）',
                       en: '🔥 Grandmaster (Hard)',
-                      subZh: '精准算血夺宝与围猎元婴护道者',
+                      subZh: '精准算血夺宝与围猎问鼎护道者',
                       subEn: 'Sharp snatching & tribulation hunting',
                     },
                     {

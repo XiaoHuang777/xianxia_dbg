@@ -1,9 +1,10 @@
-// 纯 GPU 合成层打牌/购牌/装法宝飞牌轨迹、资源球脉冲与金色飞剑瞄准弧线引擎（src/presentation/vfx/card-flight.ts，L5 表现层）。
+// 纯 GPU 合成层打牌/购牌/装法宝飞牌轨迹与资源球脉冲引擎（src/presentation/vfx/card-flight.ts，L5 表现层）。
 // 设计与流畅度保证：
 // 1. 零 React 状态耦合、零 Layout 重排：飞牌灵影直接挂载于顶层独立无交互 DOM 层（pointer-events: none），
-//    100% 仅通过 Web Animations API / GSAP 驱动 GPU 合成属性（transform: translate3d/scale/rotate 与 opacity）；
+//    100% 仅通过 Web Animations API 驱动 GPU 合成属性（transform: translate3d/scale/rotate 与 opacity）；
 // 2. 非阻塞高并发爽感：单次飞牌耗时仅 0.30s（2x 倍速下 0.16s），玩家高速连续点击 5 张基础手牌时可同屏并列划出 5 道流光轨迹，
-//    落地瞬间精准点亮目标锚点（data-vfx-anchor="res-qi" | "res-mana" | "treasure-dock" | "discard-pile"）触发弹性脉冲跳字！
+//    落地瞬间精准点亮目标锚点（data-vfx-anchor="res-qi" | "res-mana" | "treasure-dock" | "discard-pile"）触发弹性脉冲跳字；
+// 3. 零跨屏虚线干扰：遵照沉浸式界面规范，任何悬停或挑战操作均不绘制跨屏引导虚线，保持星盘与牌面视野绝对干净。
 
 // 飞牌锚点约定表（HTML DOM 属性 `data-vfx-anchor="<name>"`）：
 // - "res-qi"       : 左下灵力晶石胶囊（打出吐纳诀、引气诀、五气朝元等产灵法术的汇聚终点）；
@@ -32,17 +33,7 @@ export interface CardFlightPayload {
   speedScale?: 1 | 2;
 }
 
-/** 飞剑瞄准弧线起止屏幕像素坐标（用于鼠标悬停外圈妖兽、主动决斗按钮或瞬移目标时画出金色贝塞尔指向虚线） */
-export interface SwordTargetArc {
-  fromX: number;
-  fromY: number;
-  toX: number;
-  toY: number;
-  colorHex: string;
-}
-
 const OVERLAY_ID = 'xx-vfx-flight-layer';
-const ARC_SVG_ID = 'xx-vfx-sword-arc-svg';
 
 /** 获取或惰性创建全局唯一的无交互顶层特效覆盖容器 */
 function getOrCreateFlightOverlay(): HTMLElement | null {
@@ -130,6 +121,7 @@ export function launchCardFlightVfx(payload: CardFlightPayload): void {
       { duration: Math.round(280 / speed), easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
     );
     anim.onfinish = () => slash.remove();
+    anim.oncancel = () => slash.remove();
 
     // 使用浏览器原生 Web Animations API（Element.animate）驱动第二段战利品金印抛物线飞掠（零主线程 rAF 轮询，由合成器线程硬件加速）：
     // - 关键帧 offset=0.45 处经过上方拱点 `(trophyMidX, trophyMidY)` 并微放大至 `scale(1.06)`，模拟玉印腾空跃起；
@@ -160,6 +152,7 @@ export function launchCardFlightVfx(payload: CardFlightPayload): void {
       trophyOrb.remove();
       pulseVfxAnchor('lineage-dock', '#fde047');
     };
+    trophyAnim.oncancel = () => trophyOrb.remove();
     return;
   }
 
@@ -219,44 +212,5 @@ export function launchCardFlightVfx(payload: CardFlightPayload): void {
     ghost.remove();
     pulseVfxAnchor(targetAnchor, payload.accentHex);
   };
-}
-
-/**
- * 渲染或清除跨面板金色飞剑瞄准贝塞尔虚线（例如悬停“主动决斗挑战”或“斩杀妖兽”按钮时，从本人资源栏拉出一道指向目标的流光弧线）。
- * 传入 null 时立即隐藏 SVG 轨迹，零常驻重绘开销。
- */
-export function renderSwordTargetArc(arc: SwordTargetArc | null): void {
-  const layer = getOrCreateFlightOverlay();
-  if (!layer) return;
-
-  let svg = document.getElementById(ARC_SVG_ID) as SVGSVGElement | null;
-  if (!arc) {
-    if (svg) svg.style.display = 'none';
-    return;
-  }
-
-  if (!svg) {
-    svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.id = ARC_SVG_ID;
-    svg.setAttribute('width', '100%');
-    svg.setAttribute('height', '100%');
-    svg.style.cssText = 'position:absolute;inset:0;overflow:visible;';
-    layer.appendChild(svg);
-  }
-
-  // 动态计算二次贝塞尔曲线终点切线方向角 angleDeg = atan2(toY - ctrlY, toX - ctrlX)，
-  // 使 SVG 飞剑箭头尖端始终精准顺着抛物线落点切线方向指向被瞄准的妖兽卡或决斗对手按钮。
-  svg.style.display = 'block';
-  const ctrlX = (arc.fromX + arc.toX) / 2;
-  const ctrlY = Math.min(arc.fromY, arc.toY) - 72;
-  const angleDeg =
-    (Math.atan2(arc.toY - ctrlY, arc.toX - ctrlX) * 180) / Math.PI;
-
-  svg.innerHTML = `
-    <path d="M ${arc.fromX} ${arc.fromY} Q ${ctrlX} ${ctrlY} ${arc.toX} ${arc.toY}"
-      fill="none" stroke="${arc.colorHex}" stroke-width="3" stroke-dasharray="8 6" opacity="0.88" />
-    <polygon points="0,0 -13,-5 -10,0 -13,5"
-      fill="${arc.colorHex}"
-      transform="translate(${arc.toX}, ${arc.toY}) rotate(${angleDeg})" />
-  `;
+  anim.oncancel = () => ghost.remove();
 }

@@ -28,6 +28,19 @@
 // 6. 零行业黑话合规门禁（受 `tests/v03-commercial-systems.test.ts` 全源码扫描保护）：
 //    - 本文件所有返回给 UI 展示的 `instructionZh / instructionEn / stepLabelZh` 字符串严禁出现骰子缩写公式或数学不等号；
 //    - 涉及天劫或奇遇掷骰规则时，一律使用“掷两颗骰子加上功法与法宝凑够 9 点”等小学生 2 秒能懂的自然白话。
+// 7. v0.3.7 教学传输器生命周期隔离与不可变快照契约（TutorialTransport）：
+//    - 异步定时器防幽灵触发：玩家在序章第 7 步引动天劫后若立即点击【跳过/退出】或【重置本关】，`disconnect()` 会同步置 `this.disposed = true` 并调用 `clearTimeout(this.aiTimer)`，
+//      确保 260ms 陪练木人过回合回调绝不会在已销毁的关卡实例上继续派发幽灵同步帧；
+//    - 状态树不可变隔离：每次初始化残局或应用玩家动作前均深拷贝权威状态快照，保证重复点击【重置本关】100% 还原纯净初始牌序；
+//    - 生涯统计隔离：教学关挂载 `<GameTable />` 时显式标记 `matchMeta.mode = 'tutorial'`，通关仅发放试炼专属称号与卡背，绝不污染玩家正式对局胜率、最快飞升轮数或正式局成就。
+// 8. 四大高阶博弈残局（Trial 1~4）初始盘面与通关判定不变式：
+//    - `trial_cleanse_herb`（洗髓烧草）：初始置于练气后期（`realmIndex = 2`），手握《凝神洗髓术》与 2 株灵草；通关条件为同回合内完成删废牌并烧草跨入筑基期（`realmIndex >= 3`）；
+//    - `trial_market_host`（坊市东道主）：初始泊船于坊市前 1 格且对手灵石与主角持平；通关条件为抢先踏入坊市格利用东道主 `-1 灵石` 特权拍下破境仙丹入牌库顶；
+//    - `trial_monster_branch`（双途转职）：初始配齐法力爆发牌与基础材料；通关条件为定向斩杀外圈对应材料大妖并成功晋升 `lineageLevel === 3` 双分支之一；
+//    - `trial_break_tribulation`（千里截劫）：初始对手正挂 `tribulationPending === true` 问鼎护道标记；通关条件为主动发起外圈挑战并在战中祭出法宝击败对手，迫使其移位打断天劫！
+// 9. 双语动态地名与卡名同源绑定：
+//    - `evaluateTutorialProgress` 内部不写死中文硬编码卡名，而是实时读取 `getBundle(locale)` 中的星宿名与卡牌名拼装提示句，
+//      确保未来调整地图节点命名或切换英文学习模式时，导师指引气泡与棋盘真实文字 100% 严丝合缝。
 // 7. 试炼残局固定随机种子可复现性：
 //    - 五大教学关卡分别绑定确定性种子 `20260301 .. 20260305`，保证每次进入或点击【重置】时牌堆洗牌顺序与 AI 陪练反应 100% 恒定，便于玩家反复验证同一策略的不同分支。
 
@@ -370,8 +383,7 @@ export function evaluateTutorialProgress(
   if (stageId === 'prologue') {
     // 分支 0：牌局已胜利终结（玩家通过东皇残钟成功渡过问鼎天劫），返回通关庆典提示并熄灭所有区域聚光框
     if (view.phase === 'GAME_OVER' && view.winnerId === self.id) {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 7,
         totalSteps: 7,
         highlightZone: null,
@@ -386,8 +398,7 @@ export function evaluateTutorialProgress(
     }
     // 分支 7C：轮回玩家回合初正式弹出终极天劫决断模态窗，聚光切至 `'modal'` 引导点击金色【放逐东皇残钟 → 100% 飞升获胜】
     if (view.phase === 'TRIBULATION_DECISION') {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 7,
         totalSteps: 7,
         highlightZone: 'modal',
@@ -402,8 +413,7 @@ export function evaluateTutorialProgress(
     }
     // 分支 7B：已点击开启问鼎天劫，正处于 1 轮护道等待期（陪练木人将在 260ms~520ms 内自动走完回合把优先权交回玩家）
     if (self.tribulationPending) {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 7,
         totalSteps: 7,
         highlightZone: 'board',
@@ -416,8 +426,7 @@ export function evaluateTutorialProgress(
     }
     // 分支 1：开局第 1 步走棋阶段，高亮左侧星盘（`highlightZone: 'board'`），动态拼接真实山门名引导走 1 步出山捡灵草
     if (view.phase === 'TURN_MOVE' && self.nodeId === 'I-1') {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 1,
         totalSteps: 7,
         highlightZone: 'board',
@@ -431,8 +440,7 @@ export function evaluateTutorialProgress(
     // 分支 2A：打牌阶段首张牌引导——必须在讨伐妖兽前先打出剑修本命牌《养剑术》，亲眼看见左下蓝色灵力球额外多跳 +1 点顺序奖励
     const hand = self.hand ?? [];
     if (hand.some((c) => c.cardId === 'sig_jian')) {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 2,
         totalSteps: 7,
         highlightZone: 'hand',
@@ -447,8 +455,7 @@ export function evaluateTutorialProgress(
     }
     // 分支 2B：牌库精简教学——引导打出《凝神洗髓术》，并在弹出的选牌框（`PENDING_CHOICE`）中勾选永久删掉只加 1 点的基础弱牌《御气术》
     if (hand.some((c) => c.cardId === 'in_xisui') || view.phase === 'PENDING_CHOICE') {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 2,
         totalSteps: 7,
         highlightZone: view.phase === 'PENDING_CHOICE' ? 'modal' : 'hand',
@@ -467,8 +474,7 @@ export function evaluateTutorialProgress(
     }
     // 分支 2C：常驻法宝穿戴教学——引导从手牌打出《聚灵蒲团》，观察卡牌飞入右中法宝图标栏常驻留场（区别于回合末进弃牌堆的普通法术）
     if (hand.some((c) => c.cardId === 'in_putuan')) {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 2,
         totalSteps: 7,
         highlightZone: 'hand',
@@ -483,8 +489,7 @@ export function evaluateTutorialProgress(
     }
     // 分支 2D：过牌连招教学——依次打出《万剑天来》（+5 紫法力并抽 1 张牌）与新抽上来的《吞天纳灵大法》（+5 蓝灵力），蓄满本回合购物与破境资源
     if (hand.some((c) => c.cardId === 'out_wanjian' || c.cardId === 'out_tuntian')) {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 2,
         totalSteps: 7,
         highlightZone: 'hand',
@@ -499,8 +504,7 @@ export function evaluateTutorialProgress(
     }
     // 分支 3：右中法宝图标栏实操教学——点亮 `highlightZone: 'treasure'`，教会玩家“平时看精简图标、鼠标移上去看全貌、点激发按钮拿爆发灵力”
     if (self.treasures.some((t) => t.cardId === 'in_putuan') && self.realmIndex === 0) {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 3,
         totalSteps: 7,
         highlightZone: 'treasure',
@@ -515,8 +519,7 @@ export function evaluateTutorialProgress(
     }
     // 分支 4A：右上仙市商店讨伐妖兽教学——点亮 `highlightZone: 'market'`，用刚攒够的紫法力击败红框《玄铁剑傀》（入账金灵石、玄铁战利品与 1 张奖励抽牌）
     if (view.outerRow.some((c) => c.instanceId === 'mon_jiankui#tut')) {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 4,
         totalSteps: 7,
         highlightZone: 'market',
@@ -531,8 +534,7 @@ export function evaluateTutorialProgress(
     }
     // 分支 4B：打出讨伐剑傀刚奖励抽到手里的《紫气东来诀》，再添 +3 蓝灵力（使总蓝灵力达到 12 点，刚好够 4 灵买强牌 + 8 灵连破三阶！）
     if (hand.length > 0) {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 4,
         totalSteps: 7,
         highlightZone: 'hand',
@@ -545,15 +547,14 @@ export function evaluateTutorialProgress(
     }
     // 分支 4C：右上仙市商店买牌构筑循环教学——花 4 点蓝灵力购入《五气朝元功》，讲透 DBG 核心循环：“买来的新牌先入弃牌堆，抽牌堆抽空后自动洗回手牌”
     if (view.outerRow.some((c) => c.instanceId === 'out_wuqi#tut')) {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 4,
         totalSteps: 7,
         highlightZone: 'market',
         stepLabelZh: '第 4/7 步 · 右上商店用灵力买强牌',
         stepLabelEn: 'Step 4/7 · Spend Qi to Buy New Cards',
         instructionZh:
-          '【右上商店买牌循环】灵力既能买新牌也能升境界！请点击放大闪烁的《五气朝元功》（🛒 4灵）把它买进你的弃牌堆——等抽牌堆抽空就会自动洗回你手里！',
+          '【右上商店买牌循环】灵力既能买新牌也能升境界！请点击放大闪烁的《五气朝元功》（🛒 4灵力）把它买进你的弃牌堆——等抽牌堆抽空就会自动洗回你手里！',
         instructionEn:
           'Click pulsing [Five Qi Convergence] (🛒 4 Qi) in the Shop to buy it into your Discard pile—it shuffles into your hand once your Deck empties!',
         cleared: false,
@@ -561,8 +562,7 @@ export function evaluateTutorialProgress(
     }
     // 分支 5：右下单行职业功法条升级教学——点亮 `highlightZone: 'lineage'`，消耗刚打怪掉落的玄铁战利品将《太白剑诀》永久升至 Lv2
     if (self.lineageLevel === 1) {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 5,
         totalSteps: 7,
         highlightZone: 'lineage',
@@ -577,8 +577,7 @@ export function evaluateTutorialProgress(
     }
     // 分支 6：右中七大境 21 阶厚积薄发连续突破教学——点亮 `highlightZone: 'realm'`，让玩家亲手连点 3 次突破按钮（练气前期 -> 中期 -> 后期 -> 筑基前期）
     if (self.realmIndex < 20) {
-      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
-    return {
+      return {
         stepIndex: 6,
         totalSteps: 7,
         highlightZone: 'realm',
@@ -609,14 +608,13 @@ export function evaluateTutorialProgress(
   // 试炼一通关判定：玩家成功跨入第 4 阶筑基前期（realmIndex >= 3），且通过《凝神洗髓术》+ 筑基破境洗髓奖励累计永久放逐至少 2 张基础弱牌
   if (stageId === 'trial_cleanse') {
     const cleared = self.realmIndex >= 3 && view.banishedCount >= 2;
-    // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
     return {
       highlightZone: cleared ? null : view.phase === 'PENDING_CHOICE' ? 'modal' : 'realm',
       stepLabelZh: cleared ? '🎉 试炼一通关' : '试炼一 · 洗髓与烧草破境',
       stepLabelEn: cleared ? '🎉 Trial I Cleared' : 'Trial I · Cleanse & Burn Herb',
       instructionZh: cleared
         ? '妙极！你永久删掉了 2 张普通基础牌，并靠“多烧 1 株灵草代替 3 点灵力”成功跨入筑基前期！'
-        : '提示：① 先打出底部《凝神洗髓术》（永久删掉弃牌堆 1 张基础牌，得 1 灵力）；② 在右中点击绿色【🌿 突破升级 → 筑基前期 (烧1草抵3灵)】，并在筑基奖励框再删 1 张基础牌！',
+        : '提示：① 先打出底部《凝神洗髓术》（永久删掉弃牌堆 1 张基础牌，得 1 灵力）；② 在右中点击绿色【🌿 突破升级 → 筑基前期 (烧1灵草抵3灵力)】，并在筑基奖励框再删 1 张基础牌！',
       instructionEn: cleared
         ? 'Cleared! You removed 2 basic cards and burned 1 extra Herb (= 3 Qi) to reach Foundation Early!'
         : 'Hint: 1) Play Cleanse Mantra (remove 1 basic card for +1 Qi); 2) Click green [🌿 Level Up (Burn 1 Herb)] and remove a 2nd basic card!',
@@ -630,14 +628,13 @@ export function evaluateTutorialProgress(
       (self.deckCardCounts?.auc_zhujidan ?? 0) > 0 ||
       (self.hand ?? []).some((c) => c.cardId === 'auc_zhujidan') ||
       self.treasures.some((t) => t.cardId === 'auc_zhujidan');
-    // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
     return {
       highlightZone: wonPill ? null : view.phase === 'TURN_MOVE' ? 'board' : 'hand',
       stepLabelZh: wonPill ? '🎉 试炼二通关' : '试炼二 · 坊市东道主之利',
       stepLabelEn: wonPill ? '🎉 Trial II Cleared' : 'Trial II · Market Host Discount',
       instructionZh: wonPill
-        ? '漂亮！你凭借坊市格东道主少付 1 石特权，用 3 枚灵石报出 4 石高价，将《筑基灵丹》直接收入个人抽牌堆最上面！'
-        : `提示：① 走 1 步踏入【${marketO3Zh}】占住坊市格；② 打完手牌结束回合让拍卖宝船进港；③ 挑选《筑基灵丹》起拍并果断喊出【4 灵石】（东道主实付仅 3 石，绝杀对手）！`,
+        ? '漂亮！你凭借坊市格东道主少付 1 灵石特权，用 3 枚灵石报出 4 灵石高价，将《筑基灵丹》直接收入个人抽牌堆最上面！'
+        : `提示：① 走 1 步踏入【${marketO3Zh}】占住坊市格；② 打完手牌结束回合让拍卖宝船进港；③ 挑选《筑基灵丹》起拍并果断喊出【4 灵石】（东道主实付仅 3 灵石，绝杀对手）！`,
       instructionEn: wonPill
         ? 'Cleared! Using the -1 Stone Market Host discount, you bid 4 Stones (paying 3) and put Foundation Pill on your Deck Top!'
         : `Hint: 1) Move onto [${marketO3En}]; 2) End Turn so the Boat triggers Auction; 3) Pick [Foundation Pill] and bid 4 Stones (paying 3)!`,
@@ -648,7 +645,6 @@ export function evaluateTutorialProgress(
   // 试炼三通关判定：玩家成功消耗双妖兽战利品将《太白剑诀》升级至第 3 级任一终极转职分支（诛仙剑狂或御剑谪仙）
   if (stageId === 'trial_branch') {
     const cleared = self.lineageLevel === 3;
-    // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
     return {
       highlightZone: cleared ? null : 'lineage',
       stepLabelZh: cleared ? '🎉 试炼三通关' : '试炼三 · 猎妖夺材双途转职',
@@ -720,7 +716,6 @@ export class TutorialTransport implements GameTransport {
   buildInitialEnvelope(): StateSyncEnvelope {
     const prio = getPriorityPlayerId(this.state);
     const legal = this.getFilteredLegalForHuman();
-    // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
     return {
       stateVersion: this.version,
       view: buildProjectedPlayerView(this.state, 'human_0', prio, legal, this.version),
@@ -744,6 +739,13 @@ export class TutorialTransport implements GameTransport {
   // 2. 检查是否满足序章第 6->7 步“破入筑基后掌门灌顶升至问鼎后期”的剧情跃迁触发条件（`prologueEmpowered` 布尔门闩确保全局仅触发唯一一次）；
   // 3. 将事件流经 `projectEventsForViewer` 雾化脱敏后广播给 UI，并按需调度下一拍陪练 AI 响应。
   async sendAction(action: GameAction): Promise<void> {
+    if (action.playerId === 'human_0') {
+      const allowed = this.getFilteredLegalForHuman();
+      const targetJson = JSON.stringify(action);
+      if (!allowed.some((candidate) => JSON.stringify(candidate) === targetJson)) {
+        throw new Error('当前教学步骤暂未解锁该操作，请按高亮指引行动');
+      }
+    }
     const res = applyAction(this.state, action);
     this.state = res.nextState;
 
@@ -824,12 +826,16 @@ export class TutorialTransport implements GameTransport {
     if (!bot?.isBot) return;
 
     this.aiTimer = setTimeout(() => {
-      const curPrio = getPriorityPlayerId(this.state);
-      if (!curPrio || curPrio === 'human_0') return;
-      const legal = getLegalActions(this.state, curPrio);
-      if (legal.length === 0) return;
-      const chosen = chooseTutorialBotAction(this.state, curPrio, legal);
-      void this.sendAction(chosen);
+      try {
+        const curPrio = getPriorityPlayerId(this.state);
+        if (!curPrio || curPrio === 'human_0') return;
+        const legal = getLegalActions(this.state, curPrio);
+        if (legal.length === 0) return;
+        const chosen = chooseTutorialBotAction(this.state, curPrio, legal);
+        void this.sendAction(chosen);
+      } catch {
+        // 教学陪练重置或快速切关期间忽略过期定时器竞争
+      }
     }, 260);
   }
 }

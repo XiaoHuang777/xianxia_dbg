@@ -212,8 +212,8 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
                     : '⚠️ 代价与风险：只要出手开抢，你的下一回合就要休息跳过一次；万一没打赢还要承受战败逃跑惩罚。'}
                   <br />•{' '}
                   {isEn
-                    ? 'Tip: Click "Peek Table" on top to check their Relics & Discard first!'
-                    : '💡 拿不准打不打得过？先点屏幕最上方的【👁️ 暂收卷轴】点开他头像看看法宝和弃牌堆！'}
+                    ? 'Tip: Click "Peek Table" on top to check their Relics & Discard on the side seats first!'
+                    : '💡 拿不准打不打得过？先点屏幕最上方的【👁️ 暂收卷轴】点开星盘两侧他的名牌看看法宝和弃牌堆！'}
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 12 }}>
@@ -289,8 +289,8 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
                 >
                   ⚠️{' '}
                   {isEn
-                    ? 'Warning: Escaping via Token shifts your position and interrupts Nascent Tribulation (+1 Herb refunded)!'
-                    : '护道警示：你正处于元婴护道期！若捏碎遁令突围移位，将中断本次元婴雷劫（退还 1 株灵草）！'}
+                    ? 'Warning: Escaping via Token shifts your position and interrupts Final Tribulation (+1 Herb refunded)!'
+                    : '护道警示：你正处于问鼎护道期！若捏碎遁令突围移位，将中断本次问鼎天劫（退还 1 株灵草）！'}
                 </div>
               )}
               <div style={{ color: '#94a3b8', fontSize: '0.88em' }}>
@@ -561,7 +561,9 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
       (a): a is Extract<GameAction, { type: 'CHOOSE_DEFEAT_OUTCOME' }> =>
         a.type === 'CHOOSE_DEFEAT_OUTCOME',
     );
-    const prevents = defeatActs.filter((a) => a.outcome === 'prevent_treasure');
+    const prevents = [...defeatActs.filter((a) => a.outcome === 'prevent_treasure')].sort(
+      (a, b) => Number(Boolean(a.targetOuterNodeId)) - Number(Boolean(b.targetOuterNodeId)),
+    );
     const escapes = defeatActs.filter((a) => a.outcome === 'pay_escape');
     const injuries = defeatActs.filter((a) => a.outcome === 'heavy_injury');
 
@@ -592,8 +594,8 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
             >
               ⚡{' '}
               {isEn
-                ? 'Tribulation Rule: Only [Donghuang Bell] in-place immunity preserves your Tribulation! Fleeing via Ransom Stones, Jade Token or Heavy Injury interrupts Tribulation (+1 Herb refunded).'
-                : '元婴护道铁律：唯有【东皇残钟】原地免罚可保住护道渡劫！使用【破财逃脱】【护身玉牌移位】或【重伤退回宗门】均会中断元婴护道（退还 1 株灵草）。'}
+                ? 'Tribulation Rule: Only [Eastern Emperor Bell] in-place immunity preserves your Tribulation! Fleeing via Ransom Stones, Jade Token or Heavy Injury interrupts Tribulation (+1 Herb refunded).'
+                : '问鼎护道铁律：唯有【东皇残钟】原地免罚可保住护道渡劫！使用【破财逃脱】【护身玉牌移位】或【重伤退回宗门】均会中断问鼎护道（退还 1 株灵草）。'}
             </div>
           )}
 
@@ -604,7 +606,7 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
                 ① {isEn ? 'Protective Relic (Negate defeat penalties):' : '激发护身至宝（免除战败扣血与买命钱）：'}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {prevents.slice(0, 6).map((act, i) => (
+                {prevents.map((act, i) => (
                   <button key={i} className="xx-btn xx-btn-gold" onClick={() => onAction(act)}>
                     🛡️{' '}
                     {act.targetOuterNodeId
@@ -612,7 +614,7 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
                           bundle.nodes[act.targetOuterNodeId]?.name
                         }${self.tribulationPending ? (isEn ? ' (Interrupts Trib)' : ' (中断护道)') : ''}`
                       : isEn
-                        ? 'Donghuang Bell (Stay Unharmed & Keep Trib!)'
+                        ? 'Eastern Emperor Bell (Stay Unharmed & Keep Trib!)'
                         : '东皇残钟（无损留原地 · 保住护道！）'}
                   </button>
                 ))}
@@ -627,7 +629,7 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
               {isEn
                 ? `Pay Ransom Escape (Pay exactly ${exactEscapeCost} Stones to [${winner?.name ?? ''}] & move to empty Outer node):`
                 : `破财消灾（向胜者【${winner?.name ?? ''}】支付 ${exactEscapeCost} 枚买命灵石，无损移至外圈无人空格${
-                    self.tribulationPending ? ' · 中断护道退1草' : ''
+                    self.tribulationPending ? ' · 中断护道退1株灵草' : ''
                   }）：`}
             </div>
             {escapes.length > 0 ? (
@@ -638,7 +640,7 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
                     className="xx-btn xx-btn-jade"
                     onClick={() => onAction(act)}
                   >
-                    💎 {isEn ? `Pay ${exactEscapeCost} St →` : `付 ${exactEscapeCost} 石 → 遁往`}{' '}
+                    💎 {isEn ? `Pay ${exactEscapeCost} Stones →` : `付 ${exactEscapeCost} 灵石 → 遁往`}{' '}
                     {bundle.nodes[act.targetOuterNodeId!]?.name} ({act.targetOuterNodeId})
                   </button>
                 ))}
@@ -660,7 +662,7 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
                 ? `Heavy Injury (${self.realmIndex === 0 ? '-2 Dao Base at Qi 1!' : '-1 Dao Base & -1 Minor Realm'}, retreat to Inner Sect & refill Escape Token to 1):`
                 : `重伤损道（${
                     self.realmIndex === 0 ? '练气初期无阶可跌，直接重扣 2 点道基！' : '扣 1 点道基并跌 1 小阶'
-                  }，退回内圈宗门补满 1 枚遁令，并被胜者掠夺 1 草或 1 战利品）：`}
+                  }，退回内圈宗门补满 1 枚遁令，并被胜者掠夺 1 株灵草或 1 件战利品）：`}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {injuries.map((act) => (
@@ -669,7 +671,7 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
                   className="xx-btn xx-btn-danger"
                   onClick={() => onAction(act)}
                 >
-                  退回 {bundle.nodes[act.targetInnerNodeId!]?.name}
+                  {isEn ? 'Retreat to' : '退回'} {bundle.nodes[act.targetInnerNodeId!]?.name}
                 </button>
               ))}
             </div>

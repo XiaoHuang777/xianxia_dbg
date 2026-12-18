@@ -39,7 +39,7 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ locale, onClose }) =
             FIRST STEP TO IMMORTALITY · STEAM COMMERCIAL EDITION
           </div>
           <h2 style={{ margin: '6px 0 4px', color: '#fffbeb', fontFamily: 'var(--font-serif)' }}>
-            《修仙第一步》v0.3.3 · 鸣谢名录
+            {isZh ? '《修仙第一步》v0.3.7 · 鸣谢名录' : 'First Step to Immortality v0.3.7 · Credits'}
           </h2>
           <div style={{ fontSize: 'calc(13 * var(--u))', color: 'var(--text-secondary)' }}>
             {isZh

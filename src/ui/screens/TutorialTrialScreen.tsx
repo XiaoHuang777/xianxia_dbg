@@ -67,10 +67,6 @@ export interface TutorialTrialScreenProps {
   initialStageId?: TutorialStageConfig['id'] | null;
   onOpenSettings: () => void;
   onOpenRulebook: () => void;
-  onToggleFullscreen: () => void;
-  onCycleFontZoom: () => void;
-  onToggleLocale: () => void;
-  onToggleAnimSpeed: () => void;
   onBackToHub: () => void;
 }
 
@@ -81,10 +77,6 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
   initialStageId = null,
   onOpenSettings,
   onOpenRulebook,
-  onToggleFullscreen,
-  onCycleFontZoom,
-  onToggleLocale,
-  onToggleAnimSpeed,
   onBackToHub,
 }) => {
   const isZh = locale === 'zh-CN';
@@ -101,6 +93,8 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
   const [prompt, setPrompt] = useState<TutorialDynamicPrompt | null>(null);
   // 序章开场「10 秒看懂《修仙第一步》基本游玩逻辑」三图导览弹窗开关
   const [showCoreLogicModal, setShowCoreLogicModal] = useState(false);
+  // 试炼重置递增键：点击重置本关或切换关卡时强制重挂载 GameTable，清空旧战报与瞬态引用
+  const [stageRunKey, setStageRunKey] = useState(0);
 
   // 启动或一键重置指定教学/残局试炼关卡：先销毁旧传输实例再按固定关卡种子重建初始残局，序章自动展开三图基本逻辑导览
   const launchStage = (stage: TutorialStageConfig, showIntro = stage.id === 'prologue') => {
@@ -112,6 +106,7 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
     setInitialEnv(env);
     setPrompt(evaluateTutorialProgress(stage.id, env.view));
     setShowCoreLogicModal(showIntro);
+    setStageRunKey((k) => k + 1);
   };
 
   // 首次启动直通序章生命周期：若由首启弹窗传入 `initialStageId="prologue"` 则直接进桌，卸载时断开教学传输器
@@ -145,8 +140,10 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
     return (
       <>
         <GameTable
+          key={`${activeStage.id}_${stageRunKey}`}
           transport={transport}
           initialEnvelope={initialEnv}
+          matchMeta={{ mode: 'tutorial', seed: 0, difficulty: 'easy', tribulationTier: 0 }}
           tutorialHighlightZone={showCoreLogicModal ? null : prompt.highlightZone}
           displayPrefs={displayPrefs}
           locale={locale}
@@ -154,10 +151,6 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
           onOpenSettings={onOpenSettings}
           onOpenRulebook={onOpenRulebook}
           onRestartSolo={() => launchStage(activeStage, false)}
-          onToggleFullscreen={onToggleFullscreen}
-          onCycleFontZoom={onCycleFontZoom}
-          onToggleLocale={onToggleLocale}
-          onToggleAnimSpeed={onToggleAnimSpeed}
           onExitToMenu={() => {
             transport.disconnect();
             setTransport(null);

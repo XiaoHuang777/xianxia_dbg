@@ -162,6 +162,43 @@ describe('规则 1：双环空间权限与内圈 2 回合强制出山', () => {
     if (fourthTurnMoves[0].type === 'MOVE') {
       expect(fourthTurnMoves[0].targetNodeId).toBe('O-1');
     }
+
+    // 出山至 O-1 后，下一回合从山门走 1 步退回内圈宗门 I-1，验证回宗后同样允许连续原地闭关满 3 回合（而非少 1 回合）
+    const drain = (s: typeof state) => {
+      let cur = s;
+      if (cur.phase === 'AUCTION_SELECT') {
+        const owner = cur.auction!.initiatorId;
+        cur = applyAction(cur, getLegalActions(cur, owner)[0]).nextState;
+        while (cur.phase === 'AUCTION_BID') {
+          const bidOwner = cur.auction!.currentTurnPlayerId;
+          cur = applyAction(cur, { type: 'AUCTION_PLACE_BID', playerId: bidOwner, bid: null }).nextState;
+        }
+      }
+      return cur;
+    };
+    state = applyAction({ ...state, nodeEncounters: {} }, fourthTurnMoves[0]).nextState;
+    state = drain(applyAction(state, { type: 'END_TURN', playerId: 'p1' }).nextState);
+    state = applyAction(state, getLegalActions(state, 'p2').find((a) => a.type === 'MOVE')!).nextState;
+    state = drain(applyAction(state, { type: 'END_TURN', playerId: 'p2' }).nextState);
+
+    const backToSect = getLegalActions(state, 'p1').find(
+      (a) => a.type === 'MOVE' && a.targetNodeId === 'I-1',
+    )!;
+    state = applyAction(state, backToSect).nextState;
+    state = drain(applyAction(state, { type: 'END_TURN', playerId: 'p1' }).nextState);
+    state = applyAction(state, getLegalActions(state, 'p2').find((a) => a.type === 'MOVE')!).nextState;
+    state = drain(applyAction(state, { type: 'END_TURN', playerId: 'p2' }).nextState);
+
+    for (let stay = 1; stay <= 3; stay++) {
+      const stayMove = getLegalActions(state, 'p1').find(
+        (a) => a.type === 'MOVE' && a.targetNodeId === 'I-1',
+      );
+      expect(stayMove).toBeDefined();
+      state = applyAction(state, stayMove!).nextState;
+      state = drain(applyAction(state, { type: 'END_TURN', playerId: 'p1' }).nextState);
+      state = applyAction(state, getLegalActions(state, 'p2').find((a) => a.type === 'MOVE')!).nextState;
+      state = drain(applyAction(state, { type: 'END_TURN', playerId: 'p2' }).nextState);
+    }
   });
 });
 

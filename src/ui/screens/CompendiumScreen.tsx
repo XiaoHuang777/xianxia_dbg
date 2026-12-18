@@ -118,9 +118,13 @@ export const CompendiumScreen: React.FC<CompendiumScreenProps> = ({ locale, onBa
     });
   }, [db.cards, bundle.cards, sourceFilter, catFilter, keyword]);
 
-  // 统计不重复典籍总种数与当前账号实战已识破的种数，驱动主标题下方收集进度回显
+  // 统计不重复典籍总种数、各牌堆真实实体印量与当前账号实战已识破的种数（动态聚合配表，杜绝硬编码张数过期）
   const totalUniqueCards = db.cards.length;
   const discoveredUniqueCount = db.cards.filter((c) => (profile.discoveredCards[c.id] ?? 0) > 0).length;
+  const innerCopies = db.cards.filter((c) => c.deckSource === 'inner').reduce((s, c) => s + c.copies, 0);
+  const outerCopies = db.cards.filter((c) => c.deckSource === 'outer').reduce((s, c) => s + c.copies, 0);
+  const auctionCopies = db.cards.filter((c) => c.deckSource === 'auction').reduce((s, c) => s + c.copies, 0);
+  const totalCopies = db.cards.reduce((s, c) => s + c.copies, 0);
 
   return (
     <div className="xx-menu-screen">
@@ -152,8 +156,8 @@ export const CompendiumScreen: React.FC<CompendiumScreenProps> = ({ locale, onBa
             </h2>
             <div style={{ fontSize: 'calc(12.5 * var(--u))', color: 'var(--text-secondary)', marginTop: 2 }}>
               {isZh
-                ? `实战已识破典籍种类：${discoveredUniqueCount} / ${totalUniqueCards} 种（全牌池总计 158+4 张实体卡）`
-                : `Discovered Unique Cards: ${discoveredUniqueCount} / ${totalUniqueCards}`}
+                ? `实战已识破典籍种类：${discoveredUniqueCount} / ${totalUniqueCards} 种（全牌池总计 ${totalCopies} 张实体卡）`
+                : `Discovered Unique Cards: ${discoveredUniqueCount} / ${totalUniqueCards} (${totalCopies} total copies)`}
             </div>
           </div>
 
@@ -197,9 +201,9 @@ export const CompendiumScreen: React.FC<CompendiumScreenProps> = ({ locale, onBa
                   [
                     { id: 'all', zh: '全部牌堆', en: 'All Decks' },
                     { id: 'starter', zh: '起始与本命', en: 'Starter & Sig' },
-                    { id: 'inner', zh: '内圈宗门(24)', en: 'Inner Sect' },
-                    { id: 'outer', zh: '外圈大荒(54)', en: 'Outer Wilds' },
-                    { id: 'auction', zh: '万宝坊市(18)', en: 'Market Relics' },
+                    { id: 'inner', zh: `内圈宗门(${innerCopies})`, en: `Inner Sect(${innerCopies})` },
+                    { id: 'outer', zh: `外圈大荒(${outerCopies})`, en: `Outer Wilds(${outerCopies})` },
+                    { id: 'auction', zh: `万宝坊市(${auctionCopies})`, en: `Market Relics(${auctionCopies})` },
                   ] as const
                 ).map((s) => (
                   <button
@@ -322,30 +326,37 @@ export const CompendiumScreen: React.FC<CompendiumScreenProps> = ({ locale, onBa
                   }}
                 >
                   <div style={{ fontSize: '1.15em', fontWeight: 800, color: '#facc15' }}>
-                    {lt?.name} · 《{lt?.artName}》
+                    {lt?.name} · {isZh ? `《${lt?.artName}》` : lt?.artName}
                   </div>
                   <div>
-                    <strong>Lv1（战{l.lv1.combat}/移{l.lv1.move}）：</strong>
+                    <strong>
+                      {isZh
+                        ? `Lv1（⚔️战力 ${l.lv1.combat} · 👣步数 ${l.lv1.move}）：`
+                        : `Lv1 (⚔️Power ${l.lv1.combat} · 👣Move ${l.lv1.move}): `}
+                    </strong>
                     {lt?.lv1Desc}
                   </div>
                   <div>
                     <strong style={{ color: '#34d399' }}>
-                      Lv2（战{l.lv2.combat}/移{l.lv2.move} · {l.lv2.reqExp}经+
-                      {l.lv2.reqMaterials.map((m) => bundle.materials[m]).join('/')}）：
+                      {isZh
+                        ? `Lv2（⚔️战力 ${l.lv2.combat} · 👣步数 ${l.lv2.move} · 需 ${l.lv2.reqExp} 经验 + ${l.lv2.reqMaterials.map((m) => bundle.materials[m]).join('/')}）：`
+                        : `Lv2 (⚔️Power ${l.lv2.combat} · 👣Move ${l.lv2.move} · ${l.lv2.reqExp} EXP + ${l.lv2.reqMaterials.map((m) => bundle.materials[m]).join('/')}): `}
                     </strong>
                     {lt?.lv2Desc}
                   </div>
                   <div style={{ color: '#fde68a' }}>
                     <strong>
-                      Lv3-A【{lt?.lv3AName}】（战{l.lv3A.combat}/移{l.lv3A.move} ·{' '}
-                      {l.lv3A.reqMaterials.map((m) => bundle.materials[m]).join('+')}）：
+                      {isZh
+                        ? `Lv3-A【${lt?.lv3AName}】（⚔️战力 ${l.lv3A.combat} · 👣步数 ${l.lv3A.move} · 需 ${l.lv3A.reqExp} 经验 + ${l.lv3A.reqMaterials.map((m) => bundle.materials[m]).join('+')}）：`
+                        : `Lv3-A [${lt?.lv3AName}] (⚔️Power ${l.lv3A.combat} · 👣Move ${l.lv3A.move} · ${l.lv3A.reqExp} EXP + ${l.lv3A.reqMaterials.map((m) => bundle.materials[m]).join('+')}): `}
                     </strong>
                     {lt?.lv3ADesc}
                   </div>
                   <div style={{ color: '#7dd3fc' }}>
                     <strong>
-                      Lv3-B【{lt?.lv3BName}】（战{l.lv3B.combat}/移{l.lv3B.move} ·{' '}
-                      {l.lv3B.reqMaterials.map((m) => bundle.materials[m]).join('+')}）：
+                      {isZh
+                        ? `Lv3-B【${lt?.lv3BName}】（⚔️战力 ${l.lv3B.combat} · 👣步数 ${l.lv3B.move} · 需 ${l.lv3B.reqExp} 经验 + ${l.lv3B.reqMaterials.map((m) => bundle.materials[m]).join('+')}）：`
+                        : `Lv3-B [${lt?.lv3BName}] (⚔️Power ${l.lv3B.combat} · 👣Move ${l.lv3B.move} · ${l.lv3B.reqExp} EXP + ${l.lv3B.reqMaterials.map((m) => bundle.materials[m]).join('+')}): `}
                     </strong>
                     {lt?.lv3BDesc}
                   </div>
@@ -398,7 +409,7 @@ export const CompendiumScreen: React.FC<CompendiumScreenProps> = ({ locale, onBa
                     </div>
                   )}
                   <div style={{ fontWeight: 800, color: '#e9d5ff', fontSize: '1.06em' }}>
-                    📜 《{et?.name}》
+                    📜 {isZh ? `《${et?.name}》` : et?.name}
                   </div>
                   <div style={{ color: '#a7f3d0' }}>
                     <strong>A：</strong>
@@ -407,7 +418,11 @@ export const CompendiumScreen: React.FC<CompendiumScreenProps> = ({ locale, onBa
                   <div style={{ color: '#fde68a' }}>
                     <strong>B：</strong>
                     {et?.optB}
-                    {enc.optionB.rollTarget ? `（两颗骰子凑够 ${enc.optionB.rollTarget} 点）` : ''}
+                    {enc.optionB.rollTarget
+                      ? isZh
+                        ? `（两颗骰子凑够 ${enc.optionB.rollTarget} 点）`
+                        : ` (Roll ${enc.optionB.rollTarget} or higher on 2 dice)`
+                      : ''}
                   </div>
                 </div>
               );

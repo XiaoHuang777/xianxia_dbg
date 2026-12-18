@@ -32,9 +32,17 @@ export function chooseAiActionFromView(
 
   let bestAction = legalActions[0];
   let bestScore = Number.NEGATIVE_INFINITY;
+  const isEasy = view.aiDifficulty === 'easy';
 
-  for (const act of legalActions) {
-    const s = scoreLegalAction(view, self, act, activeProfile);
+  for (let i = 0; i < legalActions.length; i++) {
+    const act = legalActions[i];
+    let s = scoreLegalAction(view, self, act, activeProfile);
+    // 初窥门径（easy）温度抖动：基于公开视图版本号与动作序号混入 [-7, +7] 确定性扰动（零消耗权威 RNG），
+    // 使新手难度下的 AI 走位与购牌更具松弛容错感，同时不改变出牌/破境大类优先级且保证回放确定性。
+    if (isEasy && act.type !== 'END_TURN' && act.type !== 'UNEQUIP_CYCLE_TREASURE' && s > 0) {
+      const hash = (((view.stateVersion * 2654435761) ^ ((view.round + 1) * 374761393) ^ ((i + 1) * 668265263)) >>> 0) % 15;
+      s += hash - 7;
+    }
     if (s > bestScore) {
       bestScore = s;
       bestAction = act;

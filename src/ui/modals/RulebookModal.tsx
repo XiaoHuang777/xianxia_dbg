@@ -161,7 +161,7 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
                     : 'Play hand cards in optimal order, buy cards, defeat Monsters, equip Relics, chain unlimited Realm level-ups, or hold 1 card for next turn!'}
                 </div>
                 <div>
-                  • {isZh ? '回合末临时【灵力】【法力】清零并重抽 5 张手牌；【灵石】与【灵草（上限4株）】跨回合永久保留！' : 'Qi & Mana reset at turn end (redraw 5 cards); Stones & Herbs (cap 4) persist across turns!'}
+                  • {isZh ? '回合末临时【灵力】【法力】清零并重抽 5 张手牌；【灵石】与【灵草】（无携带上限）跨回合永久保留！' : 'Qi & Mana reset at turn end (redraw 5 cards); Stones & Herbs (no carry cap) persist across turns!'}
                 </div>
               </div>
             </>
@@ -180,7 +180,7 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
                   • {isZh ? '每座宗门仅与正对外圈【山门格】（I-1↔O-1、I-2↔O-4、I-3↔O-7、I-4↔O-10）相连；无论出宗门还是从山门退入宗门，单次均【只能移动 1 格】！' : 'Entering or exiting a Sect via its paired Gate (O-1/O-4/O-7/O-10) is strictly a 1-step move.'}
                 </div>
                 <div>
-                  • {isZh ? '身处宗门内可选择【0 步原地闭关】（连续待满 2 回合后，第 3 回合开始时强制走 1 步出山）。' : 'Inside a Sect you may stay 0 steps in place for up to 2 consecutive turns.'}
+                  • {isZh ? '身处宗门内可选择【0 步原地闭关】（最多连续原地待 3 回合，待满后下回合须走 1 步出山）。' : 'Inside a Sect you may stay 0 steps in place for up to 3 consecutive turns.'}
                 </div>
               </div>
               <div>
@@ -261,7 +261,7 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
                 </strong>
                 <div>
                   • <strong>{isZh ? '暗藏纳戒' : 'Concealed Ring'}</strong>：
-                  {isZh ? '装备纯战斗攻防法宝时默认藏在纳戒戒指里（对手仅见❓暗藏纳戒），直至正式开打或引来终极天劫时才当场翻开！点顶栏任意对手头像可随时查看其公开弃牌堆与法宝。' : 'Combat relics equip face-down as Concealed Ring (❓) until a Duel or Tribulation reveals them!'}
+                  {isZh ? '装备纯战斗攻防法宝时默认藏在纳戒戒指里（对手仅见❓暗藏纳戒），直至正式开打或引来终极天劫时才当场翻开！点星盘两侧任意道友名牌可随时查看其公开弃牌堆与法宝。' : 'Combat relics equip face-down as Concealed Ring (❓) until a Duel or Tribulation reveals them! Click any cultivator card beside the Star Board to inspect their Relics & Discard.'}
                 </div>
                 <div>
                   • <strong>{isZh ? '杀人夺宝与暂收卷轴' : 'Snatch & Peek Table'}</strong>：
@@ -291,7 +291,7 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
                   ✦ {isZh ? '猎妖夺材与六大流派 Lv3 双分支公开转职' : 'Monster Trophies & Lv3 Dual-Branch Ascension'}
                 </strong>
                 <div>
-                  • {isZh ? '花费法力斩杀外圈妖兽可得灵石与战利品（含 1~2 经验及玄铁/妖丹/灵蕴材料）。凑满【2 经验 + 1 本派核心材】升 Lv2；凑满【4 经验 + 2 指定材】永久转职 Lv3-A 或 Lv3-B 分支（顶栏与战报全桌公开威名）！' : 'Slay Outer Monsters for EXP & materials: 2 EXP + 1 core material -> Lv2; 4 EXP + 2 materials -> permanent Lv3-A or Lv3-B branch!'}
+                  • {isZh ? '花费法力斩杀外圈妖兽可得灵石与战利品（含 1~2 经验及玄铁/妖丹/灵蕴材料）。凑满【2 经验 + 1 本派核心材】升 Lv2；凑满【4 经验 + 2 指定材】永久转职 Lv3-A 或 Lv3-B 分支（星盘名牌与战报全桌公开威名）！' : 'Slay Outer Monsters for EXP & materials: 2 EXP + 1 core material -> Lv2; 4 EXP + 2 materials -> permanent Lv3-A or Lv3-B branch!'}
                 </div>
               </div>
               <div>

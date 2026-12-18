@@ -57,7 +57,46 @@ import type {
   StateSyncEnvelope,
 } from '../shared/transport';
 import type { FullGameState } from '../shared/types';
-import { encodeCheckpointState, restoreFromMigrationCheckpoint } from './host-migration';
+import {
+  electNextHostPlayerId,
+  encodeCheckpointState,
+  restoreFromMigrationCheckpoint,
+} from './host-migration';
+
+/**
+ * 为在线多人对局混入操作系统级密码学真随机熵（CSPRNG），阻断通过历史种子推演未来骰点与洗牌序列的外挂。
+ * 单机存档与确定性回归单测默认关闭此项以维持 100% 种子可重放性；联机大厅与 Steam SDR 默认开启。
+ */
+function mixCryptographicEntropy(prevSeed: number): number {
+  let fresh = 0;
+  if (
+    typeof globalThis.crypto !== 'undefined' &&
+    typeof globalThis.crypto.getRandomValues === 'function'
+  ) {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    fresh = buf[0] >>> 0;
+  } else {
+    fresh = ((Math.random() * 0x100000000) >>> 0) ^ (Date.now() >>> 0);
+  }
+  const mixed = ((prevSeed ^ fresh) + 0x9e3779b9) >>> 0;
+  return mixed === 0 ? 0x6d2b79f5 : mixed;
+}
+
+/** 从候选合法动作集中挑选零风险保守兜底项（供防烧绳超时与 AI 异常容错共用，严防误烧东皇残钟） */
+function pickConservativeFallbackAction(legal: readonly GameAction[]): GameAction {
+  return (
+    legal.find((a) => a.type === 'USE_ESCAPE_TOKEN' && !a.useToken) ??
+    legal.find((a) => a.type === 'DECLARE_SNATCH' && !a.snatch) ??
+    legal.find((a) => a.type === 'AUCTION_PLACE_BID' && a.bid === null) ??
+    legal.find((a) => a.type === 'COMBAT_REACT' && a.reactionType === 'pass') ??
+    legal.find((a) => a.type === 'CHOOSE_DEFEAT_OUTCOME' && a.outcome === 'pay_escape') ??
+    legal.find((a) => a.type === 'CHOOSE_DEFEAT_OUTCOME' && a.outcome === 'heavy_injury') ??
+    legal.find((a) => a.type === 'END_TURN' && !a.keepCardInstanceId) ??
+    legal.find((a) => a.type === 'END_TURN') ??
+    legal[0]
+  );
+}
 
 export interface RoomControllerOptions {
   hostPlayerId: string;
@@ -67,6 +106,8 @@ export interface RoomControllerOptions {
   autoStepAiDelayMs?: number | null;
   /** 是否启用联机防烧绳回合限时保护（单机默认 false 零限时压力，联机默认 true） */
   enableRopeTimer?: boolean;
+  /** 是否在每次联机动作结算前向 PRNG 注入密码学随机新熵（联机默认 true 防算骰，单机/单测默认 false 保重放） */
+  enableOnlineRngReseed?: boolean;
   /** 联机常规移动与行动主阶段总限时（单位：毫秒，默认 75_000ms = 75 秒） */
   turnTimeoutMs?: number;
   /** 联机跨玩家中断或二次点选窗口限时（单位：毫秒，默认 15_000ms = 15 秒） */
@@ -87,6 +128,7 @@ export class RoomController {
   private readonly takeoverTimeoutMs: number;
   private readonly autoStepAiDelayMs: number | null;
   private readonly enableRopeTimer: boolean;
+  private readonly enableOnlineRngReseed: boolean;
   private readonly turnTimeoutMs: number;
   private readonly interruptTimeoutMs: number;
   private readonly onDeliverSync: RoomControllerOptions['onDeliverSync'];
@@ -112,6 +154,7 @@ export class RoomController {
     this.autoStepAiDelayMs =
       options.autoStepAiDelayMs === undefined ? 380 : options.autoStepAiDelayMs;
     this.enableRopeTimer = options.enableRopeTimer ?? false;
+    this.enableOnlineRngReseed = options.enableOnlineRngReseed ?? false;
     this.turnTimeoutMs = options.turnTimeoutMs ?? 75_000;
     this.interruptTimeoutMs = options.interruptTimeoutMs ?? 15_000;
     this.onDeliverSync = options.onDeliverSync;
@@ -175,6 +218,14 @@ export class RoomController {
       ...roomOptions,
       hostPlayerId: newHostId,
     });
+    // 补记在房主掉线前便已处于离线等待期（connected=false && !aiTakeover）的其他客机断线起始时刻，
+    // 确保新房主接管后其 30 秒超时转 AI 托管计时器能够可靠闭合，绝不无限挂起。
+    const migratedAt = Date.now();
+    for (const seat of updatedSeats) {
+      if (!seat.isBot && !seat.connected && !seat.aiTakeover) {
+        room.disconnectedAtMs.set(seat.playerId, migratedAt);
+      }
+    }
     room.refreshRopeDeadline();
     room.broadcastAll([]);
     room.scheduleAiStepIfNeeded();
@@ -257,18 +308,36 @@ export class RoomController {
     const legal = getLegalActions(this.state, priorityId);
     if (legal.length === 0) return false;
 
-    const safeDefault =
-      legal.find((a) => a.type === 'USE_ESCAPE_TOKEN' && !a.useToken) ??
-      legal.find((a) => a.type === 'DECLARE_SNATCH' && !a.snatch) ??
-      legal.find((a) => a.type === 'AUCTION_PLACE_BID' && a.bid === null) ??
-      legal.find((a) => a.type === 'COMBAT_REACT' && a.reactionType === 'pass') ??
-      legal.find((a) => a.type === 'END_TURN') ??
-      legal[0];
+    const safeDefault = pickConservativeFallbackAction(legal);
 
     // 强制清空当前窗口标识，确保下一步重新计算新一轮倒计时
     this.currentRopeWindowKey = null;
     this.commitActionAndBroadcast(safeDefault);
     return true;
+  }
+
+  /**
+   * 当远端客机因网络延迟或快速双击提交了过期/越权动作时，向该客机单向回推当前状态帧与拒绝提示，
+   * 既避免权威房主进程抛未捕获异常，又让客机 UI 立即对齐最新权威视图。
+   */
+  sendRejectionToPlayer(recipientPlayerId: string, reason: string): void {
+    if (this.disposed) return;
+    const seat = this.seats.find((s) => s.playerId === recipientPlayerId);
+    if (!seat || seat.isBot || !seat.connected) return;
+    const envelope: StateSyncEnvelope = {
+      stateVersion: this.stateVersion,
+      view: projectPlayerView(this.state, recipientPlayerId, this.stateVersion),
+      events: [],
+      seats: this.getSeats(),
+      hostPlayerId: this.hostPlayerId,
+      turnDeadlineMs: this.turnDeadlineMs,
+      actionRejected: {
+        playerId: recipientPlayerId,
+        reason,
+        atMs: Date.now(),
+      },
+    };
+    this.onDeliverSync(recipientPlayerId, envelope);
   }
 
   /** 记录某名真人客机断线时间戳（30 秒宽限期内保留席位等待闪断重连） */
@@ -321,7 +390,14 @@ export class RoomController {
       return false;
     }
 
-    const aiAction = chooseAiActionForState(this.state, priorityId, seat.botProfile);
+    let aiAction: GameAction;
+    try {
+      aiAction = chooseAiActionForState(this.state, priorityId, seat.botProfile);
+    } catch {
+      const legal = getLegalActions(this.state, priorityId);
+      if (legal.length === 0) return false;
+      aiAction = pickConservativeFallbackAction(legal);
+    }
     this.commitActionAndBroadcast(aiAction);
     return true;
   }
@@ -368,7 +444,10 @@ export class RoomController {
   }
 
   private commitActionAndBroadcast(action: GameAction): void {
-    const { nextState, events } = applyAction(this.state, action);
+    const inputState = this.enableOnlineRngReseed
+      ? { ...this.state, rngState: mixCryptographicEntropy(this.state.rngState) }
+      : this.state;
+    const { nextState, events } = applyAction(inputState, action);
     this.state = nextState;
     this.stateVersion += 1;
 
@@ -394,7 +473,11 @@ export class RoomController {
 
     this.aiTimer = setTimeout(() => {
       this.aiTimer = null;
-      this.stepAiOnce();
+      try {
+        this.stepAiOnce();
+      } catch {
+        // 后台异步步进异常已在 stepAiOnce 内降级为保守动作，此处兜底吞掉防止定时器链路中断
+      }
     }, this.autoStepAiDelayMs);
   }
 
@@ -402,6 +485,7 @@ export class RoomController {
     events: GameEvent[],
     quickChat?: StateSyncEnvelope['quickChat'],
   ): void {
+    const designatedSuccessorId = electNextHostPlayerId(this.seats, this.hostPlayerId);
     const checkpoint: MigrationCheckpoint = {
       matchId: this.state.matchId,
       stateVersion: this.stateVersion,
@@ -411,13 +495,17 @@ export class RoomController {
 
     for (const seat of this.seats) {
       if (seat.isBot || !seat.connected) continue;
+      // 最小权限原则：仅房主本人与唯一第一顺位容灾继承席位携带检查点（WebSocket 中继还会进一步托管剥离直至房主真断线），
+      // 其余旁观/后续席位一律置 checkpoint: undefined，阻断多余节点接触完整状态。
+      const canReceiveCheckpoint =
+        seat.playerId === this.hostPlayerId || seat.playerId === designatedSuccessorId;
       const envelope: StateSyncEnvelope = {
         stateVersion: this.stateVersion,
         view: projectPlayerView(this.state, seat.playerId, this.stateVersion),
         events: projectEventsForViewer(events, seat.playerId),
         seats: this.getSeats(),
         hostPlayerId: this.hostPlayerId,
-        checkpoint,
+        checkpoint: canReceiveCheckpoint ? checkpoint : undefined,
         turnDeadlineMs: this.turnDeadlineMs,
         quickChat,
       };

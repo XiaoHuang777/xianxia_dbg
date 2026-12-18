@@ -36,9 +36,38 @@
 // - 来自个人弃牌堆的候选卡底部标注 `[弃牌堆]`，优先放逐弃牌堆中的吐纳诀/御气术既能提纯下轮洗牌质量，又不损失当回合手头可用灵力！
 // - 破筑基（realmIndex=3）洗髓仅开放 `isBasic === true` 的基础牌入池；破结丹（realmIndex=6）与高阶洗髓法术开放手牌及弃牌堆任意过时过渡牌入池。
 // - 当候选池为空（例如极限精简流玩家手牌与弃牌堆已无符合条件可删之牌）时，引擎不会压入空挂起项，直接无感跳过弹窗防止空框打断节奏。
+// v0.3.7 多张手牌弃置兼容、全称单位与双语化升级契约：
+// 1. 多张弃牌自适应交互（`DISCARD_HAND`）：
+//    - 当 `needCount <= 1`（如阵符修本命卡《卜算天机》弃 1 张）时，保持零确认的“单击卡牌即刻弃置”丝滑手感；
+//    - 当未来扩展牌或复合效果下发 `pc.count >= 2` 多张强制弃牌时，自动切换为与 `BANISH_CARDS` 一致的多选勾选态 + 【确认弃置所选 (k/N 张)】主按钮；
+//    - 若引擎为防组合爆炸仅枚举了同名副本代表动作，前端在选满 `needCount` 张后支持直接按已勾选 `selectedBanishIds` 组装标准 `RESOLVE_DISCARD_HAND` 提交，前后端无缝闭环！
+// 2. 暂收卷轴草稿态保持：
+//    - 配合 `ModalRouter` 折叠态 `display: none` 常驻挂载，玩家在洗髓勾选 1 张废牌后点击顶部【暂收卷轴】查看左下抽牌堆构成，展开后原勾选状态 100% 保留不丢失；
+// 3. 零单字缩略与全双语覆盖：
+//    - 全部 6 类战术子面板（弃手牌 / 洗髓删牌 / 缩地成寸瞬移 / 免费抓外圈牌 / 毒蛊买解药 / 胜者搜刮战利品）均内置完整 `zh-CN / en-US` 文案，
+//      并将战利品搜刮标签统一写为完整双字单位（如 `2点经验`、`1 株灵草`、`1 枚灵石`），消除旧版单字“经/石”缩略。
+// 4. 六类子面板输入动作与输出提交载荷速查表：
+//    - `DISCARD_HAND`    -> 单选或勾选 `needCount` 张手牌后提交 `{ type: 'RESOLVE_DISCARD_HAND', playerId, instanceIds }`；
+//    - `BANISH_CARDS`    -> 跨手牌与弃牌堆勾选 `0..maxCount` 张废牌后提交 `{ type: 'RESOLVE_BANISH_CARDS', playerId, instanceIds }`；
+//    - `TELEPORT_OUTER`  -> 点选 1~2 步可达外圈节点（或原地留守 `targetNodeId: null`）提交 `RESOLVE_TELEPORT`；
+//    - `CLAIM_OUTER_CARD`-> 点选外圈非妖兽牌提交 `RESOLVE_CLAIM_OUTER_CARD`（按 `destination` 直入手牌或弃牌堆，且不触发邻格夺宝）；
+//    - `POISON_RESPONSE` -> 二选一提交 `RESOLVE_POISON_RESPONSE`（`payStones: true` 交 2 灵石免毒，或 `false` 承接下回合少抽 2 牌与易伤）；
+//    - `LOOT_DEFEATED`   -> 决斗重伤胜者提交 `RESOLVE_LOOT_CHOICE`（优先挑败者灵草或指定材料战利品，败者两空时领公共堆 1 枚灵石保底）。
+// 5. 悬停高清检视无缝穿透：
+//    - 本弹窗内所有 `<CardView />` 均保留完整的 `onMouseEnter -> setInspectedTarget` 联动，鼠标移上候选卡即可在左下 `z-index: 95` 浮层阅读无截断大字原文。
+// 6. 状态切换自动清零防串帧契约（`useEffect([view.stateVersion])`）：
+//    - 当玩家在单回合内连续打出两张洗髓卡（如先打《凝神洗髓术》删 1 张，紧接着跨入筑基大境又获赠免费删 2 张基础牌）时，
+//      第一层挂起项提交推动 `view.stateVersion` 递增的瞬间，`selectedBanishIds` 立即清空归零，绝不会把上一层已销毁的旧实例 ID 带入下一层造成按钮死锁！
+// 7. 缩地成寸（TELEPORT_OUTER）野生灵草高亮辅助：
+//    - 遍历 `tpActs` 生成目标节点按钮时，实时查询 `view.nodeHerbs[act.targetNodeId] > 0` 并追加 `🌿有灵草!` 醒目尾缀，
+//      省去玩家每次打《缩地成寸》都要先暂收弹窗去星盘上逐格找草的繁琐步骤。
+// 8. 毒蛊应对损益透明对比：
+//    - 左键鎏金按钮明确写出“交出 2 枚灵石免毒”，右键丹砂红按钮明确列出“下回合少抽 2 张牌且施毒者攻你 +2 战力”双重后果，辅助残局理性权衡。
+// 9. 战利品搜刮材料可读性：
+//    - 对败者背包中的每件战利品直接展开 `bundle.materials[m]` 中文/英文材料全名（玄铁/妖丹/灵蕴），方便胜者精准挑走自己升级 Lv2/Lv3 所缺的那一味主材。
 
 import React, { useEffect, useState } from 'react';
-import { getBundle } from '../../data/i18n';
+import { getBundle, getLocale } from '../../data/i18n';
 import type { GameAction } from '../../shared/actions';
 import type { PlayerView } from '../../shared/types';
 import { CardView } from '../cards/CardView';
@@ -51,6 +80,7 @@ export interface CleanseDiscardModalProps {
 export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, onAction }) => {
   const pc = view.pendingChoice;
   const bundle = getBundle();
+  const isEn = getLocale() === 'en-US';
   const self = view.players.find((p) => p.id === view.viewerId);
   const [selectedBanishIds, setSelectedBanishIds] = useState<string[]>([]);
 
@@ -66,33 +96,109 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
   const nameOf = (pid: string | null | undefined) =>
     view.players.find((p) => p.id === pid)?.name ?? '';
 
-  // 1. 强制弃置手牌（如《卜算天机》抽 1 张看到新牌后挑 1 张弃置）
+  // 1. 强制弃置手牌（支持单张一键点弃与多张勾选确认弃置）
   if (pc.kind === 'DISCARD_HAND') {
     const discardActs = view.legalActions.filter(
       (a): a is Extract<GameAction, { type: 'RESOLVE_DISCARD_HAND' }> =>
         a.type === 'RESOLVE_DISCARD_HAND',
     );
+    const needCount = Math.min(pc.count, (self.hand ?? []).length);
+    if (needCount <= 1) {
+      return (
+        <div className="xx-modal-backdrop">
+          <div className="xx-modal-scroll">
+            <div className="xx-panel-header">
+              <span>
+                {isEn
+                  ? 'Divination · Click 1 card from your hand to discard'
+                  : '卜算天机 · 请点选 1 张手牌弃入个人弃牌堆'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+              {discardActs.map((act) => {
+                const card = (self.hand ?? []).find((c) => c.instanceId === act.instanceIds[0]);
+                return (
+                  card && (
+                    <CardView
+                      key={card.instanceId}
+                      cardId={card.cardId}
+                      actionMode="playable"
+                      actionBadge={isEn ? 'Discard' : '弃置此牌'}
+                      onClick={() => onAction(act)}
+                    />
+                  )
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const toggleDiscard = (instId: string) => {
+      if (selectedBanishIds.includes(instId)) {
+        setSelectedBanishIds(selectedBanishIds.filter((id) => id !== instId));
+      } else if (selectedBanishIds.length < needCount) {
+        setSelectedBanishIds([...selectedBanishIds, instId]);
+      }
+    };
+    const matchedDiscard =
+      discardActs.find(
+        (a) =>
+          a.instanceIds.length === selectedBanishIds.length &&
+          a.instanceIds.every((id) => selectedBanishIds.includes(id)),
+      ) ??
+      (selectedBanishIds.length === needCount
+        ? ({ type: 'RESOLVE_DISCARD_HAND', playerId: self.id, instanceIds: selectedBanishIds } as const)
+        : undefined);
+
     return (
       <div className="xx-modal-backdrop">
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
-            <span>卜算天机 · 请点选 1 张手牌弃入个人弃牌堆</span>
+            <span>
+              {isEn
+                ? `Select ${needCount} hand cards to discard`
+                : `请点选 ${needCount} 张手牌弃入个人弃牌堆`}
+            </span>
+            <span>
+              {isEn
+                ? `Selected ${selectedBanishIds.length} / ${needCount}`
+                : `已选 ${selectedBanishIds.length} / ${needCount}`}
+            </span>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-            {discardActs.map((act) => {
-              const card = (self.hand ?? []).find((c) => c.instanceId === act.instanceIds[0]);
+            {(self.hand ?? []).map((card) => {
+              const isSelected = selectedBanishIds.includes(card.instanceId);
               return (
-                card && (
-                  <CardView
-                    key={card.instanceId}
-                    cardId={card.cardId}
-                    actionMode="playable"
-                    actionBadge="弃置此牌"
-                    onClick={() => onAction(act)}
-                  />
-                )
+                <CardView
+                  key={card.instanceId}
+                  cardId={card.cardId}
+                  actionMode={isSelected ? 'selected' : 'playable'}
+                  actionBadge={
+                    isSelected
+                      ? isEn
+                        ? '✓ Selected'
+                        : '✓ 已选弃置'
+                      : isEn
+                        ? 'Select'
+                        : '点选弃置'
+                  }
+                  onClick={() => toggleDiscard(card.instanceId)}
+                />
               );
             })}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              className="xx-btn xx-btn-gold"
+              disabled={!matchedDiscard}
+              onClick={() => matchedDiscard && onAction(matchedDiscard)}
+            >
+              {isEn
+                ? `Confirm Discard (${selectedBanishIds.length}/${needCount})`
+                : `确认弃置所选 (${selectedBanishIds.length}/${needCount} 张)`}
+            </button>
           </div>
         </div>
       </div>
@@ -101,8 +207,7 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
 
   // 2. 洗髓伐毛与删牌法术多选永久放逐台
   if (pc.kind === 'BANISH_CARDS') {
-    // 从权威下发的单张放逐动作（instanceIds.length === 1）反解候选卡牌池，并建立当前手牌集合 handSet，
-    // 在卡底清晰标明每张候选牌源自“(手牌)”还是“(弃牌堆)”（高阶技巧：优先放逐弃牌堆里的吐纳诀可保留当回合手牌灵力爆发）。
+    const handSet = new Set((self.hand ?? []).map((c) => c.instanceId));
     const banishActs = view.legalActions.filter(
       (a): a is Extract<GameAction, { type: 'RESOLVE_BANISH_CARDS' }> =>
         a.type === 'RESOLVE_BANISH_CARDS',
@@ -110,7 +215,6 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
     const candidateIds = Array.from(
       new Set(banishActs.filter((a) => a.instanceIds.length === 1).map((a) => a.instanceIds[0])),
     );
-    const handSet = new Set((self.hand ?? []).map((c) => c.instanceId));
     const allKnown = [...(self.hand ?? []), ...self.discard];
 
     const toggleSelect = (instId: string) => {
@@ -121,8 +225,6 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
       }
     };
 
-    // 无序子集等价匹配：无论玩家先勾选右边卡还是先勾选左边卡，只要长度一致且元素全包含即可命中引擎枚举的标准合法动作；
-    // 同时提取空数组 skipAction（“一张不删直接保留”），防止玩家在已删空废牌后被迫误删高阶核心卡。
     const matchedAction = banishActs.find(
       (a) =>
         a.instanceIds.length === selectedBanishIds.length &&
@@ -135,13 +237,21 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
             <span>
-              🔥 洗髓精简牌库 · 最多可永久删掉 {pc.maxCount} 张{pc.basicOnly ? '普通基础牌' : '不要的旧牌'}
+              🔥{' '}
+              {isEn
+                ? `Deck Cleansing · Permanently remove up to ${pc.maxCount} ${
+                    pc.basicOnly ? 'Basic card(s)' : 'unwanted card(s)'
+                  }`
+                : `洗髓精简牌库 · 最多可永久删掉 ${pc.maxCount} 张${
+                    pc.basicOnly ? '普通基础牌' : '不要的旧牌'
+                  }`}
             </span>
             <span>
-              已选 {selectedBanishIds.length} / {pc.maxCount}
+              {isEn
+                ? `Selected ${selectedBanishIds.length} / ${pc.maxCount}`
+                : `已选 ${selectedBanishIds.length} / ${pc.maxCount}`}
             </span>
           </div>
-          {/* 洗髓精简牌库“一句话为什么”白话策略提示（遵循 docs/ux-design-laws.md 法则 4，消除新手“删自己的牌是不是亏了”的直觉误区） */}
           <div
             style={{
               fontSize: '0.9em',
@@ -153,7 +263,10 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
               lineHeight: 1.45,
             }}
           >
-            💡 为什么要删自己的牌？删掉前期只加 1 点的小牌（优先删【弃牌堆】里的牌最不亏当回合点数），你的牌库就变薄了，以后每回合更容易抽到刚买的强力大牌！不想删也可以点“一张不删”。
+            💡{' '}
+            {isEn
+              ? 'Why remove cards? Deleting weak +1 starter cards (especially from Discard) thins your deck so you draw your strong cards much more often! You can also click "Keep All".'
+              : '为什么要删自己的牌？删掉前期只加 1 点的小牌（优先删【弃牌堆】里的牌最不亏当回合点数），你的牌库就变薄了，以后每回合更容易抽到刚买的强力大牌！不想删也可以点“一张不删”。'}
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
@@ -161,14 +274,28 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
               const found = allKnown.find((c) => c.instanceId === instId);
               if (!found) return null;
               const isSelected = selectedBanishIds.includes(instId);
-              const zoneLabel = handSet.has(instId) ? '手牌' : '弃牌堆';
+              const zoneLabel = handSet.has(instId)
+                ? isEn
+                  ? 'Hand'
+                  : '手牌'
+                : isEn
+                  ? 'Discard'
+                  : '弃牌堆';
               return (
                 <CardView
                   key={instId}
                   cardId={found.cardId}
                   zoneLabel={zoneLabel}
                   actionMode={isSelected ? 'selected' : 'playable'}
-                  actionBadge={isSelected ? `✓ 已选 (${zoneLabel})` : `点选 (${zoneLabel})`}
+                  actionBadge={
+                    isSelected
+                      ? isEn
+                        ? `✓ Selected (${zoneLabel})`
+                        : `✓ 已选 (${zoneLabel})`
+                      : isEn
+                        ? `Select (${zoneLabel})`
+                        : `点选 (${zoneLabel})`
+                  }
                   onClick={() => toggleSelect(instId)}
                 />
               );
@@ -178,7 +305,7 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
             {skipAction && (
               <button className="xx-btn" onClick={() => onAction(skipAction)}>
-                一张不删（直接保留）
+                {isEn ? 'Keep All (Remove 0)' : '一张不删（直接保留）'}
               </button>
             )}
             <button
@@ -186,7 +313,9 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
               disabled={!matchedAction}
               onClick={() => matchedAction && onAction(matchedAction)}
             >
-              确认放逐所选 ({selectedBanishIds.length} 张)
+              {isEn
+                ? `Confirm Remove (${selectedBanishIds.length})`
+                : `确认放逐所选 (${selectedBanishIds.length} 张)`}
             </button>
           </div>
         </div>
@@ -203,7 +332,12 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
       <div className="xx-modal-backdrop">
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
-            <span>⚡ 缩地成寸 · 请选择外圈 1~2 步目标格瞬移（可采草，不触发奇遇）</span>
+            <span>
+              ⚡{' '}
+              {isEn
+                ? 'Shrink the Earth · Pick an Outer node within 1~2 steps to teleport (picks up Herb, skips Encounter)'
+                : '缩地成寸 · 请选择外圈 1~2 步目标格瞬移（可采草，不触发奇遇）'}
+            </span>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
             {tpActs.map((act, i) => (
@@ -214,9 +348,15 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
               >
                 {act.targetNodeId
                   ? `${bundle.nodes[act.targetNodeId]?.name} (${act.targetNodeId})${
-                      (view.nodeHerbs[act.targetNodeId] ?? 0) > 0 ? ' 🌿有灵草!' : ''
+                      (view.nodeHerbs[act.targetNodeId] ?? 0) > 0
+                        ? isEn
+                          ? ' 🌿Herb!'
+                          : ' 🌿有灵草!'
+                        : ''
                     }`
-                  : '留在原地不瞬移'}
+                  : isEn
+                    ? 'Stay in Place'
+                    : '留在原地不瞬移'}
               </button>
             ))}
           </div>
@@ -236,8 +376,14 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
             <span>
-              🎁 机缘取宝 · 免费从外圈牌列挑选 1 张卡入
-              {pc.destination === 'hand' ? '手牌' : '个人弃牌堆'}
+              🎁{' '}
+              {isEn
+                ? `Claim Free Card · Pick 1 Outer Shop card straight into your ${
+                    pc.destination === 'hand' ? 'Hand (playable now!)' : 'Discard Pile'
+                  }`
+                : `机缘取宝 · 免费从外圈牌列挑选 1 张卡入${
+                    pc.destination === 'hand' ? '手牌' : '个人弃牌堆'
+                  }`}
             </span>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
@@ -249,7 +395,7 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
                     key={c.instanceId}
                     cardId={c.cardId}
                     actionMode="playable"
-                    actionBadge="免费夺取"
+                    actionBadge={isEn ? 'Claim Free' : '免费夺取'}
                     onClick={() => onAction(act)}
                   />
                 )
@@ -267,7 +413,12 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
       <div className="xx-modal-backdrop">
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
-            <span>☠️ 毒蛊药王逼宫 · 【{nameOf(pc.sourcePlayerId)}】向你施放奇毒！</span>
+            <span>
+              ☠️{' '}
+              {isEn
+                ? `Venom Gu Poison! [${nameOf(pc.sourcePlayerId)}] poisoned you!`
+                : `毒蛊药王逼宫 · 【${nameOf(pc.sourcePlayerId)}】向你施放奇毒！`}
+            </span>
           </div>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             {view.legalActions.map((act, i) =>
@@ -278,8 +429,12 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
                   onClick={() => onAction(act)}
                 >
                   {act.payStones
-                    ? '破财买解药（交出 2 灵石免毒）'
-                    : '硬抗奇毒（下回合少抽 2 张牌且其攻你+2战力）'}
+                    ? isEn
+                      ? 'Buy Antidote (Pay 2 Stones to cure)'
+                      : '破财买解药（交出 2 枚灵石免毒）'
+                    : isEn
+                      ? 'Endure Poison (Draw 2 fewer cards next turn & +2 Power vs you)'
+                      : '硬抗奇毒（下回合少抽 2 张牌且其攻你 +2 战力）'}
                 </button>
               ) : null,
             )}
@@ -289,13 +444,18 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
     );
   }
 
-  // 6. PVP 决斗胜者搜刮重伤败者战利品
+  // 6. 决斗胜者搜刮重伤败者战利品
   if (pc.kind === 'LOOT_DEFEATED') {
     return (
       <div className="xx-modal-backdrop">
         <div className="xx-modal-scroll">
           <div className="xx-panel-header">
-            <span>🏆 胜者掠夺 · 请选择从败者【{nameOf(pc.loserId)}】身上搜刮的战利品</span>
+            <span>
+              🏆{' '}
+              {isEn
+                ? `Victor's Spoils · Pick 1 loot from defeated [${nameOf(pc.loserId)}]`
+                : `胜者掠夺 · 请选择从败者【${nameOf(pc.loserId)}】身上搜刮的战利品`}
+            </span>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
             {view.legalActions.map((act, i) => {
@@ -305,10 +465,16 @@ export const CleanseDiscardModal: React.FC<CleanseDiscardModalProps> = ({ view, 
               return (
                 <button key={i} className="xx-btn xx-btn-gold" onClick={() => onAction(act)}>
                   {act.lootType === 'herb'
-                    ? '🌿 掠夺 1 株灵草'
+                    ? isEn
+                      ? '🌿 Plunder 1 Herb'
+                      : '🌿 掠夺 1 株灵草'
                     : act.lootType === 'trophy' && tr
-                      ? `🎖️ 掠夺战利品 (${tr.exp}经·${tr.materials.map((m) => bundle.materials[m]).join('/')})`
-                      : '💎 领公共堆 1 灵石'}
+                      ? isEn
+                        ? `🎖️ Plunder Trophy (${tr.exp} EXP · ${tr.materials.map((m) => bundle.materials[m]).join('/')})`
+                        : `🎖️ 掠夺战利品 (${tr.exp}点经验·${tr.materials.map((m) => bundle.materials[m]).join('/')})`
+                      : isEn
+                        ? '💎 Claim 1 Stone from Bank'
+                        : '💎 领公共堆 1 枚灵石'}
                 </button>
               );
             })}

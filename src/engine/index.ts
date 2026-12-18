@@ -25,10 +25,10 @@
 //   连续折叠 s_{k} = applyAction(s_{k-1}, a_k).nextState 所得的终态及每一步 GameEvent[] 在任意平台与时间运行均 100% 逐字节一致。
 //
 // 回合切换生命周期与资源清零规则（endCurrentPlayerTurn -> startCurrentPlayerTurn）：
-// 1. 回合末：当回合未用完的临时灵气（qi）与法力（mana）清零（永久灵石 stones 与最多 4 株灵草 herbs 跨回合保留）；
-// 2. 弃牌与补抽：打出的法术区与剩余手牌（除结丹期+允许保留的至多 1 张留牌外）全部移入个人弃牌堆，重新补抽至 5 张手牌；
-// 3. 宝船推进：全局拍卖宝船顺时针前进 1 格；若踏入 O-4/O-8/O-12 坊市格则插入资源刷新与外圈明拍子状态机，拍毕再移交下家回合；
-// 4. 下家回合初：若下家处于被跳过状态（因上轮发动“跳过下一回合杀人夺宝”）则消耗跳过标记并仍正常推进宝船；若处于元婴护道态则优先进入雷劫判定。
+// 1. 回合末：当回合未用完的临时灵力（qi）与法力（mana）清零（永久灵石 stones 与灵草 herbs 跨回合保留，无携带上限）；
+// 2. 弃牌与补抽：打出的法术区与剩余手牌（除主动点亮「留」字玉印保留的至多 1 张留牌外）全部移入个人弃牌堆，重新补抽至 5 张手牌；
+// 3. 宝船推进：全局拍卖宝船顺时针前进 1 格；若踏入 O-3/O-8/O-12 坊市格则插入资源刷新与外圈明拍子状态机，拍毕再移交下家回合；
+// 4. 下家回合初：若下家处于被跳过状态（因上轮发动“跳过下一回合杀人夺宝”）则消耗跳过标记并仍正常推进宝船；若处于问鼎护道态则优先进入雷劫判定。
 //
 // v0.3.0 核心玩法升级在主门面层的状态编排全貌（供后续扩展新模式、挑战词条或回放校验器查阅）：
 // 1. 宗门遁令突围子状态机（COMBAT_TOKEN_ESCAPE）：
@@ -76,6 +76,7 @@ import {
   getPlayerLineageTier,
   getPlayerOrThrow,
   getPlayerTreasureCap,
+  isTreasureConcealedOnEquip,
   refillCentralRow,
   refreshOuterDynamicMapForNewRound,
   replaceCentralRowSlot,
@@ -96,12 +97,15 @@ import {
 import {
   advanceAuctionClockAtTurnEnd,
   applyAuctionBid,
+  computeActualAuctionPayment,
+  computeAuctionBasePrice,
   getLegalAuctionBidActions,
   selectAuctionCard,
 } from './rules/auction';
 import {
   applyBreakthroughAction,
   computeBreakthroughRequirement,
+  computeTribulationTargetScore,
   getLegalBreakthroughActions,
   resolveTribulationRoll,
 } from './rules/breakthrough';
@@ -129,10 +133,17 @@ import {
 } from './rules/monster-lineage';
 
 export {
+  computeActualAuctionPayment,
+  computeAuctionBasePrice,
   computeBreakthroughRequirement,
   computeCombatPowerBreakdown,
   computeEscapeStoneCost,
+  computeTribulationTargetScore,
+  getActivePvpManaCost,
+  getBuyCardQiCost,
+  getMonsterManaCost,
   getPlayerLineageTier,
+  isTreasureConcealedOnEquip,
   projectEventsForViewer,
   registerSpellEffects,
   registerTreasureEffects,
@@ -487,8 +498,9 @@ function finishCurrentTurnAndAdvance(
 }
 
 /**
- * 按顺时针席位轮转至下一位存活玩家并启动其回合。
- * 轮次递增契约：每当顺位索引回绕（nextIdx <= activePlayerIndex，即跨过 1 号首席进入新一圈）时，全局 round + 1。
+ * 按顺时针席位单步轮转至下一位存活玩家并启动其回合。
+ * 轮次递增契约：每次仅单步推进 `(prevIdx + 1) % total`，仅当顺位索引回绕（`nextIdx <= prevIdx`，即跨过 0 号首席进入新一圈）时，
+ * 全局 `round + 1` 并刷新一次外圈动态地图（杜绝某席位淘汰后跳过下家或 0 号席淘汰后跨圈双加轮次）。
  */
 function rotateToNextAlivePlayer(
   state: FullGameState,
@@ -497,11 +509,11 @@ function rotateToNextAlivePlayer(
 ): void {
   if (state.phase === 'GAME_OVER') return;
   const total = state.players.length;
-  for (let step = 1; step <= total; step++) {
-    const nextIdx = (state.activePlayerIndex + step) % total;
-    if (nextIdx <= state.activePlayerIndex) {
+  for (let step = 0; step < total; step++) {
+    const prevIdx = state.activePlayerIndex;
+    const nextIdx = (prevIdx + 1) % total;
+    if (nextIdx <= prevIdx) {
       state.round += 1;
-      // 进入新一轮大回合：重新在外圈 9 个动态历练格中随机刷新 4 处奇遇迷雾 + 3 株野生灵草
       refreshOuterDynamicMapForNewRound(state, rng, events);
     }
     state.activePlayerIndex = nextIdx;
@@ -584,13 +596,20 @@ export function getLegalActions(state: FullGameState, playerId: string): GameAct
           useDonghuangInstanceId: donghuang.instanceId,
         });
       }
-      // 枚举献祭 0..N 件法宝（按数量从少到多生成代表组合，包含不献祭与全献祭）
+      // 按位掩码枚举 0..N 件法宝的全部自选献祭子集（保持槽位原顺序，支持玩家跳过高渡劫被动法宝单独献祭循环法宝）
       const ids = player.treasures.map((t) => t.instanceId);
-      for (let count = 0; count <= ids.length; count++) {
+      const maskLimit = 1 << ids.length;
+      for (let mask = 0; mask < maskLimit; mask++) {
+        const picked: string[] = [];
+        for (let i = 0; i < ids.length; i++) {
+          if ((mask & (1 << i)) !== 0) {
+            picked.push(ids[i]);
+          }
+        }
         actions.push({
           type: 'RESOLVE_TRIBULATION',
           playerId,
-          sacrificeTreasureIds: ids.slice(0, count),
+          sacrificeTreasureIds: picked,
         });
       }
       return actions;
@@ -646,10 +665,16 @@ export function getLegalActions(state: FullGameState, playerId: string): GameAct
       const cap = getPlayerTreasureCap(player);
       const inInner = db.mapById[player.nodeId].ring === 'inner';
 
-      // 1. 打出手牌（法术随时可打；法宝仅在未满槽时可装备，槽满须先主动卸下循环法宝或激发消耗腾位）
+      // 1. 打出手牌（功法牌除瓶颈阶《大梦千秋功》防空打自毁外均可打；法宝仅在未满槽时可装备，槽满须先卸下或激发腾位）
       for (const card of player.hand) {
         const cfg = db.cardById[card.cardId];
         if (cfg.category === 'spell') {
+          if (
+            card.cardId === 'auc_dameng' &&
+            (player.realmIndex >= db.realms.length - 1 || db.realms[player.realmIndex]?.isBottleneck)
+          ) {
+            continue;
+          }
           actions.push({ type: 'PLAY_CARD', playerId, instanceId: card.instanceId });
         } else if (cfg.category === 'treasure' && player.treasures.length < cap) {
           actions.push({ type: 'PLAY_CARD', playerId, instanceId: card.instanceId });
@@ -774,7 +799,63 @@ export function getLegalActions(state: FullGameState, playerId: string): GameAct
 }
 
 /**
- * 纯函数状态转移主入口：校验优先权归属，在深拷贝状态副本上应用 action，输出 { nextState, events }。
+ * O(1) 严格阶段与挂起栈动作类型门禁：
+ * 确保直调 applyAction（不经 RoomController JSON 白名单，如单测或教学传输）时，绝不允许跨阶段偷发 END_TURN / PLAY_CARD 等越界动作。
+ */
+function assertActionMatchesPhase(state: FullGameState, action: GameAction): void {
+  if (state.phase === 'GAME_OVER') {
+    throw new Error('对局已结束，拒绝执行任何后续动作');
+  }
+  if (state.pendingChoices.length > 0) {
+    const top = state.pendingChoices[state.pendingChoices.length - 1];
+    const expectedByPending: Record<typeof top.kind, GameAction['type']> = {
+      ENCOUNTER_PICK_CARD: 'RESOLVE_ENCOUNTER_PICK',
+      ENCOUNTER_CHOOSE_OPTION: 'RESOLVE_ENCOUNTER_OPTION',
+      DISCARD_HAND: 'RESOLVE_DISCARD_HAND',
+      BANISH_CARDS: 'RESOLVE_BANISH_CARDS',
+      TELEPORT_OUTER: 'RESOLVE_TELEPORT',
+      CLAIM_OUTER_CARD: 'RESOLVE_CLAIM_OUTER_CARD',
+      JIUQIAO_MODE: 'ACTIVATE_TREASURE',
+      POISON_RESPONSE: 'RESOLVE_POISON_RESPONSE',
+      LOOT_DEFEATED: 'RESOLVE_LOOT_CHOICE',
+    };
+    if (action.type !== expectedByPending[top.kind]) {
+      throw new Error(`挂起选择 ${top.kind} 期间拒绝不匹配动作: ${action.type}`);
+    }
+    return;
+  }
+
+  const allowedInTurnAction = new Set<GameAction['type']>([
+    'PLAY_CARD',
+    'UNEQUIP_CYCLE_TREASURE',
+    'ACTIVATE_TREASURE',
+    'BUY_CARD',
+    'SLAY_MONSTER',
+    'BREAKTHROUGH',
+    'UPGRADE_LINEAGE',
+    'USE_LINEAGE_SKILL',
+    'INITIATE_PVP',
+    'END_TURN',
+  ]);
+
+  const valid =
+    (state.phase === 'TURN_MOVE' && action.type === 'MOVE') ||
+    (state.phase === 'TURN_ACTION' && allowedInTurnAction.has(action.type)) ||
+    (state.phase === 'INTERRUPT_SNATCH' && action.type === 'DECLARE_SNATCH') ||
+    (state.phase === 'COMBAT_TOKEN_ESCAPE' && action.type === 'USE_ESCAPE_TOKEN') ||
+    (state.phase === 'COMBAT_REACTION' && action.type === 'COMBAT_REACT') ||
+    (state.phase === 'COMBAT_DEFEAT_CHOICE' && action.type === 'CHOOSE_DEFEAT_OUTCOME') ||
+    (state.phase === 'AUCTION_SELECT' && action.type === 'AUCTION_SELECT_CARD') ||
+    (state.phase === 'AUCTION_BID' && action.type === 'AUCTION_PLACE_BID') ||
+    (state.phase === 'TRIBULATION_DECISION' && action.type === 'RESOLVE_TRIBULATION');
+
+  if (!valid) {
+    throw new Error(`阶段门禁拦截：当前阶段 ${state.phase} 不允许执行动作 ${action.type}`);
+  }
+}
+
+/**
+ * 纯函数状态转移主入口：校验优先权归属与阶段门禁，在深拷贝状态副本上应用 action，输出 { nextState, events }。
  * 幂等与不可变保证：绝不原地修改入参 prevState，调用方可安全保留历史快照用于回放或撤销对比。
  */
 export function applyAction(prevState: FullGameState, action: GameAction): ActionResult {
@@ -782,6 +863,7 @@ export function applyAction(prevState: FullGameState, action: GameAction): Actio
   if (priorityId !== action.playerId) {
     throw new Error(`非法动作归属：当前优先权为 ${priorityId}，收到 ${action.playerId}`);
   }
+  assertActionMatchesPhase(prevState, action);
 
   // 深度克隆入参状态并从快照 rngState 恢复确定性随机数发生器，确保每次 applyAction 均为零外部状态依赖的纯函数
   const state = fastCloneFullState(prevState);
@@ -794,8 +876,8 @@ export function applyAction(prevState: FullGameState, action: GameAction): Actio
   // 优先委托给 pending-choices 子状态机消费栈顶项，并在玩家因奇遇阵亡时自动触发顺位轮转。
   const pendingRes = applyPendingChoiceAction(state, actor, action, rng, events);
   if (pendingRes.handled) {
-    if (pendingRes.needRotateNextPlayer) {
-      rotateToNextAlivePlayer(state, rng, events);
+    if (pendingRes.needRotateNextPlayer && state.phase !== 'GAME_OVER') {
+      finishCurrentTurnAndAdvance(state, false, rng, events);
     }
     state.rngState = rng.state;
     return { nextState: state, events };
@@ -822,8 +904,8 @@ export function applyAction(prevState: FullGameState, action: GameAction): Actio
       if (destNode.ring === 'outer') {
         actor.innerStayTurns = 0;
       } else if (!stayedInPlace) {
-        // 从外圈山门格走 1 步退入内圈独立宗门：重置停留计数并立即补满 1 枚【宗门遁令】！
-        actor.innerStayTurns = 1;
+        // 从外圈山门格走 1 步退入内圈独立宗门：停留计数归 0（使后续仍可连续原地闭关满 3 回合）并立即补满 1 枚【宗门遁令】！
+        actor.innerStayTurns = 0;
         actor.escapeTokens = 1;
       }
 
@@ -896,10 +978,7 @@ export function applyAction(prevState: FullGameState, action: GameAction): Actio
           throw new Error('常驻法宝槽已满，不可直接装备');
         }
         // 战斗法宝默认【暗藏纳戒】（revealed: false）盖伏入槽，隐藏真实战力与免死底牌，直至开战或产出每回法力/渡劫时亮明！
-        const isConcealedCombat =
-          cfg.treasure?.kind === 'combat' &&
-          (cfg.treasure.passiveQi ?? 0) === 0 &&
-          (cfg.treasure.passiveMana ?? 0) === 0;
+        const isConcealedCombat = isTreasureConcealedOnEquip(card.cardId);
         actor.treasures.push({
           instanceId: card.instanceId,
           cardId: card.cardId,
@@ -908,6 +987,12 @@ export function applyAction(prevState: FullGameState, action: GameAction): Actio
         });
         if (cfg.treasure?.onEquipHerbs) {
           actor.herbs += cfg.treasure.onEquipHerbs;
+          events.push({
+            type: 'RESOURCE_CHANGED',
+            playerId: actor.id,
+            herbsDelta: cfg.treasure.onEquipHerbs,
+            reason: 'equip_treasure_herbs',
+          });
         }
         events.push({
           type: 'CARD_PLAYED',
@@ -915,6 +1000,7 @@ export function applyAction(prevState: FullGameState, action: GameAction): Actio
           cardId: card.cardId,
           instanceId: card.instanceId,
           equippedAsTreasure: true,
+          concealed: isConcealedCombat,
         });
       } else {
         events.push({
@@ -1021,7 +1107,7 @@ export function applyAction(prevState: FullGameState, action: GameAction): Actio
       if (mIdx < 0) throw new Error('目标妖兽不在外圈牌列');
       const monCard = state.outerRow[mIdx];
       const baseCost = db.cardById[monCard.cardId].cost;
-      const cost = getMonsterManaCost(actor, monCard.cardId);
+      const cost = getMonsterManaCost(actor, monCard.cardId, state);
       if (actor.mana < cost) throw new Error('斩妖法力不足');
 
       actor.mana -= cost;
@@ -1136,9 +1222,13 @@ export function applyAction(prevState: FullGameState, action: GameAction): Actio
       applyCombatReaction(state, actor, action, rng, events);
       break;
 
-    // 决斗败北逃脱执行（破财消灾移往外圈无人空格 / 重伤扣道基跌境退回宗门 / 激发护身玉牌或东皇残钟免罚）
+    // 决斗败北逃脱执行：若败者恰为当前回合主动出击者且因重伤道基归零淘汰出局（对局尚未结束），
+    // 必须立即调用 finishCurrentTurnAndAdvance 回收死者手牌、推进宝船并顺位切给下一位存活修士（杜绝死者继续停在 TURN_ACTION 行动）！
     case 'CHOOSE_DEFEAT_OUTCOME':
       applyDefeatChoice(state, actor, action, events);
+      if (!state.players[state.activePlayerIndex].alive && state.phase !== 'GAME_OVER') {
+        finishCurrentTurnAndAdvance(state, false, rng, events);
+      }
       break;
 
     // 坊市明拍阶段 1：起拍人从 3 张常驻翻开的坊市稀有牌中挑 1 张作为本轮竞拍标的

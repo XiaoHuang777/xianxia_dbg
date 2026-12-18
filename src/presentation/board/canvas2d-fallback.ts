@@ -76,6 +76,7 @@ import {
 export interface Canvas2DFallbackContext {
   canvas: HTMLCanvasElement;
   render: (view: PlayerView, fontZoom?: number) => void;
+  destroy: () => void;
 }
 
 /** 挂载同构高清 Canvas 2D 星图画布并绑定悬停检视、轨迹预览与点击派发监听器 */
@@ -318,16 +319,18 @@ export function mountStarBoardCanvas2D(
       if (herbs > 0) {
         const hx = pos.x + r - 4 * metrics.zoom;
         const hy = pos.y - r + 5 * metrics.zoom;
+        const pillW = (isEn ? 34 : 36) * metrics.zoom;
+        const pillH = Math.max(17 * metrics.zoom, metrics.orbRadius * 1.75);
         ctx.beginPath();
-        ctx.arc(hx, hy, metrics.orbRadius, 0, Math.PI * 2);
+        ctx.roundRect(hx - pillW / 2, hy - pillH / 2, pillW, pillH, pillH / 2);
         ctx.fillStyle = '#10b981';
         ctx.fill();
         ctx.lineWidth = 1.6;
         ctx.strokeStyle = '#d1fae5';
         ctx.stroke();
         ctx.fillStyle = '#022c22';
-        ctx.font = `bold ${metrics.orbFontSize}px sans-serif`;
-        ctx.fillText(isEn ? `H${herbs}` : `草${herbs}`, hx, hy);
+        ctx.font = `bold ${Math.max(9.5, metrics.orbFontSize * 0.92)}px sans-serif`;
+        ctx.fillText(isEn ? `Herb${herbs}` : `灵草${herbs}`, hx, hy);
       }
 
       const hasEnc = Boolean(view.nodeEncounters?.[node.id]);
@@ -467,7 +470,7 @@ export function mountStarBoardCanvas2D(
   // 2D 画布鼠标移动交互：
   // 命中任意节点半径 37px 判定圆时，无论该格当前是否可走，均回调 onHoverNode(foundId) 展开高清节点说明；
   // 若该格同时属于当前合法移动终点，则切换手型光标并绘出金色途经路径预览线（仅在悬停目标变化时触发按需单次重绘，静止时 0 开销）。
-  canvas.addEventListener('mousemove', (ev) => {
+  const onMouseMove = (ev: MouseEvent) => {
     const view = getCurrentView();
     if (!view) return;
     const db = loadGameDatabase();
@@ -497,10 +500,9 @@ export function mountStarBoardCanvas2D(
       onHoverNode?.(foundId);
       render(view);
     }
-  });
+  };
 
-  // 鼠标移出星图画布边界时清空悬停高亮与路径预览，并通知左下高清检视浮层自动收起
-  canvas.addEventListener('mouseleave', () => {
+  const onMouseLeave = () => {
     if (hoveredNodeId !== null) {
       hoveredNodeId = null;
       hoveredPath = undefined;
@@ -508,10 +510,9 @@ export function mountStarBoardCanvas2D(
       const view = getCurrentView();
       if (view) render(view);
     }
-  });
+  };
 
-  // 2D 画布点击落子：命中合法候选节点半径 37px 判定圆时立即擦除预览线并向权威传输层派发标准动作（MOVE / 瞬移 / 战败逃脱）
-  canvas.addEventListener('click', (ev) => {
+  const onClick = (ev: MouseEvent) => {
     const view = getCurrentView();
     if (!view) return;
     const pt = toDesignPoint(ev);
@@ -525,7 +526,18 @@ export function mountStarBoardCanvas2D(
         break;
       }
     }
-  });
+  };
 
-  return { canvas, render };
+  canvas.addEventListener('mousemove', onMouseMove);
+  canvas.addEventListener('mouseleave', onMouseLeave);
+  canvas.addEventListener('click', onClick);
+
+  const destroy = () => {
+    canvas.removeEventListener('mousemove', onMouseMove);
+    canvas.removeEventListener('mouseleave', onMouseLeave);
+    canvas.removeEventListener('click', onClick);
+    canvas.remove();
+  };
+
+  return { canvas, render, destroy };
 }

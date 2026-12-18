@@ -45,6 +45,7 @@ export class SteamSdrTransport implements GameTransport {
   private status: TransportConnectionStatus = 'disconnected';
   private hostRoom: RoomController | null = null;
   private latestCheckpoint: MigrationCheckpoint | null = null;
+  private lastSyncVersion = 0;
   private unsubSdr: (() => void) | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -68,20 +69,53 @@ export class SteamSdrTransport implements GameTransport {
     this.setStatus('connected');
 
     // 订阅 Electron 主进程转发来的 Steam NetworkingMessages (SDR) P2P 数据包：
-    // - 房主端仅消费 ACTION 包并核验 fromPeerId 真实发送者 SteamID（防伪造他人 ID 代打）；
-    // - 客机端消费 SYNC 包，缓存最新检查点后剥离密文再推送给前端 UI。
+    // - 全链路 JSON 解析与动作处理均包裹 try/catch 防畸形报文或双击竞态冲垮主循环；
+    // - 房主端仅消费 ACTION / QUICK_CHAT 包，严格采信底层认证的真实 fromPeerId（无视负载自报 ID），且绝不接受外部伪造 SYNC；
+    // - 客机端消费 SYNC 包时严格核验 fromPeerId === hostSteamId（或合法顺位继承人）及 stateVersion 单调递增防重放投毒。
     this.unsubSdr = window.xianxiaBridge.onSdrMessage((fromPeerId, raw) => {
-      const pkt = JSON.parse(raw) as SdrPacket;
+      let pkt: SdrPacket;
+      try {
+        pkt = JSON.parse(raw) as SdrPacket;
+      } catch {
+        return;
+      }
+      if (!pkt || typeof pkt !== 'object') return;
+
       if (pkt.type === 'ACTION' && this.hostRoom && this.hostSteamId === this.localSteamId) {
-        this.hostRoom.handlePlayerAction(fromPeerId, pkt.action);
-      } else if (pkt.type === 'QUICK_CHAT' && this.hostRoom && this.hostSteamId === this.localSteamId) {
-        this.hostRoom.handleQuickChat(fromPeerId, pkt.emoteId);
-      } else if (pkt.type === 'SYNC') {
-        if (pkt.envelope.checkpoint) {
-          this.latestCheckpoint = pkt.envelope.checkpoint;
+        try {
+          this.hostRoom.handlePlayerAction(fromPeerId, pkt.action);
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : '动作已失效';
+          this.hostRoom.sendRejectionToPlayer(fromPeerId, reason);
         }
-        this.hostSteamId = pkt.envelope.hostPlayerId;
-        const cleanEnv: StateSyncEnvelope = { ...pkt.envelope, checkpoint: undefined };
+      } else if (pkt.type === 'QUICK_CHAT' && this.hostRoom && this.hostSteamId === this.localSteamId) {
+        try {
+          this.hostRoom.handleQuickChat(fromPeerId, pkt.emoteId);
+        } catch {
+          // 忽略异常传音报文
+        }
+      } else if (pkt.type === 'SYNC') {
+        // 安全铁律 1：本机正担任权威房主时，拒绝任何外部节点反向推来的 SYNC 包
+        if (this.hostRoom && this.hostSteamId === this.localSteamId) return;
+        const env = pkt.envelope;
+        if (!env || env.hostPlayerId !== fromPeerId) return;
+        // 安全铁律 2：发包者必须是当前公认房主，或房主掉线后经确定性席位算法选出的唯一合法继承人
+        const isCurrentHost = fromPeerId === this.hostSteamId;
+        const isElectedSuccessor =
+          !isCurrentHost &&
+          this.latestCheckpoint !== null &&
+          electNextHostPlayerId(this.latestCheckpoint.seats, this.hostSteamId) === fromPeerId &&
+          env.stateVersion > this.lastSyncVersion;
+        if (!isCurrentHost && !isElectedSuccessor) return;
+        // 安全铁律 3：版本号必须单调不减，阻断旧帧重放回滚状态
+        if (env.stateVersion < this.lastSyncVersion) return;
+
+        this.lastSyncVersion = env.stateVersion;
+        this.hostSteamId = fromPeerId;
+        if (env.checkpoint) {
+          this.latestCheckpoint = env.checkpoint;
+        }
+        const cleanEnv: StateSyncEnvelope = { ...env, checkpoint: undefined };
         for (const cb of this.syncListeners) cb(cleanEnv);
       }
     });
@@ -99,8 +133,10 @@ export class SteamSdrTransport implements GameTransport {
           hostPlayerId: this.localSteamId,
           autoStepAiDelayMs: 420,
           enableRopeTimer: true,
+          enableOnlineRngReseed: true,
           onDeliverSync: (recipientId, envelope) => {
             if (recipientId === this.localSteamId) {
+              this.lastSyncVersion = envelope.stateVersion;
               this.latestCheckpoint = envelope.checkpoint ?? null;
               const clean: StateSyncEnvelope = { ...envelope, checkpoint: undefined };
               for (const cb of this.syncListeners) cb(clean);
@@ -137,8 +173,10 @@ export class SteamSdrTransport implements GameTransport {
     this.hostRoom = RoomController.fromMigration(this.latestCheckpoint, previousHostId, {
       autoStepAiDelayMs: 420,
       enableRopeTimer: true,
+      enableOnlineRngReseed: true,
       onDeliverSync: (recipientId, envelope) => {
         if (recipientId === this.localSteamId) {
+          this.lastSyncVersion = envelope.stateVersion;
           this.latestCheckpoint = envelope.checkpoint ?? null;
           const clean: StateSyncEnvelope = { ...envelope, checkpoint: undefined };
           for (const cb of this.syncListeners) cb(clean);

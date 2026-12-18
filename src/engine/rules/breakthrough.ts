@@ -17,10 +17,20 @@
 import { loadGameDatabase } from '../../data/loader';
 import type { GameAction } from '../../shared/actions';
 import type { GameEvent } from '../../shared/events';
-import type { FullGameState, PlayerFullState } from '../../shared/types';
+import type { ChallengeModifiers, FullGameState, PlayerFullState } from '../../shared/types';
 import { pushBanishChoiceIfAvailable } from '../effects';
 import { SeededRng } from '../core/rng';
-import { checkLastSurvivorVictory } from '../core/state-utils';
+import { checkLastSurvivorVictory, cleanupEliminatedPlayerArtifacts } from '../core/state-utils';
+
+/**
+ * 计算终极问鼎天劫所需的达标判定总分（标准为 9 点，叠加九天劫数五阶词条 tribulationTargetBonus 后为 10 点）。
+ * 导出供引擎结算、渡劫弹窗成功率计算器、天机战报导演与 AI 估值器 100% 同源调用。
+ */
+export function computeTribulationTargetScore(
+  state?: { challengeModifiers?: ChallengeModifiers } | null,
+): number {
+  return 9 + (state?.challengeModifiers?.tribulationTargetBonus ?? 0);
+}
 
 /** 三大坊市破境仙丹在对应大境瓶颈处配套冲关时的灵草与灵力抵扣规格（支持 21 阶七大境界全覆盖） */
 interface PillDiscountSpec {
@@ -293,6 +303,12 @@ export function resolveTribulationRoll(
     if (idx < 0) throw new Error('未装备东皇残钟');
     const [clock] = player.treasures.splice(idx, 1);
     state.banishedCards.push({ instanceId: clock.instanceId, cardId: clock.cardId });
+    events.push({
+      type: 'CARDS_BANISHED',
+      playerId: player.id,
+      cardIds: [clock.cardId],
+      reason: 'donghuang_ascension',
+    });
     state.phase = 'GAME_OVER';
     state.winnerId = player.id;
     state.victoryReason = 'nascent_soul_ascension';
@@ -346,41 +362,60 @@ export function resolveTribulationRoll(
 
   const dice = rng.roll2D6();
   const totalScore = dice[0] + dice[1] + player.lineageLevel + passiveBonus + sacrificedCount * 2;
-  const targetScore = 9 + (state.challengeModifiers?.tribulationTargetBonus ?? 0);
+  const targetScore = computeTribulationTargetScore(state);
   const succeeded = totalScore >= targetScore;
+
+  if (succeeded) {
+    events.push({
+      type: 'TRIBULATION_ROLLED',
+      playerId: player.id,
+      dice,
+      totalScore,
+      succeeded: true,
+    });
+    state.phase = 'GAME_OVER';
+    state.winnerId = player.id;
+    state.victoryReason = 'nascent_soul_ascension';
+    events.push({ type: 'GAME_WON', winnerId: player.id, reason: 'nascent_soul_ascension' });
+    return { gameEnded: true, playerDied: false };
+  }
+
+  // 渡劫失败兜底：若场上仍留有尚未激发的《东皇残钟》（auc_donghuang），自动放逐逆天改命直接飞升！
+  // 先放逐残钟再推送 succeeded=true 的渡劫成功与获胜事件，避免表现层先播报“渡劫受挫”再突兀弹出飞升金榜。
+  const autoClockIdx = player.treasures.findIndex((t) => t.cardId === 'auc_donghuang');
+  if (autoClockIdx >= 0) {
+    const [clock] = player.treasures.splice(autoClockIdx, 1);
+    state.banishedCards.push({ instanceId: clock.instanceId, cardId: clock.cardId });
+    events.push({
+      type: 'CARDS_BANISHED',
+      playerId: player.id,
+      cardIds: [clock.cardId],
+      reason: 'donghuang_auto_rescue',
+    });
+    events.push({
+      type: 'TRIBULATION_ROLLED',
+      playerId: player.id,
+      dice,
+      totalScore: Math.max(totalScore, targetScore),
+      succeeded: true,
+    });
+    state.phase = 'GAME_OVER';
+    state.winnerId = player.id;
+    state.victoryReason = 'nascent_soul_ascension';
+    events.push({ type: 'GAME_WON', winnerId: player.id, reason: 'nascent_soul_ascension' });
+    return { gameEnded: true, playerDied: false };
+  }
 
   events.push({
     type: 'TRIBULATION_ROLLED',
     playerId: player.id,
     dice,
     totalScore,
-    succeeded,
+    succeeded: false,
   });
 
-  if (succeeded) {
-    state.phase = 'GAME_OVER';
-    state.winnerId = player.id;
-    state.victoryReason = 'nascent_soul_ascension';
-    events.push({ type: 'GAME_WON', winnerId: player.id, reason: 'nascent_soul_ascension' });
-    return { gameEnded: true, playerDied: false };
-  }
-
-  // 渡劫失败兜底：若场上仍留有尚未激发的东皇残钟（auc_donghuang），系统自动代为放逐逆天改命直接飞升！
-  // 为什么自动触发：东皇残钟明确写明“或令失败雷劫直接渡劫成功”，既然已进入元婴终局雷劫且掷骰失败，
-  // 留着残钟不放逐没有任何正向收益只会吃扣道基惩罚，自动触发可避免玩家漏看弹窗痛失必胜局。
-  const autoClockIdx = player.treasures.findIndex((t) => t.cardId === 'auc_donghuang');
-  if (autoClockIdx >= 0) {
-    const [clock] = player.treasures.splice(autoClockIdx, 1);
-    state.banishedCards.push({ instanceId: clock.instanceId, cardId: clock.cardId });
-    state.phase = 'GAME_OVER';
-    state.winnerId = player.id;
-    state.victoryReason = 'nascent_soul_ascension';
-    events.push({ type: 'GAME_WON', winnerId: player.id, reason: 'nascent_soul_ascension' });
-    return { gameEnded: true, playerDied: false };
-  }
-
-  // 常规渡劫失败惩罚：扣 1 点道基并解除引劫（保留结丹后期境界，下回合可重攒 10灵+3草再次引劫）；
-  // 若玩家此前仅剩 1 点道基，则当场死于天劫，遗产（灵石与灵草）掉落在原地外圈格而非销毁。
+  // 常规渡劫失败惩罚：扣 1 点道基并解除引劫（保留问鼎后期境界，下回合可重攒灵力灵草再次引劫）；
+  // 若玩家此前仅剩 1 点道基则陨落于天劫，遗产掉落在原地外圈格，实体妖兽战利品归还外圈弃牌堆。
   player.daoBase -= 1;
   if (player.daoBase <= 0) {
     player.alive = false;
@@ -391,6 +426,7 @@ export function resolveTribulationRoll(
     };
     player.stones = 0;
     player.herbs = 0;
+    cleanupEliminatedPlayerArtifacts(state, player);
     events.push({ type: 'PLAYER_ELIMINATED', playerId: player.id, killerId: null });
     const ended = checkLastSurvivorVictory(state, events);
     return { gameEnded: ended, playerDied: true };
