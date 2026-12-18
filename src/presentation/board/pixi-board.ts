@@ -56,16 +56,17 @@
 //    流派归属改由 2.2~3px 流派代表色外框表达，本机玩家棋子额外渲染《洞府道果》中穿戴的专属底座光环色（COSMETIC_TOKEN_AURAS）。
 import gsap from 'gsap';
 import { Application, Assets, Container, Graphics, Sprite, Text, type Texture } from 'pixi.js';
-import { resolveBoardAssetUrl } from '../../data/asset-resolver';
+import { resolveBoardAssetUrl, resolveLineageAvatarUrl } from '../../data/asset-resolver';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import { COSMETIC_TOKEN_AURAS, getProfileSync } from '../../data/profile-store';
 import type { GameAction } from '../../shared/actions';
-import type { PlayerView } from '../../shared/types';
+import type { LineageId, PlayerView } from '../../shared/types';
 import { StageVfxLayer, type Point2D } from '../vfx/stage-vfx';
 import {
   CENTER,
   collectClickableNodeActions,
+  computeBoardTypographyMetrics,
   computeStarNodePositions,
   DESIGN_SIZE,
   EXIT_GATES,
@@ -74,6 +75,7 @@ import {
   INNER_RADIUS,
   LINEAGE_COLORS,
   OUTER_RADIUS,
+  readActiveBoardFontZoom,
 } from './board-geometry';
 import {
   mountStarBoardCanvas2D,
@@ -103,9 +105,12 @@ export class PixiStarBoard {
   private nodePositions = new Map<string, Point2D>();
   private playerTokens = new Map<string, Container>();
   private boatToken: Container | null = null;
-  // 外部热插拔星盘罗盘底卷纹理缓存（对应 public/assets/board/compass_bg.webp，未放置时为 null 自动回退纯矢量底盘）
+  // 外部热插拔星盘罗盘底卷纹理与六大流派角色头像纹理缓存（支持高辨识度角色头像玉座棋子绘制）
   private compassBgTex: Texture | null = null;
+  private avatarTextures = new Map<LineageId, Texture>();
   private currentView: PlayerView | null = null;
+  // 当前生效的全局字号缩放倍率（1 / 1.15 / 1.3），保证异步底图加载与窗口缩放重绘时维持一致字号
+  private currentFontZoom = 1;
   private onDispatchAction: ((action: GameAction) => void) | null = null;
   private onHoverNode: ((nodeId: string | null) => void) | undefined;
 
@@ -208,7 +213,7 @@ export class PixiStarBoard {
       this.rootStage.addChild(this.worldContainer);
       app.stage.addChild(this.rootStage);
 
-      // 若美术资源仓已放入 compass_bg.webp，异步预载纹理并补绘单帧静态星盘（全程零 404，不影响休眠态 0% GPU）
+      // 异步预载星盘底图与六大流派角色卡通头像纹理，就绪后自动重绘高辨识度角色头像玉座棋子（全程零 404，不影响休眠态 0% GPU）
       const bgUrl = resolveBoardAssetUrl('compass_bg');
       if (bgUrl) {
         Assets.load<Texture>(bgUrl)
@@ -217,6 +222,21 @@ export class PixiStarBoard {
             this.compassBgTex = tex;
             this.drawStaticStarCompass();
             this.requestSingleFrame();
+          })
+          .catch(() => {});
+      }
+      const allLineages: LineageId[] = ['jian', 'ti', 'dan', 'mo', 'zhen', 'qi'];
+      for (const lid of allLineages) {
+        const avUrl = resolveLineageAvatarUrl(lid);
+        if (!avUrl) continue;
+        Assets.load<Texture>(avUrl)
+          .then((tex) => {
+            if (this.destroyed) return;
+            this.avatarTextures.set(lid, tex);
+            if (this.currentView) {
+              this.syncBoatAndPlayerTokens(this.currentView);
+              this.requestSingleFrame();
+            }
           })
           .catch(() => {});
       }
@@ -238,13 +258,13 @@ export class PixiStarBoard {
     this.resizeObserver = new ResizeObserver(() => {
       this.fitViewport();
       if (this.fallback2D && this.currentView) {
-        this.fallback2D.render(this.currentView);
+        this.fallback2D.render(this.currentView, this.currentFontZoom);
       }
     });
     this.resizeObserver.observe(containerEl);
 
     if (this.currentView) {
-      this.renderView(this.currentView);
+      this.renderView(this.currentView, this.currentFontZoom);
     }
   }
 
@@ -264,11 +284,12 @@ export class PixiStarBoard {
     this.bgLayer.removeChildren();
     const g = new Graphics();
     const isEn = getLocale() === 'en-US';
+    const metrics = computeBoardTypographyMetrics(this.currentFontZoom, isEn);
 
-    const diskR = OUTER_RADIUS + 54;
+    const diskR = metrics.diskRadius;
     g.circle(CENTER, CENTER, diskR).fill({ color: 0x246675, alpha: 0.78 });
 
-    // 若外部星盘罗盘底图已就绪，将其居中裁剪进半径 340px 圆盘内并以 0.96 原色呈现明亮青玉祥云质感
+    // 若外部星盘罗盘底图已就绪，将其居中裁剪进圆盘护圈内并以 0.96 原色呈现明亮青玉祥云质感
     let bgSprite: Sprite | null = null;
     let bgMask: Graphics | null = null;
     if (this.compassBgTex) {
@@ -295,22 +316,28 @@ export class PixiStarBoard {
       color: 0x185566,
       alpha: this.compassBgTex ? 0.08 : 0.55,
     });
-    // 内圈 4 座宗门互不相通：仅保留极淡装饰定位细环（alpha=0.18），避免误导玩家以为内圈可横向串门
+    // 内圈 4 座宗门互不相通：仅保留极淡装饰定位细环（alpha=0.24），避免误导玩家以为内圈可横向串门
     ringG.circle(CENTER, CENTER, INNER_RADIUS).stroke({ width: 1.2, color: 0x5eead4, alpha: 0.24 });
-    // 阵心青玉圆章底托：保证即使底层星盘为明亮青玉/祥云配色，“四宗独立·入山补令”文字依然清晰醒目
-    ringG.circle(CENTER, CENTER, 42).fill({ color: 0x14505e, alpha: 0.88 });
-    ringG.circle(CENTER, CENTER, 42).stroke({ width: 1.8, color: 0xfde047, alpha: 0.78 });
+    // 阵心青玉圆章底托随全局字号倍率同步伸缩：保证 130% 特大字号下“四宗独立·入山补令”依然居中宽敞零溢出
+    ringG.circle(CENTER, CENTER, metrics.centerSealRadius).fill({ color: 0x14505e, alpha: 0.88 });
+    ringG.circle(CENTER, CENTER, metrics.centerSealRadius).stroke({
+      width: 1.8,
+      color: 0xfde047,
+      alpha: 0.78,
+    });
 
     // 绘制四道径向对齐的双向 1 步进出山门金虹桥（I-1<->O-1, I-2<->O-4, I-3<->O-7, I-4<->O-10）：
-    // 双端对称箭头直观提示“进出宗门均限走 1 步，退入宗门立即补满 1 枚宗门遁令，且内圈四宗彼此独立不可横穿”。
+    // 箭头起止端点按缩放后的内外节点圆盘半径自动退让 3.5~4.5px，确保大字模式下箭头尖端绝不扎进圆盘内部。
+    const innerGatePad = metrics.innerNodeRadius + 3.5;
+    const outerGatePad = metrics.outerNodeRadius + 4.5;
     for (const [innerId, outerId] of EXIT_GATES) {
       const pIn = this.getNodePosition(innerId);
       const pOut = this.getNodePosition(outerId);
       const angle = Math.atan2(pOut.y - pIn.y, pOut.x - pIn.x);
-      const startX = pIn.x + Math.cos(angle) * 36;
-      const startY = pIn.y + Math.sin(angle) * 36;
-      const endX = pOut.x - Math.cos(angle) * 40;
-      const endY = pOut.y - Math.sin(angle) * 40;
+      const startX = pIn.x + Math.cos(angle) * innerGatePad;
+      const startY = pIn.y + Math.sin(angle) * innerGatePad;
+      const endX = pOut.x - Math.cos(angle) * outerGatePad;
+      const endY = pOut.y - Math.sin(angle) * outerGatePad;
 
       ringG.moveTo(startX, startY).lineTo(endX, endY).stroke({ width: 2.8, color: 0xfbbf24, alpha: 0.68 });
       const headLen = 9;
@@ -329,7 +356,8 @@ export class PixiStarBoard {
       text: isEn ? '4 SECTS\n+1 TOKEN' : '四宗独立\n入山补令',
       style: {
         fontFamily: '"Microsoft YaHei", "PingFang SC", serif',
-        fontSize: 12.5,
+        fontSize: metrics.centerFontSize,
+        lineHeight: Math.round(metrics.centerFontSize * 1.32),
         fontWeight: 'bold',
         fill: 0xfef08a,
         align: 'center',
@@ -353,10 +381,11 @@ export class PixiStarBoard {
    * 3. 批量挂载 16 个星宿圆盘及野生灵草徽标，同步宝船与存活修士棋子位置（正在飞行补间中的棋子暂不强拉回宿位，防动画跳闪）；
    * 4. 调用 requestSingleFrame() 触发单次 GPU 光栅化上屏，保持 Ticker 静态零功耗休眠。
    */
-  renderView(view: PlayerView): void {
+  renderView(view: PlayerView, fontZoom?: number): void {
     this.currentView = view;
+    this.currentFontZoom = readActiveBoardFontZoom(fontZoom);
     if (this.fallback2D) {
-      this.fallback2D.render(view);
+      this.fallback2D.render(view, this.currentFontZoom);
       return;
     }
     if (!this.app) return;
@@ -368,12 +397,13 @@ export class PixiStarBoard {
     this.requestSingleFrame();
   }
 
-  /** 渲染全部 16 个加大号星宿圆盘（r=33/36，字号 13px/10.5px）并绑定悬停检视与移动路径预览 */
+  /** 渲染全部 16 个星宿圆盘（字号与圆盘半径均随全局字号倍率 100%/115%/130% 联动放大）并绑定悬停检视与移动路径预览 */
   private renderMapNodes(view: PlayerView): void {
     this.nodesLayer.removeChildren();
     const db = loadGameDatabase();
     const bundle = getBundle();
     const isEn = getLocale() === 'en-US';
+    const metrics = computeBoardTypographyMetrics(this.currentFontZoom, isEn);
     const clickableActionByNode = collectClickableNodeActions(view);
 
     for (const node of db.mapNodes) {
@@ -382,7 +412,7 @@ export class PixiStarBoard {
       nodeWrap.position.set(pos.x, pos.y);
 
       const clickable = clickableActionByNode.get(node.id);
-      const radius = node.ring === 'inner' ? 33 : 36;
+      const radius = node.ring === 'inner' ? metrics.innerNodeRadius : metrics.outerNodeRadius;
       const { fillColor, borderColor, badgeText } = getStarNodeStyle(node.type, isEn);
 
       // 节点圆盘双态视觉层次：
@@ -400,60 +430,69 @@ export class PixiStarBoard {
       });
       nodeWrap.addChild(circle);
 
+      // 零省略号自适应防溢出：4 字地名（如“青云山门”“太虚剑坪”）按完整放大字号原样渲染；
+      // 5 字地名（“万象藏经阁”）或英文长名若总宽超出圆盘弦宽上限（radius * 1.78），自动平滑微缩横向比例收进圆框内，严禁“…”截断。
       const rawName = bundle.nodes[node.id]?.name ?? node.id;
-      const shortName = rawName.length > 11 ? rawName.slice(0, 10) + '…' : rawName;
 
       const title = new Text({
-        text: shortName,
+        text: rawName,
         style: {
           fontFamily: '"Microsoft YaHei", "PingFang SC", sans-serif',
-          fontSize: isEn ? 11 : 13,
+          fontSize: metrics.nodeTitleFontSize,
           fontWeight: 'bold',
           fill: 0xffffff,
         },
       });
       title.anchor.set(0.5);
-      title.position.set(0, -6);
+      title.position.set(0, metrics.nodeTitleOffsetY);
+      const maxTitleWidth = radius * 1.78;
+      if (title.width > maxTitleWidth) {
+        const fitRatio = maxTitleWidth / title.width;
+        title.scale.set(fitRatio, Math.max(0.88, fitRatio));
+      }
 
       const sub = new Text({
         text: `${node.id}·${badgeText}`,
         style: {
           fontFamily: '"Microsoft YaHei", sans-serif',
-          fontSize: 10.5,
+          fontSize: metrics.nodeSubFontSize,
           fontWeight: 'bold',
           fill: borderColor,
         },
       });
       sub.anchor.set(0.5);
-      sub.position.set(0, 11);
+      sub.position.set(0, metrics.nodeSubOffsetY);
       nodeWrap.addChild(title, sub);
 
       // 动态外圈双资源明置光珠：右上角挂载翡翠色野生灵草珠（草1），右下角挂载紫晶奇遇迷雾珠（奇/?，牌面暗置）
+      const orbX = radius - 4 * metrics.zoom;
+      const herbY = -radius + 5 * metrics.zoom;
       const herbCount = view.nodeHerbs[node.id] ?? 0;
       if (herbCount > 0) {
         const herbOrb = new Graphics();
-        herbOrb.circle(radius - 4, -radius + 5, 10.5).fill({ color: 0x10b981, alpha: 0.96 });
-        herbOrb.circle(radius - 4, -radius + 5, 10.5).stroke({ width: 1.6, color: 0xd1fae5 });
+        herbOrb.circle(orbX, herbY, metrics.orbRadius).fill({ color: 0x10b981, alpha: 0.96 });
+        herbOrb.circle(orbX, herbY, metrics.orbRadius).stroke({ width: 1.6, color: 0xd1fae5 });
         const herbLabel = new Text({
           text: isEn ? `H${herbCount}` : `草${herbCount}`,
-          style: { fontSize: 10.5, fontWeight: 'bold', fill: 0x022c22 },
+          style: { fontSize: metrics.orbFontSize, fontWeight: 'bold', fill: 0x022c22 },
         });
         herbLabel.anchor.set(0.5);
-        herbLabel.position.set(radius - 4, -radius + 5);
+        herbLabel.position.set(orbX, herbY);
         nodeWrap.addChild(herbOrb, herbLabel);
       }
 
       const hasEncounter = Boolean(view.nodeEncounters?.[node.id]);
       if (hasEncounter) {
+        const encY = radius - 6 * metrics.zoom;
         const encOrb = new Graphics();
-        encOrb.circle(radius - 4, radius - 6, 10.5).fill({ color: 0x9333ea, alpha: 0.96 });
-        encOrb.circle(radius - 4, radius - 6, 10.5).stroke({ width: 1.6, color: 0xf3e8ff });
+        encOrb.circle(orbX, encY, metrics.orbRadius).fill({ color: 0x9333ea, alpha: 0.96 });
+        encOrb.circle(orbX, encY, metrics.orbRadius).stroke({ width: 1.6, color: 0xf3e8ff });
         const encLabel = new Text({
           text: isEn ? '?' : '奇',
-          style: { fontSize: 10.5, fontWeight: 'bold', fill: 0xfaf5ff },
+          style: { fontSize: metrics.orbFontSize, fontWeight: 'bold', fill: 0xfaf5ff },
         });
         encLabel.anchor.set(0.5);
-        encLabel.position.set(radius - 4, radius - 6);
+        encLabel.position.set(orbX, encY);
         nodeWrap.addChild(encOrb, encLabel);
       }
 
@@ -514,11 +553,14 @@ export class PixiStarBoard {
    */
   private syncBoatAndPlayerTokens(view: PlayerView): void {
     const bundle = getBundle();
+    const isEn = getLocale() === 'en-US';
+    const metrics = computeBoardTypographyMetrics(this.currentFontZoom, isEn);
+    const db = loadGameDatabase();
     const boatNodePos = this.getNodePosition(view.auctionTokenNodeId);
     const angle = Math.atan2(boatNodePos.y - CENTER, boatNodePos.x - CENTER);
     const boatPos = {
-      x: boatNodePos.x + Math.cos(angle) * 46,
-      y: boatNodePos.y + Math.sin(angle) * 46,
+      x: boatNodePos.x + Math.cos(angle) * metrics.boatRadialOffset,
+      y: boatNodePos.y + Math.sin(angle) * metrics.boatRadialOffset,
     };
 
     // 万宝楼船位置同步：仅当楼船目标坐标实际发生步进位移（距离 > 1px）时才唤醒 Ticker 播放 0.34s 平滑滑行补间，静止帧零动画唤醒
@@ -541,11 +583,17 @@ export class PixiStarBoard {
     }
     this.boatToken.removeChildren();
     const boatBg = new Graphics();
-    boatBg.roundRect(-25, -12, 50, 24, 6).fill({ color: 0x78350f, alpha: 0.96 });
-    boatBg.roundRect(-25, -12, 50, 24, 6).stroke({ width: 2, color: 0xfbbf24 });
+    const halfBw = metrics.boatWidth / 2;
+    const halfBh = metrics.boatHeight / 2;
+    boatBg
+      .roundRect(-halfBw, -halfBh, metrics.boatWidth, metrics.boatHeight, 6 * metrics.zoom)
+      .fill({ color: 0x78350f, alpha: 0.96 });
+    boatBg
+      .roundRect(-halfBw, -halfBh, metrics.boatWidth, metrics.boatHeight, 6 * metrics.zoom)
+      .stroke({ width: 2, color: 0xfbbf24 });
     const boatLabel = new Text({
-      text: bundle.ui.boatLabel ?? '宝船',
-      style: { fontSize: 11.5, fontWeight: 'bold', fill: 0xfef3c7 },
+      text: bundle.ui.boatLabel ?? '拍卖宝船',
+      style: { fontSize: metrics.boatFontSize, fontWeight: 'bold', fill: 0xfef3c7 },
     });
     boatLabel.anchor.set(0.5);
     this.boatToken.addChild(boatBg, boatLabel);
@@ -565,17 +613,20 @@ export class PixiStarBoard {
         continue;
       }
 
-      // 多人同格扇形防遮挡停靠：沿节点圆盘左上外缘弧线（半径 34px，间隔 0.52 弧度）错开排布修士棋子，
-      // 既避免多枚棋子互相重叠盖住道号首字，又将圆盘内部空间 100% 让给 13px 大字地名与编号类型！
+      // 多人同格扇形防遮挡停靠：沿当前节点缩放后的左上外缘弧线错开排布角色头像玉座棋子，
+      // 既避免多枚棋子互相重叠，又将圆盘中心 100% 让给放大后的地名与编号类型！
       const basePos = this.getNodePosition(p.nodeId);
+      const nodeCfg = db.mapById[p.nodeId];
+      const nodeRadius =
+        nodeCfg?.ring === 'inner' ? metrics.innerNodeRadius : metrics.outerNodeRadius;
       const group = occupantsByNode.get(p.nodeId) ?? [p.id];
       const idxInGroup = group.indexOf(p.id);
-      const offsetRadius = 34;
-      const offsetAngle = -Math.PI * 0.78 + idxInGroup * 0.52;
+      const offsetRadius = nodeRadius + 8 * metrics.zoom;
+      const offsetAngle = -Math.PI * 0.78 + idxInGroup * 0.56;
       const targetX = basePos.x + Math.cos(offsetAngle) * offsetRadius;
       const targetY = basePos.y + Math.sin(offsetAngle) * offsetRadius;
 
-      // 棋子中央显示玩家真实道号短名（严禁用流派字替代道号！），仅以外框色彩区分流派，本人棋子叠加洞府穿戴的光环底座色
+      // 高辨识度角色头像玉座立牌：内嵌流派卡通人物头像 + 高饱和流派金环 + 底部黑金铭牌 + 本人头顶专属「★我」金冠地标！
       const shortName = formatTokenShortName(p.name);
       const color = LINEAGE_COLORS[p.lineageId];
       const isPriority = view.priorityPlayerId === p.id;
@@ -593,31 +644,128 @@ export class PixiStarBoard {
       token.visible = true;
       token.removeChildren();
 
-      // 棋子多重状态光环：优先权玩家衬高亮底晕（r=20），本人穿戴非默认道果底座时绘柔和个性外环，护道期修士套紫雷警示环（r=22）
+      const tr = metrics.tokenRadius;
       const g = new Graphics();
+      // 底部阴影托盘与优先权/本人双层高亮光环（彻底告别与星盘底色融为一体的暗青小圆点）
+      g.circle(0, 2, tr + 2).fill({ color: 0x04131a, alpha: 0.65 });
       if (isPriority) {
-        g.circle(0, 0, 20).fill({ color: isSelf ? selfAuraHex : 0xfef08a, alpha: 0.36 });
-      } else if (isSelf && selfAuraHex !== 0xfef08a) {
-        g.circle(0, 0, 18.5).stroke({ width: 1.8, color: selfAuraHex, alpha: 0.72 });
+        g.circle(0, 0, metrics.tokenPrioRadius).fill({
+          color: isSelf ? selfAuraHex : 0xfacc15,
+          alpha: 0.46,
+        });
+        g.circle(0, 0, metrics.tokenPrioRadius).stroke({
+          width: 2.4,
+          color: 0xfef08a,
+          alpha: 0.95,
+        });
+      } else if (isSelf) {
+        g.circle(0, 0, metrics.tokenSelfRingRadius).fill({
+          color: selfAuraHex,
+          alpha: 0.28,
+        });
+        g.circle(0, 0, metrics.tokenSelfRingRadius).stroke({
+          width: 2.2,
+          color: 0xfde047,
+          alpha: 0.92,
+        });
       }
       if (p.tribulationPending) {
-        g.circle(0, 0, 22).stroke({ width: 2.4, color: 0xc084fc, alpha: 0.96 });
+        g.circle(0, 0, metrics.tokenTribRingRadius).stroke({
+          width: 2.8,
+          color: 0xc084fc,
+          alpha: 0.98,
+        });
       }
-      g.circle(0, 0, 16).fill({ color: 0x165568, alpha: 0.96 });
-      g.circle(0, 0, 16).stroke({ width: isPriority ? 3 : 2.2, color });
+      g.circle(0, 0, tr).fill({ color: 0x0f2936, alpha: 0.98 });
+      token.addChild(g);
+
+      // PixiJS v8 圆形立绘遮罩（Masking）调用说明：
+      // - 在 PixiJS v8 中，用作 `sprite.mask = avMask` 的 `Graphics` 节点必须与被遮罩的 `Sprite` 一同 `addChild` 挂载进同一显示树（`token` 容器），
+      //   否则 `avMask` 的局部世界变换矩阵（World Transform）不会随棋子 `gsap.to(token, { x, y })` 同步平移，导致棋子飞格时头像被留在原点裁空！
+      // - 遮罩半径取 `tr - 2.2`（略小于外圈 `tr` 描边环），为外层流派色粗环与内层纯白高光细丝留出无锯齿过渡带。
+      const avTex = this.avatarTextures.get(p.lineageId);
+      if (avTex) {
+        const avMask = new Graphics();
+        avMask.circle(0, 0, tr - 2.2).fill({ color: 0xffffff });
+        const avSprite = new Sprite(avTex);
+        avSprite.anchor.set(0.5);
+        avSprite.width = (tr - 2) * 2;
+        avSprite.height = (tr - 2) * 2;
+        avSprite.mask = avMask;
+        token.addChild(avMask, avSprite);
+      }
+
+      // 棋子双层高对比亮色描边（外层流派亮色 + 内层纯白细丝，在任何底图上均一眼跳出）
+      const rimG = new Graphics();
+      rimG.circle(0, 0, tr).stroke({ width: isPriority || isSelf ? 3.4 : 2.6, color });
+      rimG.circle(0, 0, tr - 2.2).stroke({ width: 1.1, color: 0xffffff, alpha: 0.78 });
+      token.addChild(rimG);
+
+      // 棋子底部高对比黑底金框姓名铭牌胶囊（无头像时居中显示，有头像时托于棋子下沿完整露出人物面部）
+      const badgeW = Math.max(tr * 2.15, (isSelf ? 46 : 38) * metrics.zoom);
+      const badgeH = 15 * metrics.zoom;
+      const badgeY = avTex ? tr - 2 * metrics.zoom : 0;
+      if (avTex) {
+        const nameBg = new Graphics();
+        nameBg
+          .roundRect(-badgeW / 2, badgeY - badgeH / 2, badgeW, badgeH, 5 * metrics.zoom)
+          .fill({ color: isSelf ? 0x78350f : 0x08202b, alpha: 0.96 });
+        nameBg
+          .roundRect(-badgeW / 2, badgeY - badgeH / 2, badgeW, badgeH, 5 * metrics.zoom)
+          .stroke({ width: 1.5, color: isSelf ? 0xfde047 : color });
+        token.addChild(nameBg);
+      }
 
       const txt = new Text({
-        text: shortName,
+        text: isSelf ? (isEn ? `★YOU` : `★${shortName}`) : shortName,
         style: {
           fontFamily: '"Microsoft YaHei", sans-serif',
-          fontSize: shortName.length >= 2 ? 11.2 : 13.5,
+          fontSize: avTex
+            ? metrics.tokenFontPair
+            : shortName.length >= 2
+              ? metrics.tokenFontPair
+              : metrics.tokenFontSingle,
           fontWeight: 'bold',
-          fill: 0xf8fafc,
+          fill: isSelf ? 0xfef08a : 0xffffff,
         },
       });
       txt.anchor.set(0.5);
-      token.addChild(g, txt);
+      txt.position.set(0, badgeY);
+      token.addChild(txt);
 
+      // 本机玩家头顶专属鎏金「★我 / ME」皇冠角标绘制契约（回应实测“人物在地图转盘上显示不明显”反馈）：
+      // 1. 仅当 `isSelf && avTex` 时悬浮于圆形头像正上方（`crownY = -tr - 3 * metrics.zoom`），与下沿姓名铭牌形成上下对称锚定，既不遮挡卡通人物五官，又让玩家 0.1 秒锁定自身位置；
+      // 2. 采用琥珀金高饱和实底（`0xb45309, alpha: 0.98`）配亮黄描边（`0xfef047`），即使在浅色仙云星盘底图或多人扎堆同格时依然具备最高视觉优先级；
+      // 3. 几何尺寸全量乘以 `metrics.zoom`（跟随全局字号倍率 90% ~ 130% 线性缩放），确保大字号模式下皇冠角标与放大后的棋子比例协调不挤字。
+      if (isSelf && avTex) {
+        const crownW = 28 * metrics.zoom;
+        const crownH = 13.5 * metrics.zoom;
+        const crownY = -tr - 3 * metrics.zoom;
+        const crownBg = new Graphics();
+        crownBg
+          .roundRect(-crownW / 2, crownY - crownH / 2, crownW, crownH, 5 * metrics.zoom)
+          .fill({ color: 0xb45309, alpha: 0.98 });
+        crownBg
+          .roundRect(-crownW / 2, crownY - crownH / 2, crownW, crownH, 5 * metrics.zoom)
+          .stroke({ width: 1.5, color: 0xfef08a });
+        const crownTxt = new Text({
+          text: isEn ? 'ME' : '★我',
+          style: {
+            fontFamily: '"Microsoft YaHei", sans-serif',
+            fontSize: 9.8 * metrics.zoom,
+            fontWeight: 'bold',
+            fill: 0xfffbeb,
+          },
+        });
+        crownTxt.anchor.set(0.5);
+        crownTxt.position.set(0, crownY);
+        token.addChild(crownBg, crownTxt);
+      }
+
+      // 棋子位移补间与按需渲染唤醒契约（空闲 0% GPU 节能核心）：
+      // 仅当目标落点与当前显示坐标距离 `> 1px` 时才调用 `beginActiveAnim()` 唤醒 `app.ticker` 并启动 0.3s `back.out(1.4)` 弹性微跃；
+      // 动画结束瞬间在 `onComplete` 中归还 `endActiveAnim()` 计数，使星盘在静态思考期立刻重新挂起 WebGL 循环。
+      // 同格多人重排平滑过渡：当第二名修士踏入同一节点导致扇形偏移角 `offA` 重算时，原驻留棋子也会沿此补间优雅微移让位而非生硬闪现。
       if (Math.hypot(token.x - targetX, token.y - targetY) > 1) {
         this.beginActiveAnim();
         gsap.to(token, {
@@ -667,7 +815,7 @@ export class PixiStarBoard {
     const h = Math.max(260, this.hostEl.clientHeight);
     this.app.renderer.resize(w, h);
 
-    const scale = Math.min(w / DESIGN_SIZE, h / DESIGN_SIZE) * 0.95;
+    const scale = Math.min(w / DESIGN_SIZE, h / DESIGN_SIZE) * 0.985;
     this.rootStage.scale.set(scale);
     this.rootStage.position.set(
       (w - DESIGN_SIZE * scale) / 2,

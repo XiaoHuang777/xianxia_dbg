@@ -20,6 +20,10 @@
 // - 第六顺位（绿灯结束回合）：为什么把非必打的 `INITIATE_PVP` 与主动拆解循环法宝排除在 `hasMeaningfulActionLeft` 之外？
 //   因为在场循环法宝（如聚灵蒲团）留在场上每回合都有被动收益，且邻格对决有战败风险，玩家不主动拆宝或不挑起打架属于正常完结回合，
 //   此时必须果断点亮绿色【✅ 本回做完 · 结束回合】按钮，避免误导新手以为“必须把身上的法宝拆掉才算做完”！
+// 七大境二十一阶连续突破与 📌 战术留牌参谋适配契约：
+// - 动态读取 `db.realms.length`（当前 21 阶），无论玩家处于练气前期还是婴变后期，均实时口算升下一阶的净灵力与灵草差额（自动计入天道追赶红利）；
+// - 当玩家本回合剩余的蓝灵力同时够点击【突破升级】与【购买新牌】时，参谋明确并列呈现两条路线（厚积薄发连升涨战力 vs 买强牌壮大牌库），把策略决策权交给玩家；
+// - 当玩家手握当前回合用不上的杀伐牌（如内圈闭关时摸到纯紫法力牌）时，引导点亮手牌右上角 `📌` 留 1 张牌跨回合蓄力，凑下回合 6 张牌打爆发。
 
 import { getBundle } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
@@ -96,77 +100,72 @@ export function deriveTurnGuidance(
     };
   }
 
-  // 一、计算「我要干什么」：9 级境界总目标与下一级精确资源缺口
-  // 将 0..8 的内部数组下标转换为玩家直观理解的 1..9 级（第 9 级即结丹后期，下一步引元婴雷劫夺冠）
+  // 一、计算「我要干什么」：七大境 21 阶总目标与下一阶精确资源缺口（支持大小境界连续升级）
+  const totalRealms = db.realms.length;
+  const maxRealmIdx = totalRealms - 1;
   const curLevelNum = self.realmIndex + 1;
   const curRealmName = bundle.realms[String(self.realmIndex)]?.name ?? '';
   const nextRealmName =
-    self.realmIndex < 8
+    self.realmIndex < maxRealmIdx
       ? bundle.realms[String(self.realmIndex + 1)]?.name ?? ''
       : isZh
-        ? '元婴渡劫飞升'
-        : 'Nascent Tribulation';
-  // 调用 L2 引擎同源突破门槛函数（已自动折算丹修小阶 -1 灵、多宝天君法宝减灵与前人余韵落后追赶减免）
+        ? '问鼎天劫飞升'
+        : 'Final Tribulation';
   const btReq = computeBreakthroughRequirement(self, undefined, false, view);
   const inInner = db.mapById[self.nodeId]?.ring === 'inner';
 
   let goalHeadline = '';
   let goalDeficitText = '';
 
-  // 分支 1.1：玩家已提交引劫资源处于 `tribulationPending` 护道期，核心任务是稳守原地撑到下回合初掷骰
   if (self.tribulationPending) {
     goalHeadline = isZh
-      ? '🏆 终极目标：你已引动元婴雷劫！守住当前位置到下回合初掷骰飞升！'
+      ? '🏆 终极目标：你已引动问鼎天劫！守住当前格子到下回合初掷骰飞升！'
       : '🏆 Final Goal: Tribulation ready! Hold your ground until next turn to roll & win!';
     goalDeficitText = isZh
-      ? '注意：若被打败破财逃跑或捏碎遁令移位，会中断本次渡劫（唯有东皇残钟原地免伤能保住）。'
+      ? '注意：若被打败花钱逃跑或捏碎遁令移位，会中断本次渡劫（唯有东皇残钟原地免伤能保住）。'
       : 'Note: Moving away via ransom or Escape Token interrupts Tribulation.';
-  // 分支 1.2：玩家已达第 9 级（结丹后期 `realmIndex === 8`），需前往外圈凑齐 12 灵力 + 3 灵草引动元婴雷劫
-  } else if (self.realmIndex === 8) {
+  } else if (self.realmIndex === maxRealmIdx) {
     const qiLack = Math.max(0, btReq.reqQi - self.qi);
     const herbLack = Math.max(0, btReq.reqHerbs - self.herbs);
     goalHeadline = isZh
-      ? `🏆 终极冲刺（第 9/9 级 · ${curRealmName}）：去外圈引动【元婴雷劫】即可获胜！`
-      : `🏆 Final Sprint (Lv.9/9 · ${curRealmName}): Trigger Nascent Tribulation in Outer Ring to win!`;
+      ? `🏆 终极冲刺（第 ${totalRealms}/${totalRealms} 阶 · ${curRealmName}）：去外圈引动【问鼎天劫】即可获胜！`
+      : `🏆 Final Sprint (Stage ${totalRealms}/${totalRealms} · ${curRealmName}): Trigger Final Tribulation in Outer Ring to win!`;
     if (inInner) {
       goalDeficitText = isZh
-        ? `需先走出宗门到外圈，并凑齐 ${btReq.reqQi} 蓝灵力 + ${btReq.reqHerbs} 株绿灵草（当前灵草 ${self.herbs}/${btReq.reqHerbs}）。`
-        : `Step out to Outer Ring and gather ${btReq.reqQi} Qi + ${btReq.reqHerbs} Herbs (now ${self.herbs}/${btReq.reqHerbs}).`;
+        ? `需走出山门到外圈，并交 ${btReq.reqQi} 蓝灵 + ${btReq.reqHerbs} 绿草（当前草 ${self.herbs}/${btReq.reqHerbs}）。`
+        : `Step out to Outer Ring and pay ${btReq.reqQi} Qi + ${btReq.reqHerbs} Herbs (${self.herbs}/${btReq.reqHerbs}).`;
     } else if (qiLack === 0 && herbLack === 0) {
       goalDeficitText = isZh
-        ? '✅ 灵力与灵草已全部凑齐！现在就可以点下方金色按钮引动元婴雷劫！'
-        : '✅ Qi and Herbs ready! Click the gold button below to start Nascent Tribulation!';
-    // 分支 1.3：常规 1~8 级爬升期，精确拆解距离下一级还差几点蓝灵力与几株绿灵草（样例：已有 2 灵需 5 灵 -> "还差 3 点蓝灵力"）
-  } else {
+        ? '✅ 灵力与灵草已凑齐！点下方金色按钮引动问鼎天劫！'
+        : '✅ Qi and Herbs ready! Click the gold button below to start Final Tribulation!';
+    } else {
       goalDeficitText = isZh
-        ? `开启渡劫需 ${btReq.reqQi} 蓝灵力 + ${btReq.reqHerbs} 株灵草（还差 ${qiLack} 灵力、${herbLack} 株灵草）。`
+        ? `引天劫需 ${btReq.reqQi} 蓝灵 + ${btReq.reqHerbs} 草（差 ${qiLack} 灵、${herbLack} 草）。`
         : `Needs ${btReq.reqQi} Qi + ${btReq.reqHerbs} Herbs (missing ${qiLack} Qi, ${herbLack} Herbs).`;
     }
-  // 分支 1.3：常规 1~8 级爬升期，精确拆解距离下一级还差几点蓝灵力与几株绿灵草（样例：已有 2 灵需 5 灵 -> "还差 3 点蓝灵力"）
   } else {
     const qiLack = Math.max(0, btReq.reqQi - self.qi);
     const herbLack = Math.max(0, btReq.reqHerbs - self.herbs);
     goalHeadline = isZh
-      ? `🎯 升级目标：第 ${curLevelNum}/9 级（${curRealmName} → ${nextRealmName}）· 升满 9 级渡劫获胜`
-      : `🎯 Next Goal: Lv.${curLevelNum}/9 (${curRealmName} → ${nextRealmName}) · Reach Lv.9 to win`;
+      ? `🎯 进度：第 ${curLevelNum}/${totalRealms} 阶（${curRealmName} → ${nextRealmName}）· 点数够可连续升级`
+      : `🎯 Stage ${curLevelNum}/${totalRealms} (${curRealmName} → ${nextRealmName}) · Chain level-ups enabled`;
     if (qiLack === 0 && herbLack === 0) {
       goalDeficitText = isZh
-        ? `✅ 点数够啦！点下方金色【突破升级】即可升到 ${nextRealmName}！`
-        : `✅ Ready! Click [Level Up Realm] below to reach ${nextRealmName}!`;
-    // 分支 1.3：常规 1~8 级爬升期，精确拆解距离下一级还差几点蓝灵力与几株绿灵草（样例：已有 2 灵需 5 灵 -> "还差 3 点蓝灵力"）
-  } else {
+        ? `✅ 点数够啦！点金色【突破升级】升到 ${nextRealmName}（剩余点数够还能继续连升）！`
+        : `✅ Ready! Click [Level Up Realm] to reach ${nextRealmName} (chain more if Qi suffices)!`;
+    } else {
       const parts: string[] = [];
       if (qiLack > 0) {
-        parts.push(isZh ? `还差 ${qiLack} 点蓝灵力（打出手牌获得）` : `${qiLack} more blue Qi`);
+        parts.push(isZh ? `差 ${qiLack} 蓝灵力` : `${qiLack} more Qi`);
       }
       if (herbLack > 0) {
         parts.push(
           isZh
-            ? `还差 ${herbLack} 株绿灵草（去外圈踩带 🌿 的格子白捡）`
-            : `${herbLack} more green Herb (pick on 🌿 spaces)`,
+            ? `差 ${herbLack} 绿灵草（外圈踩🌿格白捡）`
+            : `${herbLack} more Herb (🌿 space)`,
         );
       }
-      goalDeficitText = parts.join(isZh ? '，' : ' & ');
+      goalDeficitText = (isZh ? '升下一阶还' : 'Need ') + parts.join(isZh ? '、' : ' & ');
     }
   }
 
@@ -362,40 +361,82 @@ export function deriveTurnGuidance(
     slays.length > 0 ||
     buys.length > 0;
 
-  // 按六级防亏收益优先级生成「我应该干什么」单句参谋建议：每完成前一级动作，本建议在下一帧自动无缝推进至下一级目标
+  // 抉择式参谋建议决策矩阵（为什么不再机械重复“请把所有免费手牌打完”）：
+  // 1. 解决新手痛点：“如果每回合都是无脑把 5 张牌全打完，卡牌游戏还有什么抉择乐趣？”
+  // 2. 四层微操优先级：
+  //    - 第一层（出牌先后顺序加成）：检测手牌是否含有必须在战斗前先打的《养剑术》（多赚 +1 蓝灵力），或必须在穿戴法宝后打的《淬器火种》（多赚 +1 紫法力）；
+  //    - 第二层（牌库提纯减法）：检测手牌是否含有《凝神洗髓术》/《脱胎换骨诀》，点明“删掉只加 1 点的基础弱牌，后续每轮抽牌质量翻倍”；
+  //    - 第三层（常驻法宝与 📌 战术留牌）：点明法宝穿戴上场长期享被动，以及本回合溢出的杀伐牌/高阶牌可点右上 `📌` 留 1 张带入下回合（+5 新抽 = 6 张大爆发）；
+  //    - 第四层（蓝灵力双路线博弈）：当手牌打完且同时够升境界与买牌时，明确并列呈现“① 厚积薄发连续突破涨战力 vs ② 仙市买强牌滚大牌库雪球”两大路线供玩家拍板！
+  const handCards = self.hand ?? [];
+  const hasJianOrderCard =
+    !self.turnFlags.hasSlainOrAttacked && handCards.some((c) => c.cardId === 'sig_jian');
+  const hasQiOrderCard =
+    self.treasures.length === 0 &&
+    handCards.some((c) => c.cardId === 'sig_qi') &&
+    handCards.some((c) => db.cardById[c.cardId]?.category === 'treasure');
+  const hasThinCard = handCards.some((c) => c.cardId === 'in_xisui' || c.cardId === 'out_tuotai');
+  const hasTreasureInHand = handCards.some((c) => db.cardById[c.cardId]?.category === 'treasure');
+
   let actionAdvice = '';
   if (playCards.length > 0) {
+    if (hasJianOrderCard) {
+      actionAdvice = isZh
+        ? '💡 出牌顺序诀窍：先打《养剑术》（打怪前先打多赚 +1 蓝灵力）！用不上的法力牌可点右上 📌 留到下回合凑 6 张爆发。'
+        : '💡 Play Order Tip: Play [Sword Nurturing] BEFORE fighting to gain +1 bonus Qi! Pin 📌 any unused card for next turn.';
+    } else if (hasQiOrderCard) {
+      actionAdvice = isZh
+        ? '💡 出牌顺序诀窍：先把法宝牌穿戴上场，再打《淬器火种》能白多赚 +1 紫法力！'
+        : '💡 Play Order Tip: Equip your Relic card first, then play [Forge Spark] for +1 bonus Mana!';
+    } else if (hasThinCard) {
+      actionAdvice = isZh
+        ? '💡 提纯牌库抉择：打出洗髓法术，把只加 1 点的普通弱牌永久删掉，以后每把抽到的全是强牌！'
+        : '💡 Deck Thinning: Play your Cleanse spell to permanently remove a weak +1 card!';
+    } else if (hasTreasureInHand) {
+      actionAdvice = isZh
+        ? '💡 建议抉择：打出法宝牌穿戴到右中法宝栏长期受益；其余牌可全打攒灵力连升境界/买新牌，也可点 📌 留 1 张牌憋下回大招！'
+        : '💡 Choice: Equip Relic cards for passive bonuses; play spells to level up/buy cards, or pin 📌 1 card for next turn!';
+    } else {
+      actionAdvice = isZh
+        ? '💡 路线抉择：打出手牌攒点数 → 可选①右中连续突破升境界涨战力，或②右上买强牌/打怪（若想憋大招可点手牌右上 📌 留 1 张到下回）！'
+        : '💡 Tactical Choice: Play cards to ① chain Realm level-ups on the right, or ② buy strong cards / fight Monsters (or pin 📌 1 card for next turn)!';
+    }
+  } else if (breakthroughs.length > 0 && buys.length > 0) {
     actionAdvice = isZh
-      ? `💡 建议下一步：先把下方发光的 ${playCards.length} 张免费手牌打出去（点右下【一键打基础牌】更快），领满本回合的蓝灵力与紫法力！`
-      : `💡 Next Step: Play your ${playCards.length} glowing free hand cards below first to collect all your Qi & Mana!`;
+      ? `💡 资源分配抉择：你现有 ${self.qi} 蓝灵力！选①点右中【⚡ 突破升级】直冲 ${nextRealmName}（厚积薄发可连升），或选②右上买强力新牌壮大牌库！`
+      : `💡 Spend Choice (${self.qi} Qi): ① Click [⚡ Level Up Realm] to ${nextRealmName}, OR ② buy a strong new card in the Shop!`;
   } else if (breakthroughs.length > 0) {
     actionAdvice = isZh
-      ? `💡 建议下一步：点数够升境界啦！优先点击右侧金色【⚡ 突破升级】升到 ${nextRealmName}（升级永久涨战力，离获胜更近一步）！`
-      : `💡 Next Step: You have enough to level up! Click [⚡ Level Up Realm] on the right to reach ${nextRealmName}!`;
+      ? `💡 建议下一步：点数够升境界啦！点击右中金色【⚡ 突破升级】升到 ${nextRealmName}（只要点数够还能继续连升）！`
+      : `💡 Next Step: Click [⚡ Level Up Realm] on the right to reach ${nextRealmName} (chain more if Qi suffices)!`;
   } else if (upgrades.length > 0) {
     actionAdvice = isZh
-      ? '💡 建议下一步：你的妖兽战利品攒够啦！点击右侧金色【✨ 升级功法 / 永久转职】强化你的职业技能！'
-      : '💡 Next Step: Trophies ready! Click [✨ Upgrade Class Art] on the right to power up permanently!';
+      ? '💡 建议下一步：你的妖兽战利品凑够啦！点击右下功法条上的金色升级按钮永久强化职业！'
+      : '💡 Next Step: Trophies ready! Click the gold Upgrade button on your Class Art bar!';
   } else if (slays.length > 0) {
     actionAdvice = isZh
-      ? `💡 建议下一步：你的紫法力够打右上红框【妖兽牌】（可选 ${slays.length} 只）！打死它能立刻拿金灵石和升级功法的战利品！`
-      : `💡 Next Step: Spend your purple Mana to defeat a red-framed [Monster] in the top-right Shop for Stones & Trophies!`;
+      ? `💡 建议下一步：你的紫法力够打右上红框【妖兽牌】（可选 ${slays.length} 只）！打败它立得金灵石和职业升级材料！`
+      : '💡 Next Step: Spend purple Mana to defeat a red-framed [Monster] in the Shop for Stones & Trophies!';
   } else if (buys.length > 0) {
     actionAdvice = isZh
-      ? `💡 建议下一步：你还有 ${self.qi} 点蓝灵力（回合结束会清零），去右上仙市商店挑 1 张发光的新牌买进牌库吧！`
-      : `💡 Next Step: Spend your remaining ${self.qi} blue Qi (resets at turn end) to buy a glowing new card in the top-right Shop!`;
+      ? `💡 建议下一步：你还有 ${self.qi} 点蓝灵力（回合结束会清零），去右上仙市商店挑 1 张发光好牌买进牌库吧！`
+      : `💡 Next Step: Spend your remaining ${self.qi} blue Qi in the top-right Shop to buy a glowing new card!`;
   } else if (pvps.length > 0) {
     actionAdvice = isZh
-      ? '💡 建议下一步：常规买牌与打怪已做完；如果你想抢节奏可以点右侧【挑战对手】，不想打架就直接点右下绿色【✅ 结束回合】！'
-      : '💡 Next Step: Main actions done! Challenge a nearby rival on the right, or click green [✅ End Turn]!';
-  // 分支 1.3：常规 1~8 级爬升期，精确拆解距离下一级还差几点蓝灵力与几株绿灵草（样例：已有 2 灵需 5 灵 -> "还差 3 点蓝灵力"）
+      ? '💡 建议下一步：买牌与升级已完成；想压制对手可点右中【挑战对手】，想稳健发育就直接点右下绿色【✅ 结束回合】！'
+      : '💡 Next Step: Main actions done! Challenge a nearby rival, or click green [✅ End Turn]!';
   } else {
     actionAdvice = isZh
-      ? '✅ 本回合能做的事都做完啦！直接点击右下角亮绿色的【✅ 本回做完 · 结束回合】抽取下一把新牌吧！'
-      : '✅ All set for this turn! Click the glowing green [✅ Done · End Turn] button at bottom-right!';
+      ? '✅ 本回合能花的点数都用完啦！点击右下角亮绿色的【✅ 结束回合】抽取下一把新牌吧！'
+      : '✅ All set for this turn! Click the glowing green [✅ End Turn] button at bottom-right!';
   }
 
-  // 返回本人行动阶段完整四阶快照：汇总回合播报标题、实时能干胶囊条、绿灯完成判定、9 级目标缺口与最优下一步建议
+  // 返回本人行动阶段完整四阶快照：
+  // - `announceTitle / announceSub`：驱动回合初 1.15s 中央烫金播报条；
+  // - `canDoChips`：驱动顶部「我可以干什么」彩色胶囊清单；
+  // - `hasMeaningfulActionLeft`：驱动右下角【结束回合】印章是否自动亮起翠绿完成灯；
+  // - `goalHeadline / goalDeficitText`：驱动右栏七大境 21 阶进度条下方的资源差额提示；
+  // - `shouldDoAdvice`：驱动顶部参谋条的一句话战术抉择建议。
   return {
     turnOwnerState: 'my_main_turn',
     activeActorName: self.name,

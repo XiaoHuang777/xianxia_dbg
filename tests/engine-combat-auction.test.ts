@@ -240,7 +240,7 @@ describe('规则 7 & 8：战败惩罚、道基淘汰唯我独尊、坊市钟摆�
     expect(state.victoryReason).toBe('last_survivor');
   });
 
-  it('元婴护道期战败无论选破财逃脱还是重伤退宗门均立即中断渡劫退 1 草，且以弱胜强获道首悬赏灵石', () => {
+  it('问鼎护道期战败无论选破财逃脱还是重伤退宗门均立即中断渡劫退 1 草，且以弱胜强获道首悬赏灵石', () => {
     let state = createGame({
       matchId: 'test-interrupt-trib',
       seed: 755,
@@ -257,16 +257,16 @@ describe('规则 7 & 8：战败惩罚、道基淘汰唯我独尊、坊市钟摆�
       state = applyAction(state, getLegalActions(state, getPriorityPlayerId(state)!)[0]).nextState;
     }
 
-    // p1 为筑基后期(5)，击败结丹后期(8)护道者 p2：触发【道首悬赏】+3 灵石，且 p2 即便交 4 灵石【破财消灾】也同样中断元婴护道！
+    // p1 为婴变后期(17)，击败第 21 阶问鼎后期(20)护道者 p2：触发【道首悬赏】+3 灵石，且 p2 即便交 4 灵石【破财消灾】也同样中断终极问鼎护道！
     state = {
       ...state,
       players: state.players.map((p) => {
-        if (p.id === 'p1') return { ...p, nodeId: 'O-5', mana: 5, realmIndex: 5, stones: 0 };
+        if (p.id === 'p1') return { ...p, nodeId: 'O-5', mana: 5, realmIndex: 17, stones: 0 };
         if (p.id === 'p2') {
           return {
             ...p,
             nodeId: 'O-5',
-            realmIndex: 8,
+            realmIndex: 20,
             daoBase: 3,
             stones: 5,
             herbs: 0,
@@ -285,7 +285,7 @@ describe('规则 7 & 8：战败惩罚、道基淘汰唯我独尊、坊市钟摆�
     };
     state = applyAction(state, { type: 'COMBAT_REACT', playerId: 'p1', reactionType: 'pass' }).nextState;
     state = applyAction(state, { type: 'COMBAT_REACT', playerId: 'p2', reactionType: 'pass' }).nextState;
-    // 以弱胜强道首悬赏：境界差 8 - 5 = 3 -> p1 立即获赠 3 灵石！
+    // 以弱胜强道首悬赏：境界差 20 - 17 = 3 -> p1 立即获赠 3 灵石！
     expect(state.players[0].stones).toBe(3);
 
     state = applyAction(state, {
@@ -295,8 +295,8 @@ describe('规则 7 & 8：战败惩罚、道基淘汰唯我独尊、坊市钟摆�
       targetOuterNodeId: 'O-6',
     }).nextState;
 
-    // p2 虽交 4 灵石保住结丹后期(8)境界，但元婴护道已被破财逃离打断（tribulationPending=false，退还 1 草），p1 累计 3 + 4 = 7 灵石！
-    expect(state.players[1].realmIndex).toBe(8);
+    // p2 虽交 4 灵石保住问鼎后期(20)境界，但终极护道已被破财逃离打断（tribulationPending=false，退还 1 草），p1 累计 3 + 4 = 7 灵石！
+    expect(state.players[1].realmIndex).toBe(20);
     expect(state.players[1].tribulationPending).toBe(false);
     expect(state.players[1].herbs).toBe(1);
     expect(state.players[0].stones).toBe(7);

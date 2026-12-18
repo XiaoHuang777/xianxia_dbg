@@ -87,6 +87,7 @@ import { HandFanBar } from '../hud/HandFanBar';
 import { MarketPanel } from '../hud/MarketPanel';
 import { PhaseSpotlightBanner } from '../hud/PhaseSpotlightBanner';
 import { TopSeatsBar } from '../hud/TopSeatsBar';
+import type { TutorialHighlightZone } from '../../engine/tutorial-controller';
 import { deriveTurnGuidance } from '../hud/turn-advisor';
 import { DeckPileModal } from '../modals/DeckPileModal';
 import { ModalRouter } from '../modals/ModalRouter';
@@ -106,6 +107,7 @@ export interface GameTableProps {
   transport: GameTransport;
   initialEnvelope?: StateSyncEnvelope | null;
   matchMeta?: MatchMetaContext;
+  tutorialHighlightZone?: TutorialHighlightZone;
   displayPrefs: DisplayPreferences;
   locale: LocaleCode;
   animSpeed: 1 | 2;
@@ -123,6 +125,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   transport,
   initialEnvelope,
   matchMeta,
+  tutorialHighlightZone = null,
   displayPrefs,
   locale,
   animSpeed,
@@ -182,6 +185,9 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const latestViewRef = useRef<PlayerView | null>(view);
   latestViewRef.current = view;
+  // 保持最新全局字号倍率引用，供异步挂载与房间帧推送回调即时读取而无需重建画布订阅
+  const fontZoomRef = useRef(displayPrefs.fontZoom);
+  fontZoomRef.current = displayPrefs.fontZoom;
 
   const handleDispatch = (action: GameAction) => {
     audioBus.play('ui_click');
@@ -217,7 +223,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       )
       .then(() => {
         if (latestViewRef.current) {
-          board.renderView(latestViewRef.current);
+          board.renderView(latestViewRef.current, fontZoomRef.current);
         }
       });
 
@@ -248,7 +254,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           });
         }, 4200);
       }
-      boardRef.current?.renderView(envelope.view);
+      boardRef.current?.renderView(envelope.view, fontZoomRef.current);
 
       const myId = envelope.view.viewerId;
       for (const ev of envelope.events) {
@@ -616,10 +622,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [pauseOpen, inspectPlayerId, pileModal, onOpenRulebook]);
 
-  // 双语或字号缩放切换时同步触发星图罗盘重绘
+  // 双语或字号缩放切换时同步将最新倍率显式传入星图罗盘立即重绘
   useEffect(() => {
     if (view) {
-      boardRef.current?.renderView(view);
+      boardRef.current?.renderView(view, displayPrefs.fontZoom);
     }
   }, [view, locale, displayPrefs.fontZoom]);
 
@@ -640,11 +646,13 @@ export const GameTable: React.FC<GameTableProps> = ({
   const isMyTurn = view.priorityPlayerId === view.viewerId;
   const spotlightClass = [
     isMyTurn ? 'my-turn-active' : '',
-    isMyTurn && view.phase === 'TURN_MOVE'
-      ? 'spotlight-move'
-      : isMyTurn && view.phase === 'TURN_ACTION'
-        ? 'spotlight-action'
-        : '',
+    tutorialHighlightZone
+      ? `tut-focus-${tutorialHighlightZone}`
+      : isMyTurn && view.phase === 'TURN_MOVE'
+        ? 'spotlight-move'
+        : isMyTurn && view.phase === 'TURN_ACTION'
+          ? 'spotlight-action'
+          : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -716,8 +724,8 @@ export const GameTable: React.FC<GameTableProps> = ({
         <div
           style={{
             position: 'fixed',
-            right: 'calc(508 * var(--u))',
-            bottom: 'calc(226 * var(--u))',
+            right: 'calc(380 * var(--u))',
+            bottom: 'calc(178 * var(--u))',
             maxWidth: 'calc(390 * var(--u))',
             zIndex: 86,
             background: 'rgba(13, 38, 35, 0.96)',

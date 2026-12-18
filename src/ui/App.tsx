@@ -174,8 +174,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (screen === 'boot' || screen === 'hub') {
       audioBus.setBgmScene('main_theme');
-    } else if (screen !== 'table') {
-      // 藏经阁、洞府道果、天机仙榜、择道备战室、天梯寻道与试炼大殿统一切换至清幽空谷古琴曲 bgm_sanctuary
+    } else if (screen !== 'table' && !(screen === 'trials' && trialEntryStageId !== null)) {
+      // 藏经阁、洞府道果、天机仙榜、择道备战室、天梯寻道与试炼选择列表页切换至清幽古琴曲 bgm_sanctuary；
+      // 若是直通序章牌桌（trialEntryStageId !== null），直接跳过中间曲交由 GameTable 独占接管 bgm_table
       audioBus.setBgmScene('bgm_sanctuary');
     }
     if (screen !== 'hub') return;
@@ -456,12 +457,12 @@ export const App: React.FC = () => {
             <div>
               <div style={{ fontSize: '2.4em' }}>🕯️</div>
               <h2 style={{ margin: '6px 0', color: '#facc15', fontFamily: 'var(--font-serif)' }}>
-                {isZh ? '初临仙门 · 是否开启 3 分钟飞升序章？' : 'Welcome! Play the 3-Min Ascension Prologue?'}
+                {isZh ? '欢迎来到《修仙第一步》· 开启 3 分钟手把手教学？' : 'Welcome! Play the 3-Min Guided Prologue?'}
               </h2>
               <p style={{ color: '#e2e8f0', lineHeight: 1.6, margin: '8px 0 0' }}>
                 {isZh
-                  ? '在《初入仙门》四步实战序章中，你将亲手体验星盘出山采草、打牌斩妖、装备【东皇残钟】并引动九天元婴雷劫飞升！通关即赠限定称号【初问大道】与卡背【青锋剑韵】。'
-                  : 'Experience a 3-minute guided Ascension on the real Star Board and unlock the exclusive [Dao Initiate] Title & [Azure Sword] Card Back!'}
+                  ? '在《初入仙门》强引导教学中，我们会先用 3 张图讲明核心玩法，再手把手带你点亮星盘走棋、出牌顺序抉择、打怪买牌、法宝剑诀与二十一阶厚积薄发连升飞升！通关即赠称号【初问大道】与卡背【青锋剑韵】。'
+                  : 'Learn the core loop in 3 visual cards, then master every board zone step-by-step to unlock [Dao Initiate] & [Azure Sword]!'}
               </p>
             </div>
             <div style={{ display: 'flex', justifyContent: 'center', gap: 14, marginTop: 6 }}>

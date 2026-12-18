@@ -40,16 +40,26 @@
 // 2. 外圈动态双光珠：右上角 `(r-4, -r+5)` 绘制半径 10.5px 翡翠灵草珠（`草1`），右下角 `(r-4, r-6)` 绘制紫晶奇遇迷雾珠（`奇`），与 WebGL 舞台像素级一致；
 // 3. 真实道号棋子与洞府底座：棋子圆心统一调用 `formatTokenShortName(p.name)` 绘制 1~2 字修士姓名（绝不用流派字替代），外圈描边使用流派代表色，
 //    本机玩家处于优先权时额外渲染《洞府道果》已穿戴的专属底座光环色（COSMETIC_TOKEN_AURAS），在无独立显卡环境亦能完整呈现荣誉装扮。
-import { resolveBoardAssetUrl } from '../../data/asset-resolver';
+// v0.3.3 全局字号倍率联动与 2D 降级画布防溢出几何契约：
+// - 玩家在设置中心或牌桌顶栏切换全局字号倍率（100% / 115% / 130%）时，DOM 元素由 CSS `--ui-zoom` 驱动，
+//   而 HTML5 Canvas 2D 画布必须同步通过 `computeBoardTypographyMetrics(activeFontZoom, isEn)` 实时重算星宿地名、阵心印章、
+//   灵草/奇遇光珠、拍卖宝船木牌与修士道号棋子的像素字号及包围圆半径；
+// - 为什么不能只放大 `ctx.font` 而不微扩节点圆盘半径：
+//   在 `130%` 特大倍率下，4 字地名（如“青云山门”“太虚剑坪”）字号升至 `17.6px`（四字总宽约 `70.4px`），若仍用固定 `r=33px`（直径 `66px`）圆盘，
+//   左右首尾汉字会直接压穿金色边框；同步将内外圆盘扩至 `44.9px / 47.5px`（直径 `89.8px / 95px`）并配合 `fillText(..., maxWidth)` 横向安全上限，
+//   既让文字饱满醒目、零 `…` 省略截断，又保证外圈相邻节点仍留有 `>50px` 的宽裕间距；
+// - 指针命中同步放大：`mousemove` 与 `click` 的欧氏命中判定半径动态取 `metrics.outerNodeRadius + 2`，确保点击放大后的圆盘边缘同样 100% 精准响应。
+import { resolveBoardAssetUrl, resolveLineageAvatarUrl } from '../../data/asset-resolver';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import { COSMETIC_TOKEN_AURAS, getProfileSync } from '../../data/profile-store';
 import type { GameAction } from '../../shared/actions';
-import type { PlayerView } from '../../shared/types';
+import type { LineageId, PlayerView } from '../../shared/types';
 import type { Point2D } from '../vfx/stage-vfx';
 import {
   CENTER,
   collectClickableNodeActions,
+  computeBoardTypographyMetrics,
   DESIGN_SIZE,
   EXIT_GATES,
   formatTokenShortName,
@@ -58,12 +68,13 @@ import {
   INNER_RADIUS,
   LINEAGE_COLORS,
   OUTER_RADIUS,
+  readActiveBoardFontZoom,
 } from './board-geometry';
 
-/** Canvas 2D 降级渲染器挂载句柄：暴露底层 canvas 元素与按需单次重绘入口 render(view) */
+/** Canvas 2D 降级渲染器挂载句柄：暴露底层 canvas 元素与按需单次重绘入口 render(view, fontZoom) */
 export interface Canvas2DFallbackContext {
   canvas: HTMLCanvasElement;
-  render: (view: PlayerView) => void;
+  render: (view: PlayerView, fontZoom?: number) => void;
 }
 
 /** 挂载同构高清 Canvas 2D 星图画布并绑定悬停检视、轨迹预览与点击派发监听器 */
@@ -81,17 +92,33 @@ export function mountStarBoardCanvas2D(
 
   let hoveredNodeId: string | null = null;
   let hoveredPath: string[] | undefined;
+  let activeFontZoom = readActiveBoardFontZoom();
 
-  // 若外部资源仓已放入 compass_bg.webp，预加载 Image 实例并在解码完成后触发单帧补绘，保证 2D 降级画布与 WebGL 视觉同构
+  // 预加载星盘底图与六大流派角色卡通头像 Image 实例，解码完成后触发单帧补绘，保证 2D 降级画布同样拥有高辨识度角色头像棋子
   const bgUrl = resolveBoardAssetUrl('compass_bg');
   let compassImg: HTMLImageElement | null = null;
   if (bgUrl && typeof Image !== 'undefined') {
     compassImg = new Image();
     compassImg.onload = () => {
       const cur = getCurrentView();
-      if (cur) render(cur);
+      if (cur) render(cur, activeFontZoom);
     };
     compassImg.src = bgUrl;
+  }
+  const avatarImgs = new Map<LineageId, HTMLImageElement>();
+  if (typeof Image !== 'undefined') {
+    const allLineages: LineageId[] = ['jian', 'ti', 'dan', 'mo', 'zhen', 'qi'];
+    for (const lid of allLineages) {
+      const avUrl = resolveLineageAvatarUrl(lid);
+      if (!avUrl) continue;
+      const img = new Image();
+      img.onload = () => {
+        const cur = getCurrentView();
+        if (cur) render(cur, activeFontZoom);
+      };
+      img.src = avUrl;
+      avatarImgs.set(lid, img);
+    }
   }
 
   const getPos = (id: string): Point2D => nodePositions.get(id) ?? { x: CENTER, y: CENTER };
@@ -103,7 +130,7 @@ export function mountStarBoardCanvas2D(
     const rect = canvas.getBoundingClientRect();
     const w = rect.width || 1;
     const h = rect.height || 1;
-    const scale = Math.min(w / DESIGN_SIZE, h / DESIGN_SIZE) * 0.95;
+    const scale = Math.min(w / DESIGN_SIZE, h / DESIGN_SIZE) * 0.985;
     const ox = (w - DESIGN_SIZE * scale) / 2;
     const oy = (h - DESIGN_SIZE * scale) / 2;
     return {
@@ -112,7 +139,8 @@ export function mountStarBoardCanvas2D(
     };
   };
 
-  const render = (view: PlayerView): void => {
+  const render = (view: PlayerView, fontZoom?: number): void => {
+    activeFontZoom = readActiveBoardFontZoom(fontZoom);
     const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     // 4K 屏性能护栏：最高采用 2x 超采样，兼顾字体印刷级锐利度与极低内存带宽开销
     const dpr = Math.min(rawDpr, 2);
@@ -126,7 +154,7 @@ export function mountStarBoardCanvas2D(
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const scale = Math.min(w / DESIGN_SIZE, h / DESIGN_SIZE) * 0.95;
+    const scale = Math.min(w / DESIGN_SIZE, h / DESIGN_SIZE) * 0.985;
     const ox = (w - DESIGN_SIZE * scale) / 2;
     const oy = (h - DESIGN_SIZE * scale) / 2;
 
@@ -139,11 +167,11 @@ export function mountStarBoardCanvas2D(
     const db = loadGameDatabase();
     const bundle = getBundle();
     const isEn = getLocale() === 'en-US';
+    const metrics = computeBoardTypographyMetrics(activeFontZoom, isEn);
     const clickable = collectClickableNodeActions(view);
 
-    // 1. 绘制太虚星轨双环底盘（若存在外部 compass_bg.webp 罗盘底图则在圆形裁剪区内以 0.52 半透明叠底）：
-    // 外层装饰护圈（半径 286+54=340px）承载万宝楼船外海航道与节点左上外缘棋子，内圈（半径 126px）以天青色描边标示“宗门禁武”安全区。
-    const diskR = OUTER_RADIUS + 54;
+    // 1. 绘制太虚星轨双环底盘（外圈护盘与阵心圆章半径随全局字号倍率同步微扩，确保 130% 大字不碰边界）：
+    const diskR = metrics.diskRadius;
     ctx.beginPath();
     ctx.arc(CENTER, CENTER, diskR, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(36, 102, 117, 0.78)';
@@ -152,7 +180,7 @@ export function mountStarBoardCanvas2D(
     // 仅当浏览器已完成位图解码（complete && naturalWidth > 0）时才进入圆盘裁剪绘制，避免未就绪 Image 引发 Canvas InvalidStateError
     const hasBgImg = Boolean(compassImg && compassImg.complete && compassImg.naturalWidth > 0);
     if (hasBgImg && compassImg) {
-      // 使用 save/clip/restore 独立作用域将 1:1 方形底图严格限制在半径 340px 的罗盘圆周内，防止四角溢出污染外层云海背景
+      // 使用 save/clip/restore 独立作用域将 1:1 方形底图严格限制在罗盘护圈圆周内，防止四角溢出污染外层云海背景
       ctx.save();
       ctx.beginPath();
       ctx.arc(CENTER, CENTER, diskR, 0, Math.PI * 2);
@@ -184,31 +212,33 @@ export function mountStarBoardCanvas2D(
     ctx.strokeStyle = 'rgba(94, 234, 212, 0.24)';
     ctx.stroke();
 
-    // 阵心青玉圆章底托（半径 42px）：衬托亮金色的“四宗独立·入山补令”核心空间法则提示，彻底告别黑底圆块
+    // 阵心青玉圆章底托（随字号倍率伸缩）：双行居中绘制“四宗独立 / 入山补令”，与 WebGL 主舞台完全一致且零文字出框
     ctx.beginPath();
-    ctx.arc(CENTER, CENTER, 42, 0, Math.PI * 2);
+    ctx.arc(CENTER, CENTER, metrics.centerSealRadius, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(20, 80, 94, 0.88)';
     ctx.fill();
-    // 阵心金丝细框描边：与外海 340px 鎏金护圈遥相呼应，锚定周天星盘几何圆心
     ctx.lineWidth = 1.8;
     ctx.strokeStyle = 'rgba(253, 224, 71, 0.78)';
     ctx.stroke();
 
     ctx.fillStyle = '#fef08a';
-    ctx.font = 'bold 12.5px "Microsoft YaHei", sans-serif';
+    ctx.font = `bold ${metrics.centerFontSize}px "Microsoft YaHei", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(isEn ? '4 SECTS · +1 TOKEN' : '四宗独立 · 入山补令', CENTER, CENTER);
+    ctx.fillText(isEn ? '4 SECTS' : '四宗独立', CENTER, CENTER - metrics.centerLineOffset);
+    ctx.fillText(isEn ? '+1 TOKEN' : '入山补令', CENTER, CENTER + metrics.centerLineOffset);
 
-    // 2. 绘制四道双向 1 步进出山门金虹桥（I-1<->O-1, I-2<->O-4, I-3<->O-7, I-4<->O-10）
+    // 2. 绘制四道双向 1 步进出山门金虹桥（起止端按缩放后的内外节点圆盘半径退让）
+    const innerGatePad = metrics.innerNodeRadius + 3.5;
+    const outerGatePad = metrics.outerNodeRadius + 4.5;
     for (const [inId, outId] of EXIT_GATES) {
       const pIn = getPos(inId);
       const pOut = getPos(outId);
       const ang = Math.atan2(pOut.y - pIn.y, pOut.x - pIn.x);
-      const sx = pIn.x + Math.cos(ang) * 36;
-      const sy = pIn.y + Math.sin(ang) * 36;
-      const ex = pOut.x - Math.cos(ang) * 40;
-      const ey = pOut.y - Math.sin(ang) * 40;
+      const sx = pIn.x + Math.cos(ang) * innerGatePad;
+      const sy = pIn.y + Math.sin(ang) * innerGatePad;
+      const ex = pOut.x - Math.cos(ang) * outerGatePad;
+      const ey = pOut.y - Math.sin(ang) * outerGatePad;
 
       ctx.beginPath();
       ctx.moveTo(sx, sy);
@@ -244,15 +274,16 @@ export function mountStarBoardCanvas2D(
       ctx.stroke();
     }
 
-    // 4. 绘制 16 个加大号清晰星宿节点（内圈 r=33 / 外圈 r=36）：
-    // - 当前可合法落子的目标格额外铺设一层 r+7 金色呼吸外晕并加粗主边框至 3px；
-    // - 鼠标正悬停的节点微放大至 1.06 倍，同时通过 onHoverNode 联动左下 2.2× 高清检视器显示该格完整规则；
-    // - 节点内采用 13px 纯白粗体地名 + 10.5px 粗体功能副标，右上角挂载翡翠色野生灵草光珠（草1）。
+    // 4. 绘制 16 个随全局字号倍率等比放大的清晰星宿节点：
+    // - `ctx.fillText(text, x, y, maxWidth)` 第 4 参数 `maxWidth = r * 1.78` 为原生 Canvas 2D 防出框压缩护栏：
+    //   常规 4 字中文地名宽度（约 `4 * fontSize`）小于 `r * 1.78`，按 100% 原始放大字号清晰绘制；
+    //   仅当遇到 5 字地名（“万象藏经阁”）或英文长地名（“Myriad Scripture Hall”）时自动横向微缩收进圆内，严禁加 `…` 截断词义。
     for (const node of db.mapNodes) {
       const pos = getPos(node.id);
       const hit = clickable.get(node.id);
       const isHovered = hoveredNodeId === node.id;
-      const r = (node.ring === 'inner' ? 33 : 36) * (isHovered ? 1.06 : 1);
+      const baseR = node.ring === 'inner' ? metrics.innerNodeRadius : metrics.outerNodeRadius;
+      const r = baseR * (isHovered ? 1.06 : 1);
       const { fillColor, borderColor, badgeText } = getStarNodeStyle(node.type, isEn);
 
       if (hit) {
@@ -274,67 +305,70 @@ export function mountStarBoardCanvas2D(
       ctx.stroke();
 
       const rawName = bundle.nodes[node.id]?.name ?? node.id;
-      const shortName = rawName.length > 11 ? rawName.slice(0, 10) + '…' : rawName;
       ctx.fillStyle = '#ffffff';
-      ctx.font = `bold ${isEn ? 11 : 13}px "Microsoft YaHei", sans-serif`;
-      ctx.fillText(shortName, pos.x, pos.y - 6);
+      ctx.font = `bold ${metrics.nodeTitleFontSize}px "Microsoft YaHei", sans-serif`;
+      ctx.fillText(rawName, pos.x, pos.y + metrics.nodeTitleOffsetY, r * 1.78);
 
       ctx.fillStyle = hexToCss(borderColor, 1);
-      ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
-      ctx.fillText(`${node.id}·${badgeText}`, pos.x, pos.y + 11);
+      ctx.font = `bold ${metrics.nodeSubFontSize}px "Microsoft YaHei", sans-serif`;
+      ctx.fillText(`${node.id}·${badgeText}`, pos.x, pos.y + metrics.nodeSubOffsetY, r * 1.82);
 
       const herbs = view.nodeHerbs[node.id] ?? 0;
       if (herbs > 0) {
-        const hx = pos.x + r - 4;
-        const hy = pos.y - r + 5;
+        const hx = pos.x + r - 4 * metrics.zoom;
+        const hy = pos.y - r + 5 * metrics.zoom;
         ctx.beginPath();
-        ctx.arc(hx, hy, 10.5, 0, Math.PI * 2);
+        ctx.arc(hx, hy, metrics.orbRadius, 0, Math.PI * 2);
         ctx.fillStyle = '#10b981';
         ctx.fill();
         ctx.lineWidth = 1.6;
         ctx.strokeStyle = '#d1fae5';
         ctx.stroke();
         ctx.fillStyle = '#022c22';
-        ctx.font = 'bold 10.5px sans-serif';
+        ctx.font = `bold ${metrics.orbFontSize}px sans-serif`;
         ctx.fillText(isEn ? `H${herbs}` : `草${herbs}`, hx, hy);
       }
 
       const hasEnc = Boolean(view.nodeEncounters?.[node.id]);
       if (hasEnc) {
-        const ex = pos.x + r - 4;
-        const ey = pos.y + r - 6;
+        const ex = pos.x + r - 4 * metrics.zoom;
+        const ey = pos.y + r - 6 * metrics.zoom;
         ctx.beginPath();
-        ctx.arc(ex, ey, 10.5, 0, Math.PI * 2);
+        ctx.arc(ex, ey, metrics.orbRadius, 0, Math.PI * 2);
         ctx.fillStyle = '#9333ea';
         ctx.fill();
         ctx.lineWidth = 1.6;
         ctx.strokeStyle = '#f3e8ff';
         ctx.stroke();
         ctx.fillStyle = '#faf5ff';
-        ctx.font = 'bold 10.5px sans-serif';
+        ctx.font = `bold ${metrics.orbFontSize}px sans-serif`;
         ctx.fillText(isEn ? '?' : '奇', ex, ey);
       }
     }
 
-    // 5. 绘制万宝楼船令牌：沿当前停泊外圈节点的径向外推 46px 停靠于外海轨道，不遮挡任何节点圆盘与棋子
+    // 5. 绘制万宝楼船木牌：外推距离与木牌尺寸随字号倍率同步伸缩，完整容纳 4 字“拍卖宝船”
     const boatNodePos = getPos(view.auctionTokenNodeId);
     const bAng = Math.atan2(boatNodePos.y - CENTER, boatNodePos.x - CENTER);
-    const bx = boatNodePos.x + Math.cos(bAng) * 46;
-    const by = boatNodePos.y + Math.sin(bAng) * 46;
+    const bx = boatNodePos.x + Math.cos(bAng) * metrics.boatRadialOffset;
+    const by = boatNodePos.y + Math.sin(bAng) * metrics.boatRadialOffset;
     ctx.fillStyle = 'rgba(120, 53, 15, 0.96)';
     ctx.strokeStyle = '#fbbf24';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(bx - 25, by - 12, 50, 24, 6);
+    ctx.roundRect(
+      bx - metrics.boatWidth / 2,
+      by - metrics.boatHeight / 2,
+      metrics.boatWidth,
+      metrics.boatHeight,
+      6 * metrics.zoom,
+    );
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#fef3c7';
-    ctx.font = 'bold 11.5px "Microsoft YaHei", sans-serif';
-    ctx.fillText(bundle.ui.boatLabel ?? '宝船', bx, by);
+    ctx.font = `bold ${metrics.boatFontSize}px "Microsoft YaHei", sans-serif`;
+    ctx.fillText(bundle.ui.boatLabel ?? '拍卖宝船', bx, by);
 
-    // 6. 绘制四席位流派修士棋子：
-    // 多名修士同驻一格时，按各自入住顺序沿节点圆盘左上外缘弧线（半径 34px，间隔 0.52 弧度）扇形错开排列，
-    // 当前持有全局输入优先权的修士棋子底部衬托半径 19px 暖金光晕，圆盘中心文字保持 100% 干净无遮挡。
+    // 6. 绘制四席位高辨识度角色头像玉座棋子（带流派卡通头像、底部黑金铭牌与本人专属「★我」皇冠标）：
     const occupantsByNode = new Map<string, string[]>();
     for (const p of view.players) {
       if (!p.alive) continue;
@@ -345,36 +379,85 @@ export function mountStarBoardCanvas2D(
     for (const p of view.players) {
       if (!p.alive) continue;
       const basePos = getPos(p.nodeId);
+      const nodeCfg = db.mapById[p.nodeId];
+      const nodeRadius =
+        nodeCfg?.ring === 'inner' ? metrics.innerNodeRadius : metrics.outerNodeRadius;
       const group = occupantsByNode.get(p.nodeId) ?? [p.id];
       const idx = group.indexOf(p.id);
-      const offR = 34;
-      const offA = -Math.PI * 0.78 + idx * 0.52;
+      const offR = nodeRadius + 8 * metrics.zoom;
+      const offA = -Math.PI * 0.78 + idx * 0.56;
       const tx = basePos.x + Math.cos(offA) * offR;
       const ty = basePos.y + Math.sin(offA) * offR;
 
+      const tr = metrics.tokenRadius;
       const colorHex = LINEAGE_COLORS[p.lineageId];
       const isPrio = view.priorityPlayerId === p.id;
       const isSelf = view.viewerId === p.id;
       const selfAuraCss =
         COSMETIC_TOKEN_AURAS[getProfileSync().equippedCosmetics.tokenAuraId]?.css ?? '#fef08a';
-      if (isPrio) {
+
+      ctx.beginPath();
+      ctx.arc(tx, ty + 2, tr + 2, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(4, 19, 26, 0.65)';
+      ctx.fill();
+
+      if (isPrio || isSelf) {
         ctx.beginPath();
-        ctx.arc(tx, ty, 20, 0, Math.PI * 2);
-        ctx.fillStyle = isSelf ? `${selfAuraCss}55` : 'rgba(254, 240, 138, 0.34)';
+        ctx.arc(tx, ty, isPrio ? metrics.tokenPrioRadius : metrics.tokenSelfRingRadius, 0, Math.PI * 2);
+        ctx.fillStyle = isSelf ? `${selfAuraCss}55` : 'rgba(250, 204, 21, 0.42)';
         ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#fef08a';
+        ctx.stroke();
       }
       ctx.beginPath();
-      ctx.arc(tx, ty, 16, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(22, 85, 104, 0.96)';
+      ctx.arc(tx, ty, tr, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(15, 41, 54, 0.98)';
       ctx.fill();
-      ctx.lineWidth = isPrio ? 3 : 2.2;
+
+      // 2D 降级渲染器棋子头像与高对比姓名铭牌绘制流水线：
+      // 1. 偏移停靠算式：`offR = nodeRadius + 8 * metrics.zoom` 将棋子推至节点圆盘外侧弧线，多人同格时按 `0.56 rad` 扇形错开，绝不遮挡节点中央地名；
+      // 2. HTML5 Canvas 圆形头像裁剪（`ctx.save() -> ctx.arc(...) -> ctx.clip() -> ctx.drawImage(...) -> ctx.restore()`）：
+      //    仅当 `avImg.complete && avImg.naturalWidth > 0`（确认 WebP 已异步解码完毕且未损坏）时才执行裁剪贴图，否则降级在深青圆盘中央直绘大字道号；
+      // 3. 双色流派描边与下沿黑底金框铭牌：本地玩家额外冠以 `★` 星标与琥珀暖金底色（`rgba(120, 53, 15, 0.96)`），与 PixiJS WebGL 主渲染器保持 100% 视觉对齐。
+      const avImg = avatarImgs.get(p.lineageId);
+      const hasAv = Boolean(avImg && avImg.complete && avImg.naturalWidth > 0);
+      if (hasAv && avImg) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(tx, ty, tr - 2, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(avImg, tx - (tr - 2), ty - (tr - 2), (tr - 2) * 2, (tr - 2) * 2);
+        ctx.restore();
+      }
+
+      ctx.beginPath();
+      ctx.arc(tx, ty, tr, 0, Math.PI * 2);
+      ctx.lineWidth = isPrio || isSelf ? 3.4 : 2.6;
       ctx.strokeStyle = hexToCss(colorHex);
       ctx.stroke();
 
+      // 棋子下沿黑底金框姓名铭牌胶囊与文本渲染：
+      // - 当流派头像加载成功（`hasAv === true`）时，将姓名胶囊下移至圆盘底边（`badgeY = ty + tr - 2 * metrics.zoom`），完整露出上方人物立绘面容；
+      // - 当处于无图纯测试环境（`hasAv === false`）时，文字回退至圆心 `ty` 居中渲染，保证任何运行环境下棋子身份均清晰可读；
+      // - 本机玩家铭牌采用深琥珀暖金底色并前置 `★` 星标，配合外圈专属呼吸光环让玩家一眼在 16 格大转盘上认出自己。
       const shortName = formatTokenShortName(p.name);
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = `bold ${shortName.length >= 2 ? 11.2 : 13.5}px "Microsoft YaHei", sans-serif`;
-      ctx.fillText(shortName, tx, ty);
+      const badgeY = hasAv ? ty + tr - 2 * metrics.zoom : ty;
+      if (hasAv) {
+        const bw = Math.max(tr * 2.15, (isSelf ? 46 : 38) * metrics.zoom);
+        const bh = 15 * metrics.zoom;
+        ctx.beginPath();
+        ctx.roundRect(tx - bw / 2, badgeY - bh / 2, bw, bh, 5 * metrics.zoom);
+        ctx.fillStyle = isSelf ? 'rgba(120, 53, 15, 0.96)' : 'rgba(8, 32, 43, 0.96)';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = isSelf ? '#fde047' : hexToCss(colorHex);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = isSelf ? '#fef08a' : '#ffffff';
+      ctx.font = `bold ${metrics.tokenFontPair}px "Microsoft YaHei", sans-serif`;
+      ctx.fillText(isSelf ? (isEn ? '★YOU' : `★${shortName}`) : shortName, tx, badgeY);
     }
 
     ctx.restore();
@@ -390,10 +473,11 @@ export function mountStarBoardCanvas2D(
     const pt = toDesignPoint(ev);
     const clickable = collectClickableNodeActions(view);
 
+    const hitRadius = computeBoardTypographyMetrics(activeFontZoom).outerNodeRadius + 2;
     let foundId: string | null = null;
     for (const node of db.mapNodes) {
       const np = getPos(node.id);
-      if (Math.hypot(pt.x - np.x, pt.y - np.y) <= 37) {
+      if (Math.hypot(pt.x - np.x, pt.y - np.y) <= hitRadius) {
         foundId = node.id;
         break;
       }
@@ -427,9 +511,10 @@ export function mountStarBoardCanvas2D(
     if (!view) return;
     const pt = toDesignPoint(ev);
     const clickable = collectClickableNodeActions(view);
+    const hitRadius = computeBoardTypographyMetrics(activeFontZoom).outerNodeRadius + 2;
     for (const [nodeId, info] of clickable.entries()) {
       const np = getPos(nodeId);
-      if (Math.hypot(pt.x - np.x, pt.y - np.y) <= 37) {
+      if (Math.hypot(pt.x - np.x, pt.y - np.y) <= hitRadius) {
         hoveredPath = undefined;
         onDispatchAction(info.action);
         break;

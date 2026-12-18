@@ -29,6 +29,8 @@ export type InspectedTarget =
       lineageId: LineageId;
       level: 1 | 2 | 3;
       branch: 'A' | 'B' | null;
+      /** 可选：本人悬停右栏紧凑功法条时附带的实时升级经验与材料缺口提示 */
+      upgradeHint?: string;
     }
   | {
       kind: 'encounter';

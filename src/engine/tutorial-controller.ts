@@ -1,76 +1,42 @@
-// 渐进式新手序章《初入仙门》与四大《问道试炼》残局状态编排控制器（src/engine/tutorial-controller.ts，L2 引擎教学编排层）。
-// 设计原则：
-// 1. 零假规则模拟：所有教学关卡均基于真实的 createGame / applyAction / getLegalActions 纯函数引擎运行，玩家在真星盘与真手牌中实操通关；
-// 2. 实现标准 GameTransport 接口：使得前端牌桌无需编写任何“教学特判分支”，仅叠加一层轻量指引横幅即可无缝驱动序章与残局试炼。
+// 强锁步全区域聚光新手序章《初入仙门》与四大《问道试炼》残局状态编排控制器（src/engine/tutorial-controller.ts，L2 引擎教学编排层）。
+// 模块职责与分层边界契约：
+// - 上游配置：消费 `data/core/tutorials.json` 中的五关元数据与 `locales/` 双语词典（通过 `getBundle` 动态读取真实地名与卡名）；
+// - 同层依赖：直接调用 `src/engine/index.ts` 的纯函数状态机（`createGame` / `applyAction` / `getLegalActions`）与 `buildProjectedPlayerView` 雾化投影，严禁反向导入 L3 AI 层或 L6 UI 层；
+// - 下游消费：由 L6 `TutorialTrialScreen` 实例化 `TutorialTransport` 注入正式 `<GameTable />`，并由 `<TutorialSpotlightOverlay />` 实时渲染步骤进度与区域高亮框。
 //
-// 五大教学与残局关卡（1 序章 + 4 核心机制解谜试炼）精细数值设计图纸（供后续维护配表或扩充新流派试炼核对）：
-// 1. 序章《初入仙门 · 四步证道》（`stageId = 'prologue'`）：
-//    - 设计意图：让从未接触过 DBG 或星盘跑团的新玩家在 180 秒内亲手体验“出山采草 -> 打牌装宝 -> 飞剑斩妖 -> 渡过九天元婴雷劫飞升”的完整高潮正反馈！
-//    - 盘面预设：玩家扮演【太白剑修】立于内圈宗门 `I-1`，修为预设为第九阶【结丹后期（`realmIndex = 8`）】，身怀 `2` 株灵草；正北山门 `O-1` 恰好刷有 `1` 株野生灵草；
-//      手牌配齐：`《养剑术》+ 2×《吞天造化功》(+10灵) + 《万剑诀》(+4法) + 万宝镇教至宝《东皇残钟》`；外圈首槽驻有 3 法力妖兽 `《嗜血狂狼》`；
-//    - 四步通关动线：
-//      ① 移动阶段：从 `I-1` 走 1 步踏出 `O-1 苍梧山门`，自动采得第 3 株灵草（凑齐元婴引劫所需的 `3` 草且满足“身处外圈”硬前提）；
-//      ② 行动阶段：打光手牌获得充沛灵力/法力并将《东皇残钟》装入右侧常驻法宝坞，顺手斩杀《嗜血狂狼》感受飞剑破空与战利品落袋；
-//      ③ 引动雷劫：点击右侧【⚡ 破境冲关 → 元婴雷劫】进入护道期（回合自动结束，陪练木人走完 1 回合后轮回玩家）；
-//      ④ 证道飞升：在弹出的 `TRIBULATION_DECISION` 雷劫台中点击【放逐东皇残钟 → 100% 直接大道飞升获胜】，劈落金色仙雷通关！
-// 2. 试炼一《洗髓与烧草破境》（`stageId = 'trial_cleanse'`）：
-//    - 教学核心：教会玩家 DBG 最关键的“删基础废牌提纯牌库（洗髓）”以及本作独创的“冲关时主动多烧 1 株灵草代替 3 点灵力”技巧！
-//    - 盘面算账：玩家为练气后期（`realmIndex = 2` -> 破筑基需 `6 灵 + 1 草`），手头有 `2` 株灵草，但手牌仅有 `《凝神洗髓术》(+1灵+放逐1基础牌) + 2×《吐纳诀》(+2灵)` 共 `3` 点灵力；
-//    - 唯一正解：打完 3 张手牌（途中放逐弃牌堆第 1 张基础牌）攒得 `3` 灵力 -> 点击【🌿 破境冲关 → 筑基初期 (耗3灵+2草·烧1草抵3灵)】跨入筑基 -> 在紧接着触发的“筑基大境洗髓奖励”中再放逐第 2 张基础牌，达成 `realmIndex >= 3 && banishedCount >= 2`！
-// 3. 试炼二《坊市东道主竞拍》（`stageId = 'trial_auction'`）：
-//    - 教学核心：教会玩家利用万宝楼船时钟预判占格，用“坊市格东道主成交实付 -1 灵石”特权在同资金下绝杀竞争对手，并理解“拍得至宝直置牌库顶”的战略爆发力！
-//    - 盘面算账：玩家在 `O-2` 握有 `3` 枚灵石，万宝楼船同样泊于 `O-2`（回合末顺时针走 1 格即踏入 `O-3 东海云市` 开拍！）；外圈劲敌韩立在 `O-5` 同样握有 `3` 枚灵石且必会跟拍到 `3` 石；
-//    - 唯一正解：走 1 步踩上 `O-3 东海云市` 成为坊市东道主 -> 结束回合触发万宝盛会 -> 挑选《筑基灵丹》起拍 -> 当韩立叫到 `3` 灵石时，果断叫出【出价 4 灵石】（因享东道主 `-1` 石折扣，实付仅需 `3` 石！），一锤定音拿下灵丹置入牌库顶！
-// 4. 试炼三《猎妖夺材双途转职》（`stageId = 'trial_branch'`）：
-//    - 教学核心：教会玩家阅读右下功法面板常驻的“晋升经验与三色材料条件”，按需狩猎外圈对应材料大妖完成 Lv3 双分支永久转职！
-//    - 盘面算账：玩家为 `Lv2` 剑修，战利品匣已有 `2经验·玄铁`；手牌拥有《万剑诀》等高法力牌，外圈陈列着 `《太古玄铁剑傀》(2经·玄铁)` 与 `《千年青木树妖》(2经·灵蕴)`；
-//    - 双路正解：打出法力牌后，斩杀剑傀即可凑齐 `4经 + 玄铁×2` 转职【诛仙剑狂（战中重投骰子）】，或斩杀树妖凑齐 `4经 + 玄铁+灵蕴` 转职【御剑谪仙（路过顺手采草）】，任选其一晋升 `Lv3` 即刻过关！
-// 5. 试炼四《千里截劫破护道》（`stageId = 'trial_tribulation'`）：
-//    - 教学核心：教会玩家本作终局最刺激的围猎规则——当领跑对手挂上 `[护道]` 准备下回合渡元婴劫时，只要击败他迫使其通过【破财消灾】【护身玉牌】或【宗门遁令】离开原格，其元婴渡劫当场中断！（唯独【东皇残钟】原地免罚能保住护道）。
-//    - 盘面算账：相邻格 `O-6` 的玄骨上人已挂上 `tribulationPending = true`（持有 4 灵石、0 遁令），玩家扮演满级【血海魔尊】镇有《番天古印》；
-//    - 唯一正解：打出《万剑诀》攒够法力 -> 点击【⚔️ 主动决斗挑战【玄骨上人】】 -> 战中祭出番天古印将其击败 -> 玄骨上人破财逃往外圈空格导致 `tribulationPending` 归 `false`，截劫大功告成！
-//
-// 单向分层洁净度说明（L2 纯度守卫）：
-// - 本文件位于 `src/engine/tutorial-controller.ts`（L2 引擎层），严禁向上反向 `import` 处于 L3 的 `src/ai/*`；
-// - 下方内置的 `chooseTutorialBotAction` 仅用 25 行纯 L2 确定性规则即可完美扮演各试炼中的陪练对手（如试炼二韩立稳定跟价至 3 石、试炼四玄骨上人战败稳定选破财逃脱），
-//   既保障了 `L0 -> L1 -> L2 -> L3 -> L4 -> L5 -> L6` 单向依赖零环路，又令残局解谜体验 100% 稳定可预期！
-//
-// `TutorialTransport` 与正式 `LocalTransport` 的行为异同对照表：
-// 1. 相同点（保证上层 `<GameTable />` 零感知零分支复用）：
-//    - 同样实现 `GameTransport` 窄接口（`mode = 'local'`，`getLocalPlayerId() === 'human_0'`，`sendAction`、`onSync`、`disconnect`）；
-//    - 每步动作同样经过 `applyAction` 纯函数跃迁并调用 `buildProjectedPlayerView` + `projectEventsForViewer` 产出标准 `StateSyncEnvelope`，
-//      因此剑虹斩妖、雷劫金莲、扇形飞牌、音效与富文本悬停战报在教学局中 100% 原汁原味生效！
-// 2. 刻意隔离的差异点（防教学残局污染玩家正式单机存档与生涯胜率）：
-//    - 不挂载 `persistSinglePlayerSnapshot` 自动存档钩子：玩家在试炼殿半途退出时，绝不会覆盖其正在进行到第 12 轮的正式单机秘境存档！
-//    - 不走常规对局 `settleFinishedMatchToProfile` 刷总胜率（除了序章打到 `GAME_OVER` 外，4 道残局在达成特定战术目标瞬间即判定 `cleared = true`），
-//      统一由 `TutorialTrialScreen` 监听 `prompt.cleared` 调用专用的 `markTutorialOrTrialCleared(stageId)` 幂等发放道果经验与限定荣誉外观；
-//    - AI 响应延迟缩短至轻快的 `260ms`，使序章第 3 步引动雷劫后陪练木人秒过回合，无需漫长等待即可直接迎接第 4 步九天元婴雷劫飞升大高潮！
-//
-// 导师动态进度判定函数（`evaluateTutorialProgress`）幂等性契约：
-// - 该函数为无副作用纯查询：仅根据当前关卡 `stageId` 与只读 `PlayerView` 推导当前所处阶段标题、操作指引文案及 `cleared` 通关布尔值；
-// - 即便玩家在任意一步反复悬停、切中英文或点击重置本关，均能即时返回精确匹配当前盘面的中英双语导师提示。
-//
-// 新增教学或流派专属残局试炼扩展指南（供后续 DLC 增加新流派教学时遵守）：
-// 1. 配表注册：先在 `data/core/tutorials.json` 追加新关卡的 `id`、`kind`、双语标题副标题与奖励说明；
-// 2. 初始盘面构造（`createTutorialGameState`）：
-//    - 必须先调用标准 `createGame({ matchId, seed, seats })` 生成合法的完整牌堆、玩家初始属性与 RNG 状态，再在此基础上局部覆盖 `hand / nodeId / realmIndex / outerRow`；
-//    - 严禁手写残缺的 `FullGameState` 字面量（否则容易遗漏 `turnFlags` 或 `enteredSeq` 导致引擎动作校验报错）；
-//    - 所有覆写进 `hand`、`discard`、`treasures`、`outerRow` 或 `auctionRow` 的 `cardId` 必须真实存在于 `data/core/cards/*.json` 配表中（由 `tests/v03-commercial-systems.test.ts` 自动巡检守护！）。
-// 3. 通关判定编写（`evaluateTutorialProgress`）：
-//    - 仅基于投影后的只读 `PlayerView` 公开字段（如 `self.realmIndex`、`self.lineageLevel`、`view.banishedCount`、`self.deckCardCounts` 或对手的 `tribulationPending`）判断通关，
-//      确保判定条件与玩家在牌桌上肉眼可见的战果 100% 同步吻合。
-// 4. 陪练傀儡响应（`chooseTutorialBotAction`）：
-//    - 保持确定性无随机分支选择，使玩家每次点击【🔄 重置本关】重打时，陪练对手的出价与逃脱路线均完全一致，形成纯粹的逻辑解谜乐趣。
-//
-// 数据样例（试炼二东道主竞拍算账闭环）：
-// - 初始：`human_0` 在 `O-2`（3 石），`ai_1` 韩立在 `O-5`（3 石），宝船在 `O-2`；
-// - 玩家走 1 步至 `O-3`（坊市格）并结束回合 -> 宝船顺时针推进 1 格踏入 `O-3` 触发 `AUCTION_SELECT`；
-// - 玩家选定《筑基灵丹》-> 韩立按 `chooseTutorialBotAction` 出价 `3` 石 -> 玩家因驻留坊市格享东道主实付 `-1` 石优惠，`getLegalAuctionBidActions` 允许其最高叫出 `4` 石（实付 `4 - 1 = 3` 石）完成绝杀！
+// 为什么采用“强锁步动作白名单 + 6 大功能区聚光巡礼”替代旧版自由沙盒序章（Why）：
+// 1. 彻底根治旧版卡死在第 2 步无限打牌循环的缺陷：
+//    - 旧版未过滤 `getLegalActions`，新手在第 1 步常误点“原地留守宗门”（漏捡外圈灵草），或在第 2 步未分清蓝灵力与紫法力的用途就提前点“结束回合”，导致每回合抽 5 张基础牌反复提示“请打完手牌”；
+//    - 现通过 `filterTutorialLegalActions` 在序章每一步仅放行当前导师指向的唯一目标动作，直至玩家亲手走完一轮“走棋捡草 -> 顺序打牌与删弱牌 -> 激发法宝 -> 商店打怪与买强牌 -> 升级剑诀 -> 厚积薄发连破三阶 -> 问鼎天劫飞升”完整闭环；
+// 2. 精确账本闭环验算（序章第 1 回合资源流转样例）：
+//    - 走棋：`I-1 太虚剑坪` -> `O-1 青云山门`，自动拾取 1 株野生灵草（`herbs: 0 -> 1`）；
+//    - 打牌顺序：先打《养剑术》（未战斗前额外奖 1 灵，得 `1灵+1法`）-> 打《凝神洗髓术》（`+1灵` 并永久放逐弱牌《御气术》）-> 穿戴《聚灵蒲团》-> 打《万剑天来》（`+5法` 并抽上《吞天纳灵大法》）-> 打《吞天纳灵大法》（`+5灵`，此时累计 `7灵+6法`）；
+//    - 法宝与仙市：激发《聚灵蒲团》（`+2灵 -> 9灵`）-> 花 `4法`（剑修首斩外圈大妖减 1 费）斩杀《玄铁剑傀》得玄铁战利品并抽上《紫气东来诀》-> 打出《紫气东来诀》（`+3灵 -> 12灵`）-> 花 `4灵` 购入《五气朝元功》进弃牌堆（剩 `8灵+1草`）；
+//    - 升剑诀与连破三阶：消耗玄铁战利品将《太白剑诀》升至 `Lv2` -> 凭剩余 `8灵+1草` 连续点击三次突破（练气前期->中期 `2灵`、中期->后期 `3灵`、后期->筑基前期 `3灵+1草`，恰好花光 `8灵+1草` 零冗余跨入筑基！）；
+//    - 掌门灌顶终章：跨入筑基瞬间由 `TutorialTransport.sendAction` 自动灌顶至第 21 阶最高境（`realmIndex=20` 问鼎后期，`10灵+2草`）并赐予《东皇残钟》，引导开启天劫并必胜飞升！
+// 4. 强锁步合法动作过滤器（`filterTutorialLegalActions`）的安全防死锁原则：
+//    - 每一条阶段锁步规则均采用“先在 `rawLegal` 中筛选目标子集 -> 若子集非空（`filtered.length > 0`）才返回该子集，否则无条件回退返回完整 `rawLegal`”的防御式契约；
+//    - 为什么必须保留空集回退（Fallback）？即使未来调整了某张卡牌的费用或被动数值，过滤器也绝不会返回空数组 `[]` 把玩家彻底锁死在无按钮可点的僵局中！
+// 5. 序章 7 步与全牌桌 6 大区域视觉聚光映射表（`TutorialHighlightZone` -> DOM `data-tut-zone`）：
+//    - 第 1 步（`highlightZone: 'board'`）   ：聚焦左侧放大后的星盘大转盘，引导点击正北 `O-1 青云山门` 走出宗门并拾取野生灵草；
+//    - 第 2 步（`highlightZone: 'hand'`）    ：聚焦底部弧形手牌区与左下资源晶石球，依次演示出牌顺序加成、洗髓删掉 `+1` 基础弱牌、穿戴常驻法宝与连抽大牌；
+//    - 第 3 步（`highlightZone: 'treasure'`）：聚焦右中单行法宝图标栏，演示“鼠标悬停看完整详情 + 点击激发按钮爆发 +2 蓝灵力”；
+//    - 第 4 步（`highlightZone: 'market'`）  ：聚焦右上微缩仙市商店，依次演示“花紫法力讨伐红框妖兽拿灵石战利品”与“花蓝灵力购买新牌入弃牌堆循环”；
+//    - 第 5 步（`highlightZone: 'lineage'`） ：聚焦右下单行职业功法条，演示“悬停查看三级转职树 + 消耗妖兽战利品升至 Lv2”；
+//    - 第 6 步（`highlightZone: 'realm'`）   ：聚焦右中七大境 21 阶进度卡，演示“厚积薄发单回合连续突破 3 次直入筑基前期”；
+//    - 第 7 步（`highlightZone: 'realm' | 'modal'`）：掌门灌顶升至第 21 阶【问鼎后期】后开启终极天劫，并在天劫弹窗中祭出《东皇残钟》100% 飞升通关！
+// 6. 零行业黑话合规门禁（受 `tests/v03-commercial-systems.test.ts` 全源码扫描保护）：
+//    - 本文件所有返回给 UI 展示的 `instructionZh / instructionEn / stepLabelZh` 字符串严禁出现骰子缩写公式或数学不等号；
+//    - 涉及天劫或奇遇掷骰规则时，一律使用“掷两颗骰子加上功法与法宝凑够 9 点”等小学生 2 秒能懂的自然白话。
+// 7. 试炼残局固定随机种子可复现性：
+//    - 五大教学关卡分别绑定确定性种子 `20260301 .. 20260305`，保证每次进入或点击【重置】时牌堆洗牌顺序与 AI 陪练反应 100% 恒定，便于玩家反复验证同一策略的不同分支。
 
 import tutorialsRaw from '../../data/core/tutorials.json';
+import { getBundle } from '../data/i18n';
 import type { GameAction } from '../shared/actions';
 import type { GameTransport, StateSyncEnvelope, TransportConnectionStatus } from '../shared/transport';
 import type { CardInstance, FullGameState, PlayerView } from '../shared/types';
+import { buildProjectedPlayerView } from './core/view-projection';
 import {
   applyAction,
   createGame,
@@ -78,7 +44,6 @@ import {
   getPriorityPlayerId,
   projectEventsForViewer,
 } from './index';
-import { buildProjectedPlayerView } from './core/view-projection';
 
 export interface TutorialStageConfig {
   id: 'prologue' | 'trial_cleanse' | 'trial_auction' | 'trial_branch' | 'trial_tribulation';
@@ -91,9 +56,23 @@ export interface TutorialStageConfig {
   rewardDescEn: string;
 }
 
+/** 教学聚光灯高亮目标功能区枚举（供 GameTable 精确点亮对应区域金色聚焦外框） */
+export type TutorialHighlightZone =
+  | 'board'
+  | 'hand'
+  | 'treasure'
+  | 'market'
+  | 'lineage'
+  | 'realm'
+  | 'modal'
+  | null;
+
 export const TUTORIAL_STAGES: TutorialStageConfig[] = tutorialsRaw as TutorialStageConfig[];
 
 export interface TutorialDynamicPrompt {
+  stepIndex?: number;
+  totalSteps?: number;
+  highlightZone: TutorialHighlightZone;
   stepLabelZh: string;
   stepLabelEn: string;
   instructionZh: string;
@@ -107,12 +86,12 @@ function card(cardId: string, tag: string): CardInstance {
 }
 
 /**
- * 按指定教学关卡 ID 构建 100% 确定性的初始残局或飞升序章状态（L2 纯引擎层，零外部 I/O 依赖）：
- * - `prologue`：浓缩 4 步体验“1 步跨山门出宗采草 → 打剑修本命牌攒灵 → 引九霄雷劫护道 → 祭东皇残钟渡劫飞升”；
- * - `trial_cleanse`：演练《凝神洗髓术》精准放逐废牌抽回高灵牌，结合“主动多烧 1 株灵草抵 3 点灵力”越级破筑基；
- * - `trial_auction`：演练抢踩 O-3 东海云市坐享“坊市东道主 -1 灵石折扣”，以 3 枚灵石叫出 4 石高价绝杀竞拍；
- * - `trial_branch`：演练讨伐大荒妖兽凑齐经验与材料，抉择 Lv3 双分支（诛仙剑狂 vs 御剑谪仙）公开转职；
- * - `trial_tribulation`：演练用《千里神行符》跃迁追击正在护道渡劫的领跑对手，逼其捏碎遁令或破财移位打断元婴雷劫。
+ * 按指定教学关卡 ID 构建 100% 确定性的初始残局或全流程强引导序章状态：
+ * - `prologue`：从第 1 阶【练气前期】起步，手把手遍历转盘、手牌顺序/删牌、法宝栏、商店打怪/买牌、功法升级、连破三阶与终极问鼎天劫；
+ * - `trial_cleanse`：演练《凝神洗髓术》删弱牌 + “多烧 1 株灵草代替 3 点灵力”破入筑基并再删第 2 张基础弱牌；
+ * - `trial_auction`：演练抢踩 O-3 东海云市享“坊市东道主少付 1 石”特权，以 3 灵石报出 4 石高价绝杀竞拍；
+ * - `trial_branch`：演练讨伐外圈大妖兽凑齐 4 经验与双材料，抉择 Lv3 终极双分支转职；
+ * - `trial_tribulation`：演练主动挑战正处于第 21 阶【问鼎后期】护道期的领跑强敌，逼其花钱移位逃跑打断天劫。
  */
 export function createTutorialGameState(stageId: TutorialStageConfig['id']): FullGameState {
   if (stageId === 'prologue') {
@@ -126,21 +105,30 @@ export function createTutorialGameState(stageId: TutorialStageConfig['id']): Ful
       ],
     });
     const p = st.players[0];
-    // 序章浓缩四步飞升爽感：玩家身处太初剑宗(I-1)结丹后期(realmIndex=8)，手握 2 株灵草，山门外 O-1 正好刷有第 3 株灵草！
-    p.realmIndex = 8;
+    // 从第 1 阶【练气前期 (realmIndex=0)】真实起步，出生在 I-1 太虚剑坪，正北 O-1 青云山门刷有 1 株野生灵草
+    p.realmIndex = 0;
     p.nodeId = 'I-1';
-    p.herbs = 2;
-    p.stones = 3;
+    p.herbs = 0;
+    p.stones = 1;
+    p.qi = 0;
+    p.mana = 0;
     p.hand = [
       card('sig_jian', '1'),
-      card('out_tuntian', '2'),
-      card('out_tuntian', '3'),
+      card('in_xisui', '2'),
+      card('in_putuan', '3'),
       card('out_wanjian', '4'),
-      card('auc_donghuang', '5'),
+      card('starter_yuqi', '5'),
     ];
+    // 抽牌堆顶预置两张教学牌：《万剑天来》抽第 1 张得《吞天纳灵大法》(+5灵)，打败《玄铁剑傀》抽第 2 张得《紫气东来诀》(+3灵)
+    p.deck = [card('out_tuntian', '6'), card('in_ziqi', '7')];
+    p.discard = [];
+    // 陪练木人安置在对角内圈宗门 I-3，清空全局随机奇遇以防踩格弹出随机奇遇打断固定 7 步教学节奏，仅在 O-1 精确放置 1 株教学灵草
+    st.players[1].nodeId = 'I-3';
     st.nodeHerbs = { 'O-1': 1 };
     st.nodeEncounters = {};
-    st.outerRow[0] = { instanceId: 'mon_kuanglang#tut', cardId: 'mon_kuanglang', enteredSeq: 1 };
+    // 外圈商店固定前两槽为《玄铁剑傀》（供第 4 步紫法力讨伐）与《五气朝元功》（供第 4 步蓝灵力购买），确保商店体验 100% 确定可复现
+    st.outerRow[0] = { instanceId: 'mon_jiankui#tut', cardId: 'mon_jiankui', enteredSeq: 1 };
+    st.outerRow[1] = { instanceId: 'out_wuqi#tut', cardId: 'out_wuqi', enteredSeq: 2 };
     st.phase = 'TURN_MOVE';
     return st;
   }
@@ -151,28 +139,29 @@ export function createTutorialGameState(stageId: TutorialStageConfig['id']): Ful
       seed: 20260302,
       aiDifficulty: 'easy',
       seats: [
-        { id: 'human_0', name: '问道丹修', lineageId: 'dan', isBot: false },
-        { id: 'ai_1', name: '韩立', lineageId: 'jian', isBot: true },
+        { id: 'human_0', name: '问道剑修', lineageId: 'jian', isBot: false },
+        { id: 'ai_1', name: '韩立', lineageId: 'dan', isBot: true },
       ],
     });
     const p = st.players[0];
-    // 练气后期(2)破筑基初期(3)需 6 灵力 + 1 灵草；手牌总共只够产 3 灵力，但身怀 2 株灵草且手握《凝神洗髓术》！
+    // 练气后期(2)破筑基前期(3)需 3 灵力 + 1 灵草；手牌《凝神洗髓术》只产 1 灵力，靠身怀第 2 株灵草主动烧 1 草抵 3 灵即可破境！
     p.nodeId = 'O-2';
     p.realmIndex = 2;
     p.qi = 0;
     p.herbs = 2;
     p.turnFlags.hasMoved = true;
-    p.hand = [
-      card('in_xisui', '1'),
-      card('starter_tuna', '2'),
-      card('starter_tuna', '3'),
-    ];
-    p.discard = [card('starter_yuqi', '4'), card('starter_tuna', '5')];
+    p.hand = [card('in_xisui', '1')];
+    p.discard = [card('starter_yuqi', '2'), card('starter_tuna', '3')];
+    st.players[1].realmIndex = 0;
     st.phase = 'TURN_ACTION';
     return st;
   }
 
   if (stageId === 'trial_auction') {
+    // 试炼二残局布设意图：
+    // - 玩家（阵修）位于 O-2 持有 3 枚灵石，顺时针走 1 步即可踩上坊市格 O-3（东海云市）成为“坊市东道主”；
+    // - 竞争对手韩立位于外圈 O-5 同样持有 3 枚灵石（上限只能出到 3 石），第 3 名陪练厉飞雨在内圈 0 石旁观；
+    // - 万宝楼船当前停在 O-2，玩家结束回合后宝船刚好顺时针走 1 格驶入 O-3 触发万宝拍卖会，让玩家利用“东道主成交少付 1 石”规则喊出 4 石（实付 3 石）绝杀韩立！
     const st = createGame({
       matchId: `tut_auction_${Date.now()}`,
       seed: 20260303,
@@ -185,7 +174,6 @@ export function createTutorialGameState(stageId: TutorialStageConfig['id']): Ful
     });
     const p = st.players[0];
     const rival = st.players[1];
-    // 玩家在 O-2 距东海云市坊市(O-3)仅 1 步，宝船同样在 O-2 即将进港；双方各有 3 枚灵石，唯有踩住坊市东道主(-1石)可叫出 4 石绝杀！
     p.nodeId = 'O-2';
     p.stones = 3;
     p.hand = [card('starter_tuna', '1')];
@@ -206,6 +194,10 @@ export function createTutorialGameState(stageId: TutorialStageConfig['id']): Ful
   }
 
   if (stageId === 'trial_branch') {
+    // 试炼三残局布设意图：
+    // - 玩家已是 Lv2 太白剑客，已持有 1 件 2 经验+玄铁的《玄铁剑傀》战利品；
+    // - 外圈商店同时陈列《玄铁剑傀》（2 经验+玄铁）与《木灵树妖》（2 经验+灵蕴）：
+    //   若斩杀剑傀凑齐“4 经验 + 双玄铁”即可转职 Lv3-A【诛仙剑狂】；若斩杀树妖凑齐“4 经验 + 玄铁 + 灵蕴”即可转职 Lv3-B【御剑谪仙】，直观教会玩家按材料词条定向猎妖。
     const st = createGame({
       matchId: `tut_branch_${Date.now()}`,
       seed: 20260304,
@@ -216,7 +208,6 @@ export function createTutorialGameState(stageId: TutorialStageConfig['id']): Ful
       ],
     });
     const p = st.players[0];
-    // 剑修 Lv2，已有 1 件 2经验·玄铁 战利品；再斩杀 1 只 2经验含玄铁或灵蕴的大妖即可凑满 4 经验双材转职 Lv3！
     p.nodeId = 'O-5';
     p.lineageLevel = 2;
     p.realmIndex = 4;
@@ -237,7 +228,10 @@ export function createTutorialGameState(stageId: TutorialStageConfig['id']): Ful
     return st;
   }
 
-  // trial_tribulation：千里截劫破护道
+  // trial_tribulation：千里截劫破护道残局布设意图（适配 21 阶最高境：问鼎后期 realmIndex=20）：
+  // - 对手玄骨上人已在 O-6 开启终极问鼎天劫护道（tribulationPending=true，无保命遁令，但怀揣 4 枚灵石够付问鼎期买命钱）；
+  // - 玩家作为已转职 Lv3-A 的血海魔君在同格或邻格准备出击，穿戴攻击法宝《番天古印》确保决斗稳赢；
+  // - 核心教学点：即使对手不重伤回城、而是交 4 枚灵石选“破财消灾”逃往相邻外圈格，只要双脚被迫离开渡劫原格，其终极渡劫也会当场中断！
   const st = createGame({
     matchId: `tut_trib_${Date.now()}`,
     seed: 20260305,
@@ -250,7 +244,7 @@ export function createTutorialGameState(stageId: TutorialStageConfig['id']): Ful
   const p = st.players[0];
   const boss = st.players[1];
   p.nodeId = 'O-5';
-  p.realmIndex = 7;
+  p.realmIndex = 19;
   p.lineageLevel = 3;
   p.lineageBranch = 'A';
   p.turnFlags.hasMoved = true;
@@ -259,9 +253,8 @@ export function createTutorialGameState(stageId: TutorialStageConfig['id']): Ful
     { instanceId: 'auc_fantianyin#tut', cardId: 'auc_fantianyin', usedThisTurn: false, revealed: true },
   ];
 
-  // 玄骨上人位于相邻格 O-6，正挂着元婴护道标记（tribulationPending=true），无遁令但有 4 枚灵石
   boss.nodeId = 'O-6';
-  boss.realmIndex = 8;
+  boss.realmIndex = 20;
   boss.tribulationPending = true;
   boss.escapeTokens = 0;
   boss.stones = 4;
@@ -269,129 +262,437 @@ export function createTutorialGameState(stageId: TutorialStageConfig['id']): Ful
   return st;
 }
 
-/** 判定当前教学或试炼残局是否已达成通关目标，并生成当前步骤的精准引导提示 */
+/**
+ * 序章《初入仙门》强锁步合法动作过滤器：
+ * 在每一教学步骤中，仅保留当前导师明确要求点击的目标动作，屏蔽其余容易导致新手误花资源或提前结束回合的干扰项，
+ * 从状态机根源保证新手 100% 按步骤点亮全桌面 6 大区域并顺畅通关，绝不掉入死胡同循环。
+ */
+export function filterTutorialLegalActions(
+  stageId: TutorialStageConfig['id'],
+  state: FullGameState,
+  rawLegal: GameAction[],
+): GameAction[] {
+  if (stageId !== 'prologue' || rawLegal.length === 0) return rawLegal;
+  const p = state.players[0];
+
+  // 弹窗阶段：洗髓时强制勾选删除普通弱牌《御气术》，终极天劫时强制引导点击【东皇残钟】必胜按钮
+  if (state.phase === 'PENDING_CHOICE') {
+    const banishYuqi = rawLegal.filter(
+      (a) =>
+        a.type === 'RESOLVE_BANISH_CARDS' &&
+        a.instanceIds.length === 1 &&
+        a.instanceIds[0].startsWith('starter_yuqi'),
+    );
+    if (banishYuqi.length > 0) return banishYuqi;
+    return rawLegal;
+  }
+  if (state.phase === 'TRIBULATION_DECISION') {
+    const bellAct = rawLegal.filter(
+      (a) => a.type === 'RESOLVE_TRIBULATION' && Boolean(a.useDonghuangInstanceId),
+    );
+    return bellAct.length > 0 ? bellAct : rawLegal;
+  }
+
+  // 第 1 步：走棋阶段锁定走向正北 O-1 青云山门（屏蔽原地留守 I-1）
+  if (state.phase === 'TURN_MOVE' && p.nodeId === 'I-1') {
+    const outGate = rawLegal.filter((a) => a.type === 'MOVE' && a.targetNodeId === 'O-1');
+    return outGate.length > 0 ? outGate : rawLegal;
+  }
+
+  // 第 2 步：按最优教学顺序引导打出手牌（先《养剑术》拿顺序加成 -> 《凝神洗髓术》删弱牌 -> 穿《聚灵蒲团》 -> 打高法力/高灵力大牌）
+  const orderedHandCardIds = ['sig_jian', 'in_xisui', 'in_putuan', 'out_wanjian', 'out_tuntian'];
+  for (const targetCid of orderedHandCardIds) {
+    const inst = p.hand.find((c) => c.cardId === targetCid);
+    if (inst) {
+      const playTarget = rawLegal.filter(
+        (a) => a.type === 'PLAY_CARD' && a.instanceId === inst.instanceId,
+      );
+      if (playTarget.length > 0) return playTarget;
+    }
+  }
+
+  // 第 3 步：引导在右中法宝图标栏点击【激发】《聚灵蒲团》爆发 +2 灵力
+  const activatePutuan = rawLegal.filter((a) => a.type === 'ACTIVATE_TREASURE');
+  if (activatePutuan.length > 0 && p.realmIndex === 0) {
+    return activatePutuan;
+  }
+
+  // 第 4 步 A：引导在右上仙市商店斩杀《玄铁剑傀》（剑修首次大怪省 1 法力，拿灵石+战利品+抽 1 牌）
+  const slayGolem = rawLegal.filter(
+    (a) => a.type === 'SLAY_MONSTER' && a.instanceId === 'mon_jiankui#tut',
+  );
+  if (slayGolem.length > 0) return slayGolem;
+
+  // 斩杀剑傀抽上《紫气东来诀》后先打出它领 +3 灵力
+  const remainingPlay = rawLegal.filter((a) => a.type === 'PLAY_CARD');
+  if (remainingPlay.length > 0) return remainingPlay;
+
+  // 第 4 步 B：引导在右上仙市商店花 4 蓝灵力买下《五气朝元功》
+  const buyWuqi = rawLegal.filter(
+    (a) => a.type === 'BUY_CARD' && a.instanceId === 'out_wuqi#tut',
+  );
+  if (buyWuqi.length > 0) return buyWuqi;
+
+  // 第 5 步：引导在右下职业功法栏点击升级《太白剑诀》至 Lv2
+  const upgradeArt = rawLegal.filter((a) => a.type === 'UPGRADE_LINEAGE');
+  if (upgradeArt.length > 0) return upgradeArt;
+
+  // 第 6 & 7 步：引导在右中境界栏连续突破（练气前期 -> 中期 -> 后期 -> 筑基前期，及掌门灌顶后的问鼎天劫）
+  const cleanBreakthrough = rawLegal.filter(
+    (a) => a.type === 'BREAKTHROUGH' && a.burnHerbs === 0,
+  );
+  if (cleanBreakthrough.length > 0) return cleanBreakthrough;
+
+  return rawLegal;
+}
+
+/**
+ * 判定当前教学或试炼残局所处阶段，并生成精确对齐语言包地名/卡名的大白话聚光引导快照。
+ * 隐含契约（Why）：
+ * - 所有地图节点名一律在运行时从 `getBundle('zh-CN' | 'en-US').nodes` 动态解构（如 `O-1 -> 青云山门`、`I-1 -> 太虚剑坪`、`O-3 -> 东海云市`），
+ *   严禁在提示字符串中手写固定地名，防止世界观文案迭代后再次出现教学指引与星盘实景地名对不上的问题；
+ * - 返回的 `highlightZone` 与 `GameTable.tsx` 中的 `.tut-focus-*` 金色呼吸高亮类名一一对应，弹窗开启时切为 `'modal'` 避免底层面板抢夺视线；
+ * - 状态判定分支严格按序章步骤推进逆序/互斥排列：终局夺冠 -> 问鼎天劫弹窗 -> 护道等待陪练 -> 第 1 步走棋出山 -> 第 2 步依次打手牌 -> 第 3 步激发法宝 -> 第 4 步打怪抽牌与买牌 -> 第 5 步升剑诀 -> 第 6 步连破三阶 -> 第 7 步开启终极天劫。
+ */
 export function evaluateTutorialProgress(
   stageId: TutorialStageConfig['id'],
   view: PlayerView,
 ): TutorialDynamicPrompt {
   const self = view.players.find((p) => p.id === view.viewerId) ?? view.players[0];
+  const zhNodes = getBundle('zh-CN').nodes;
+  const enNodes = getBundle('en-US').nodes;
+  const gateO1Zh = zhNodes['O-1']?.name ?? '青云山门';
+  const gateO1En = enNodes['O-1']?.name ?? 'Azure Gate';
+  const sectI1Zh = zhNodes['I-1']?.name ?? '太虚剑坪';
+  const marketO3Zh = zhNodes['O-3']?.name ?? '东海云市';
+  const marketO3En = enNodes['O-3']?.name ?? 'East Cloud Market';
 
   if (stageId === 'prologue') {
+    // 分支 0：牌局已胜利终结（玩家通过东皇残钟成功渡过问鼎天劫），返回通关庆典提示并熄灭所有区域聚光框
     if (view.phase === 'GAME_OVER' && view.winnerId === self.id) {
-      return {
-        stepLabelZh: '🎉 序章圆满通关',
-        stepLabelEn: '🎉 Prologue Cleared!',
-        instructionZh: '善哉！你已亲手渡过九天元婴雷劫证道飞升，解锁称号【初问大道】与卡背【青锋剑韵】！',
-        instructionEn: 'Congratulations! You ascended to Nascent Soul and unlocked [Dao Initiate] & [Azure Sword]!',
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 7,
+        totalSteps: 7,
+        highlightZone: null,
+        stepLabelZh: '🎉 新手教学圆满毕业',
+        stepLabelEn: '🎉 Prologue Graduated!',
+        instructionZh:
+          '恭喜毕业！你已完整掌握走棋捡草、出牌顺序、删弱牌、买牌打怪、穿法宝升剑诀与厚积薄发连升飞升，解锁称号【初问大道】与卡背【青锋剑韵】！',
+        instructionEn:
+          'Congratulations! You mastered every zone of First Step to Immortality and unlocked [Dao Initiate] & [Azure Sword]!',
         cleared: true,
       };
     }
+    // 分支 7C：轮回玩家回合初正式弹出终极天劫决断模态窗，聚光切至 `'modal'` 引导点击金色【放逐东皇残钟 → 100% 飞升获胜】
     if (view.phase === 'TRIBULATION_DECISION') {
-      return {
-        stepLabelZh: '第 4 步 · 镇压九天雷劫',
-        stepLabelEn: 'Step 4 · Pass Nascent Tribulation',
-        instructionZh: '元婴雷劫已降临！点击放逐刚才装备的【东皇残钟】（或献祭法宝）即可 100% 证道飞升获胜！',
-        instructionEn: 'Tribulation is here! Banish [Donghuang Bell] (or sacrifice relics) for a 100% guaranteed Ascension!',
-        cleared: false,
-      };
-    }
-    if (view.phase === 'TURN_MOVE' && self.nodeId === 'I-1') {
-      return {
-        stepLabelZh: '第 1 步 · 步出宗门采灵草',
-        stepLabelEn: 'Step 1 · Exit Sect Gate & Harvest Herb',
-        instructionZh: '点击星盘正北发光的【苍梧山门 (O-1)】走 1 步出山，自动采下第 3 株野生灵草！',
-        instructionEn: 'Click glowing [Cangwu Sect Gate (O-1)] on the Star Board to exit 1 step and harvest your 3rd Herb!',
-        cleared: false,
-      };
-    }
-    const hasUnplayed = (self.hand?.length ?? 0) > 0;
-    if (hasUnplayed) {
-      return {
-        stepLabelZh: '第 2 步 · 倾泻手牌与装备至宝',
-        stepLabelEn: 'Step 2 · Play Spells & Equip Relic',
-        instructionZh: '点击底部扇形手牌（或按数字键 1~5），打出灵力/法力牌并将【东皇残钟】装备至右侧常驻法宝坞！',
-        instructionEn: 'Click your bottom hand cards (or press 1~5) to gather Qi/Mana and equip [Donghuang Bell]!',
-        cleared: false,
-      };
-    }
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
     return {
-      stepLabelZh: '第 3 步 · 斩妖立威与引动雷劫',
-      stepLabelEn: 'Step 3 · Slay Monster & Trigger Tribulation',
-      instructionZh: '可先在右上大荒牌列点击【斩杀妖兽】体验飞剑讨伐，随后在右侧修行道途点击【⚡ 破境冲关 → 元婴雷劫】！',
-      instructionEn: 'Optionally slay the Outer Monster, then click [⚡ Breakthrough → Tribulation] in the right dock!',
+        stepIndex: 7,
+        totalSteps: 7,
+        highlightZone: 'modal',
+        stepLabelZh: '第 7/7 步 · 渡过问鼎天劫夺冠',
+        stepLabelEn: 'Step 7/7 · Pass Final Tribulation',
+        instructionZh:
+          '终极天劫已降临！平时掷两颗骰子加上功法与法宝凑够 9 点即可飞升；现在直接点击金色【放逐东皇残钟 → 100% 飞升获胜】！',
+        instructionEn:
+          'Final Tribulation! Normally roll 2 dice + bonuses to reach 9; click [Banish Eastern Emperor Bell] for a 100% guaranteed win!',
+        cleared: false,
+      };
+    }
+    // 分支 7B：已点击开启问鼎天劫，正处于 1 轮护道等待期（陪练木人将在 260ms~520ms 内自动走完回合把优先权交回玩家）
+    if (self.tribulationPending) {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 7,
+        totalSteps: 7,
+        highlightZone: 'board',
+        stepLabelZh: '第 7/7 步 · 护道等待天劫降临',
+        stepLabelEn: 'Step 7/7 · Holding Ground for Tribulation',
+        instructionZh: '你已开启问鼎天劫护道！陪练对手行动完回到你的回合初，即可迎接天劫飞升…',
+        instructionEn: 'Tribulation started! Waiting a moment for your next turn start to ascend...',
+        cleared: false,
+      };
+    }
+    // 分支 1：开局第 1 步走棋阶段，高亮左侧星盘（`highlightZone: 'board'`），动态拼接真实山门名引导走 1 步出山捡灵草
+    if (view.phase === 'TURN_MOVE' && self.nodeId === 'I-1') {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 1,
+        totalSteps: 7,
+        highlightZone: 'board',
+        stepLabelZh: '第 1/7 步 · 认识大转盘与走棋',
+        stepLabelEn: 'Step 1/7 · Star Board & Movement',
+        instructionZh: `【手指点亮：左侧大转盘】你目前在安全宗门【${sectI1Zh}】。请点击正北亮金圈的【${gateO1Zh}】（或上方金色按钮）走 1 步出山，自动白捡 1 株绿灵草！`,
+        instructionEn: `[Zone 1: Star Board] Click glowing [${gateO1En}] at the north of the compass to step out of your safe Sect and pick up 1 free green Herb!`,
+        cleared: false,
+      };
+    }
+    // 分支 2A：打牌阶段首张牌引导——必须在讨伐妖兽前先打出剑修本命牌《养剑术》，亲眼看见左下蓝色灵力球额外多跳 +1 点顺序奖励
+    const hand = self.hand ?? [];
+    if (hand.some((c) => c.cardId === 'sig_jian')) {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 2,
+        totalSteps: 7,
+        highlightZone: 'hand',
+        stepLabelZh: '第 2/7 步 · 出牌先后顺序诀窍',
+        stepLabelEn: 'Step 2/7 · Card Play Order Matters',
+        instructionZh:
+          '【手指点亮：底部手牌与左下资源球】打牌要有先后顺序！请先点击发光的《养剑术》：在打怪前先打它能多赚 +1 蓝灵力（共领 1蓝灵 + 1紫法，看左下角资源球跳动）！',
+        instructionEn:
+          '[Zone 2: Hand & Resource Orbs] Card order matters! Click [Sword Nurturing] first—playing it before fighting gives +1 bonus blue Qi!',
+        cleared: false,
+      };
+    }
+    // 分支 2B：牌库精简教学——引导打出《凝神洗髓术》，并在弹出的选牌框（`PENDING_CHOICE`）中勾选永久删掉只加 1 点的基础弱牌《御气术》
+    if (hand.some((c) => c.cardId === 'in_xisui') || view.phase === 'PENDING_CHOICE') {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 2,
+        totalSteps: 7,
+        highlightZone: view.phase === 'PENDING_CHOICE' ? 'modal' : 'hand',
+        stepLabelZh: '第 2/7 步 · 删掉弱牌提纯牌库',
+        stepLabelEn: 'Step 2/7 · Remove Weak Starter Cards',
+        instructionZh:
+          view.phase === 'PENDING_CHOICE'
+            ? '【牌库变强秘诀】在弹窗中点击选中只加 1 点的普通《御气术》，再点确认永久删掉！删掉前期弱牌，以后每把抽到的就全是猛牌！'
+            : '接着点击手牌《凝神洗髓术》：它不仅加 1 蓝灵力，还能让你永久删掉 1 张弱牌！（正式对局中不想打的牌也可点右上📌留到下回合憋大招）',
+        instructionEn:
+          view.phase === 'PENDING_CHOICE'
+            ? 'Select the weak +1 [Qi Strike] card and confirm to permanently remove it so you draw stronger cards faster!'
+            : 'Now click [Cleanse Mantra] to gain +1 Qi and permanently remove 1 weak starter card!',
+        cleared: false,
+      };
+    }
+    // 分支 2C：常驻法宝穿戴教学——引导从手牌打出《聚灵蒲团》，观察卡牌飞入右中法宝图标栏常驻留场（区别于回合末进弃牌堆的普通法术）
+    if (hand.some((c) => c.cardId === 'in_putuan')) {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 2,
+        totalSteps: 7,
+        highlightZone: 'hand',
+        stepLabelZh: '第 2/7 步 · 穿戴常驻法宝',
+        stepLabelEn: 'Step 2/7 · Equip a Treasure Card',
+        instructionZh:
+          '点击手牌中的法宝《聚灵蒲团》！法宝牌打出后会穿戴进【右中法宝图标栏】，不会在回合结束弃掉，每回合自动送你点数！',
+        instructionEn:
+          'Click [Spirit Cushion] in your hand to equip it into your Right Treasure Bar for passive Qi every turn!',
+        cleared: false,
+      };
+    }
+    // 分支 2D：过牌连招教学——依次打出《万剑天来》（+5 紫法力并抽 1 张牌）与新抽上来的《吞天纳灵大法》（+5 蓝灵力），蓄满本回合购物与破境资源
+    if (hand.some((c) => c.cardId === 'out_wanjian' || c.cardId === 'out_tuntian')) {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 2,
+        totalSteps: 7,
+        highlightZone: 'hand',
+        stepLabelZh: '第 2/7 步 · 连抽大牌攒满点数',
+        stepLabelEn: 'Step 2/7 · Chain Draw & Gather Power',
+        instructionZh:
+          '继续点击发光的《万剑天来》（+5 紫法力并新抽 1 张牌）以及抽上来的《吞天纳灵大法》（+5 蓝灵力），为买牌打怪做好准备！',
+        instructionEn:
+          'Click [Ten Thousand Swords] (+5 Mana & draw 1) and the drawn [Sky-Devouring Art] (+5 Qi)!',
+        cleared: false,
+      };
+    }
+    // 分支 3：右中法宝图标栏实操教学——点亮 `highlightZone: 'treasure'`，教会玩家“平时看精简图标、鼠标移上去看全貌、点激发按钮拿爆发灵力”
+    if (self.treasures.some((t) => t.cardId === 'in_putuan') && self.realmIndex === 0) {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 3,
+        totalSteps: 7,
+        highlightZone: 'treasure',
+        stepLabelZh: '第 3/7 步 · 认识右中法宝图标栏',
+        stepLabelEn: 'Step 3/7 · Right Treasure Icon Bar',
+        instructionZh:
+          '【手指点亮：右中法宝栏】法宝栏只用清爽图标显示基本信息，鼠标移上去就能看完整说明！现在点击《聚灵蒲团》上的【激发】小按钮，立刻爆发 +2 蓝灵力！',
+        instructionEn:
+          '[Zone 3: Treasure Icon Bar] Hover any Relic icon to inspect full details! Click [Activate] on Spirit Cushion for +2 burst Qi!',
+        cleared: false,
+      };
+    }
+    // 分支 4A：右上仙市商店讨伐妖兽教学——点亮 `highlightZone: 'market'`，用刚攒够的紫法力击败红框《玄铁剑傀》（入账金灵石、玄铁战利品与 1 张奖励抽牌）
+    if (view.outerRow.some((c) => c.instanceId === 'mon_jiankui#tut')) {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 4,
+        totalSteps: 7,
+        highlightZone: 'market',
+        stepLabelZh: '第 4/7 步 · 右上商店用紫法力打怪',
+        stepLabelEn: 'Step 4/7 · Fight Monsters in Top-Right Shop',
+        instructionZh:
+          '【手指点亮：右上仙市商店】紫色法力专门用来打红框妖兽！请点击《玄铁剑傀》（剑修自动少花 1 法力），打败它立得金灵石、抽 1 张牌和职业升级材料！',
+        instructionEn:
+          '[Zone 4: Market Shop] Spend purple Mana to defeat red-framed [Dark Iron Sword Golem] for gold Stones, 1 card & class upgrade Trophy!',
+        cleared: false,
+      };
+    }
+    // 分支 4B：打出讨伐剑傀刚奖励抽到手里的《紫气东来诀》，再添 +3 蓝灵力（使总蓝灵力达到 12 点，刚好够 4 灵买强牌 + 8 灵连破三阶！）
+    if (hand.length > 0) {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 4,
+        totalSteps: 7,
+        highlightZone: 'hand',
+        stepLabelZh: '第 4/7 步 · 打出战利抽牌',
+        stepLabelEn: 'Step 4/7 · Play Newly Drawn Spell',
+        instructionZh: '打败剑傀奖励你多抽了 1 张《紫气东来诀》，点击底部这张新抽到的手牌再领 +3 蓝灵力！',
+        instructionEn: 'Defeating the golem drew [Purple Qi from East]—click it in your hand for +3 more blue Qi!',
+        cleared: false,
+      };
+    }
+    // 分支 4C：右上仙市商店买牌构筑循环教学——花 4 点蓝灵力购入《五气朝元功》，讲透 DBG 核心循环：“买来的新牌先入弃牌堆，抽牌堆抽空后自动洗回手牌”
+    if (view.outerRow.some((c) => c.instanceId === 'out_wuqi#tut')) {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 4,
+        totalSteps: 7,
+        highlightZone: 'market',
+        stepLabelZh: '第 4/7 步 · 右上商店用蓝灵力买强牌',
+        stepLabelEn: 'Step 4/7 · Spend Blue Qi to Buy New Cards',
+        instructionZh:
+          '【右上商店买牌循环】蓝色灵力既能买新牌也能升境界！请点击发光的《五气朝元功》（花 4 蓝灵力）把它买进你的弃牌堆——等抽牌堆抽空就会自动洗回你手里！',
+        instructionEn:
+          'Click glowing [Five Qi Convergence] (4 blue Qi) in the Shop to buy it into your Discard pile—it shuffles into your hand once your Deck empties!',
+        cleared: false,
+      };
+    }
+    // 分支 5：右下单行职业功法条升级教学——点亮 `highlightZone: 'lineage'`，消耗刚打怪掉落的玄铁战利品将《太白剑诀》永久升至 Lv2
+    if (self.lineageLevel === 1) {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 5,
+        totalSteps: 7,
+        highlightZone: 'lineage',
+        stepLabelZh: '第 5/7 步 · 认识右下职业剑诀升级',
+        stepLabelEn: 'Step 5/7 · Upgrade Your Sword Class Art',
+        instructionZh:
+          '【手指点亮：右下职业功法条】鼠标移到《太白剑诀》条上可随时查看各级被动与 3 级转职路线！现在点击条右侧亮起的金色【升Lv2】按钮，消耗战利品永久升级剑诀！',
+        instructionEn:
+          '[Zone 5: Class Art Bar] Hover your Sword Art bar anytime for full details! Click gold [Lv2] on the right to upgrade using your Trophy!',
+        cleared: false,
+      };
+    }
+    // 分支 6：右中七大境 21 阶厚积薄发连续突破教学——点亮 `highlightZone: 'realm'`，让玩家亲手连点 3 次突破按钮（练气前期 -> 中期 -> 后期 -> 筑基前期）
+    if (self.realmIndex < 20) {
+      // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+        stepIndex: 6,
+        totalSteps: 7,
+        highlightZone: 'realm',
+        stepLabelZh: `第 6/7 步 · 厚积薄发连续升级（当前 ${self.realmIndex + 1}/21 阶）`,
+        stepLabelEn: `Step 6/7 · Continuous Realm Level-Up (${self.realmIndex + 1}/21)`,
+        instructionZh:
+          '【手指点亮：右中境界栏】从练气到问鼎共 21 小阶，只要灵力与灵草够，大小境界都能连续升级！请连续点击右中金色【⚡ 突破升级】按钮，一口气从练气前期冲上【筑基前期】！',
+        instructionEn:
+          '[Zone 6: 21-Stage Realm Bar] Both minor and major Realms can level up continuously! Click [⚡ Level Up Realm] 3 times in a row to reach Foundation Early!',
+        cleared: false,
+      };
+    }
+    // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
+    return {
+      stepIndex: 7,
+      totalSteps: 7,
+      highlightZone: 'realm',
+      stepLabelZh: '第 7/7 步 · 终极境界开启问鼎天劫',
+      stepLabelEn: 'Step 7/7 · Trigger Final Ascendant Tribulation',
+      instructionZh:
+        '✨ 掌门已为你灌顶演示第 21 阶最高境【问鼎后期】并赐下至宝【东皇残钟】！点击右中金色【⚡ 突破升级 → 问鼎天劫】迈出飞升最后一步！',
+      instructionEn:
+        '✨ You are now at Stage 21 [Ascendant Late] with [Eastern Emperor Bell]! Click [⚡ Level Up Realm] on the right to start Final Tribulation!',
       cleared: false,
     };
   }
 
+  // 试炼一通关判定：玩家成功跨入第 4 阶筑基前期（realmIndex >= 3），且通过《凝神洗髓术》+ 筑基破境洗髓奖励累计永久放逐至少 2 张基础弱牌
   if (stageId === 'trial_cleanse') {
     const cleared = self.realmIndex >= 3 && view.banishedCount >= 2;
+    // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
     return {
+      highlightZone: cleared ? null : view.phase === 'PENDING_CHOICE' ? 'modal' : 'realm',
       stepLabelZh: cleared ? '🎉 试炼一通关' : '试炼一 · 洗髓与烧草破境',
       stepLabelEn: cleared ? '🎉 Trial I Cleared' : 'Trial I · Cleanse & Burn Herb',
       instructionZh: cleared
-        ? '妙极！你利用《凝神洗髓术》与筑基洗髓奖励放逐了 2 张基础废牌，并靠“烧 1 草抵 3 灵”成功破入筑基！'
-        : '提示：① 先打出手牌《凝神洗髓术》（放逐弃牌堆 1 张基础牌）与两张《吐纳诀》攒到 3 灵力；② 在右侧点击【🌿 破境冲关 → 筑基初期 (烧1草抵3灵)】，并在弹出的筑基洗髓框再放逐 1 张基础牌！',
+        ? '妙极！你永久删掉了 2 张普通基础牌，并靠“多烧 1 株灵草代替 3 点灵力”成功跨入筑基前期！'
+        : '提示：① 先打出底部《凝神洗髓术》（永久删掉弃牌堆 1 张基础牌，得 1 蓝灵力）；② 在右中点击绿色【🌿 突破升级 → 筑基前期 (烧1草抵3灵)】，并在筑基奖励框再删 1 张基础牌！',
       instructionEn: cleared
-        ? 'Cleared! You banished 2 basic cards and burned 1 extra Herb (= 3 Qi) to reach Foundation Early!'
-        : 'Hint: 1) Play Cleanse Mantra (banish 1 basic card) + 2 Breath Mantras for 3 Qi; 2) Click [🌿 Breakthrough (Burn 1 Herb)] and banish a 2nd basic card!',
+        ? 'Cleared! You removed 2 basic cards and burned 1 extra Herb (= 3 Qi) to reach Foundation Early!'
+        : 'Hint: 1) Play Cleanse Mantra (remove 1 basic card for +1 Qi); 2) Click green [🌿 Level Up (Burn 1 Herb)] and remove a 2nd basic card!',
       cleared,
     };
   }
 
+  // 试炼二通关判定：检查目标拍品《筑基灵丹》（auc_zhujidan）是否已被玩家竞拍收入个人抽牌堆顶（deckCardCounts）、手牌或法宝栏
   if (stageId === 'trial_auction') {
     const wonPill =
       (self.deckCardCounts?.auc_zhujidan ?? 0) > 0 ||
       (self.hand ?? []).some((c) => c.cardId === 'auc_zhujidan') ||
       self.treasures.some((t) => t.cardId === 'auc_zhujidan');
+    // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
     return {
+      highlightZone: wonPill ? null : view.phase === 'TURN_MOVE' ? 'board' : 'hand',
       stepLabelZh: wonPill ? '🎉 试炼二通关' : '试炼二 · 坊市东道主之利',
       stepLabelEn: wonPill ? '🎉 Trial II Cleared' : 'Trial II · Market Host Discount',
       instructionZh: wonPill
-        ? '漂亮！你凭借东道主 -1 石特权用 3 枚灵石喊出 4 石高价，将《筑基灵丹》直接收入个人牌库顶！'
-        : '提示：① 移动 1 步踏入【东海云市 (O-3)】占住坊市东道主之位；② 打完手牌结束回合让万宝楼船进港；③ 选定《筑基灵丹》起拍并果断喊出【4 灵石】（东道主实付仅 3 石，绝杀对手）！',
+        ? '漂亮！你凭借坊市格东道主少付 1 石特权，用 3 枚灵石报出 4 石高价，将《筑基灵丹》直接收入个人抽牌堆最上面！'
+        : `提示：① 走 1 步踏入【${marketO3Zh}】占住坊市格；② 打完手牌结束回合让拍卖宝船进港；③ 挑选《筑基灵丹》起拍并果断喊出【4 灵石】（东道主实付仅 3 石，绝杀对手）！`,
       instructionEn: wonPill
-        ? 'Cleared! Using the -1 Stone Market Host discount, you bid 4 Stones (paying 3) and placed Foundation Pill on your Deck Top!'
-        : 'Hint: 1) Move onto [East Sea Market (O-3)]; 2) End Turn so the Boat triggers Auction; 3) Select [Foundation Pill] and bid 4 Stones (paying only 3)!',
+        ? 'Cleared! Using the -1 Stone Market Host discount, you bid 4 Stones (paying 3) and put Foundation Pill on your Deck Top!'
+        : `Hint: 1) Move onto [${marketO3En}]; 2) End Turn so the Boat triggers Auction; 3) Pick [Foundation Pill] and bid 4 Stones (paying 3)!`,
       cleared: wonPill,
     };
   }
 
+  // 试炼三通关判定：玩家成功消耗双妖兽战利品将《太白剑诀》升级至第 3 级任一终极转职分支（诛仙剑狂或御剑谪仙）
   if (stageId === 'trial_branch') {
     const cleared = self.lineageLevel === 3;
+    // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
     return {
+      highlightZone: cleared ? null : 'lineage',
       stepLabelZh: cleared ? '🎉 试炼三通关' : '试炼三 · 猎妖夺材双途转职',
       stepLabelEn: cleared ? '🎉 Trial III Cleared' : 'Trial III · Dual-Branch Ascension',
       instructionZh: cleared
-        ? '剑意通神！你已集齐 4 点妖兽经验与双核心材料，成功完成 Lv3 终极分支转职！'
-        : '提示：① 打出全部手牌积攒充沛法力；② 在右上大荒牌列斩杀【太古玄铁剑傀】（凑双玄铁转诛仙剑狂）或【千年青木树妖】（凑玄铁+灵蕴转御剑谪仙）；③ 在右下功法面板点击【✨ 永久转职】！',
+        ? '剑意通神！你已集齐 4 点妖兽经验与两件核心材料，成功完成 3 级终极分支转职！'
+        : '提示：① 打出全部手牌攒够紫法力；② 在右上商店打败《玄铁剑傀》（凑双玄铁转诛仙剑狂）或《木灵树妖》（凑玄铁+灵蕴转御剑谪仙）；③ 在右下功法条点击金色转职按钮！',
       instructionEn: cleared
         ? 'Cleared! You assembled 4 EXP + 2 core materials and mastered your Lv3 Sword Branch!'
-        : 'Hint: 1) Play hand cards for Mana; 2) Slay an Outer Monster with Iron/Essence; 3) Click [✨ Ascend] in the Lineage panel!',
+        : 'Hint: 1) Play hand cards for Mana; 2) Defeat an Outer Monster with Iron/Essence; 3) Click the gold Ascend button in your Sword Art bar!',
       cleared,
     };
   }
 
-  // trial_tribulation
+  // 试炼四通关判定：原本处于终极问鼎天劫护道期（tribulationPending=true）的领跑对手玄骨上人被玩家击败移位后，`tribulationPending` 翻转为 false
   const boss = view.players.find((p) => p.id === 'ai_1');
   const cleared = Boolean(boss && !boss.tribulationPending);
   return {
+    highlightZone: cleared ? null : 'realm',
     stepLabelZh: cleared ? '🎉 试炼四通关' : '试炼四 · 千里截劫破护道',
     stepLabelEn: cleared ? '🎉 Trial IV Cleared' : 'Trial IV · Interrupt Tribulation',
     instructionZh: cleared
-      ? '乾坤逆转！玄骨上人战败被迫破财移位逃脱，其元婴护道当场中断！记住：唯有【东皇残钟】原地免死能保住护道！'
-      : '提示：① 打出手牌《万剑诀》获得法力；② 在右侧点击【⚔️ 主动决斗挑战【玄骨上人】】；③ 决斗中可祭出【番天古印】碾压获胜，逼迫其破财移位中断元婴渡劫！',
+      ? '乾坤逆转！玄骨上人战败被迫花灵石移位逃跑，他的终极渡劫当场中断！记住：唯有【东皇残钟】原地免伤能保住护道！'
+      : '提示：① 打出手牌攒够紫法力；② 在右中点击红色【⚔️ 主动决斗挑战【玄骨上人】】；③ 对决中用掉【番天古印】碾压获胜，逼他花钱逃离原格打断渡劫！',
     instructionEn: cleared
-      ? 'Cleared! Defeating Xuangu forced him to flee via Ransom Stones, interrupting his Nascent Tribulation!'
-      : 'Hint: 1) Play Ten-Thousand Swords for Mana; 2) Click [⚔️ Duel Xuangu]; 3) Win the duel to force him off his node and cancel his Tribulation!',
+      ? 'Cleared! Defeating Xuangu forced him to flee via Ransom Stones, canceling his Final Tribulation!'
+      : 'Hint: 1) Play spells for Mana; 2) Click [⚔️ Duel Xuangu]; 3) Use Heaven-Overturning Seal in the duel to win and cancel his Tribulation!',
     cleared,
   };
 }
 
-/** 专用于序章与四大试炼残局的内存权威传输适配器（与 GameTable 100% 兼容） */
+/**
+ * 专用于序章强锁步引导与四大试炼残局的内存权威传输适配器。
+ * 架构同构契约：
+ * - 完整实现 `GameTransport` 接口（与单机 `LocalTransport` 及联机 `WebSocketClientTransport` 暴露一致的 `buildInitialEnvelope / sendAction / onSync` 契约），
+ *   使得 `<GameTable />` 无需编写任何“教学专用假按钮分支”，所有飞牌粒子、音效与悬浮检视均走真实生产管线；
+ * - 存档隔离：教学态绝不读写正式单机自动存档槽（`localStorage` 断点续玩槽），玩家随时退出或重置试炼均不会覆盖其正在进行的正式秘境对局；
+ * - 异步陪练节奏：当行动优先级切给 AI 陪练（如序章第 7 步开启护道后等待木人过回合、或试炼二竞拍轮流出价）时，通过 `260ms` 定时器模拟自然思考停顿，组件卸载时由 `disconnect()` 清理句柄防内存泄漏。
+ */
 export class TutorialTransport implements GameTransport {
   public readonly mode = 'local' as const;
   private state: FullGameState;
   private version = 1;
+  private prologueEmpowered = false;
   private listeners = new Set<(env: StateSyncEnvelope) => void>();
   private aiTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -407,9 +708,19 @@ export class TutorialTransport implements GameTransport {
     return 'connected';
   }
 
+  // 仅当当前优先权归属本地人类学员（`prio === 'human_0'`）时才计算并叠加教学锁步白名单；陪练 AI 行动期间向人类视图下发空动作集防止越权抢点
+  private getFilteredLegalForHuman(): GameAction[] {
+    const prio = getPriorityPlayerId(this.state);
+    if (prio !== 'human_0') return [];
+    const raw = getLegalActions(this.state, 'human_0');
+    return filterTutorialLegalActions(this.stageId, this.state, raw);
+  }
+
+  // 生成首帧状态同步信封：供 `TutorialTrialScreen` 在挂载 `<GameTable />` 瞬间同步渲染零闪烁首屏，无需等待异步 WebSocket 握手
   buildInitialEnvelope(): StateSyncEnvelope {
     const prio = getPriorityPlayerId(this.state);
-    const legal = prio === 'human_0' ? getLegalActions(this.state, 'human_0') : [];
+    const legal = this.getFilteredLegalForHuman();
+    // 分支 7A：跨入筑基前期瞬间触发掌门灌顶升至第 21 阶最高境【问鼎后期 (realmIndex=20)】，引导点击突破按钮开启终极问鼎天劫！
     return {
       stateVersion: this.version,
       view: buildProjectedPlayerView(this.state, 'human_0', prio, legal, this.version),
@@ -428,9 +739,36 @@ export class TutorialTransport implements GameTransport {
     };
   }
 
+  // 接收 UI 派发的玩家或陪练动作并推进纯函数状态机：
+  // 1. 调用 `applyAction` 获取不可变新状态与原始事件流；
+  // 2. 检查是否满足序章第 6->7 步“破入筑基后掌门灌顶升至问鼎后期”的剧情跃迁触发条件（`prologueEmpowered` 布尔门闩确保全局仅触发唯一一次）；
+  // 3. 将事件流经 `projectEventsForViewer` 雾化脱敏后广播给 UI，并按需调度下一拍陪练 AI 响应。
   async sendAction(action: GameAction): Promise<void> {
     const res = applyAction(this.state, action);
     this.state = res.nextState;
+
+    // 序章第 6 步连破三阶跨入【筑基前期 (realmIndex === 3)】并关闭洗髓框后，自动触发掌门灌顶升至第 21 阶【问鼎后期】衔接终极飞升体验！
+    if (
+      this.stageId === 'prologue' &&
+      !this.prologueEmpowered &&
+      this.state.phase === 'TURN_ACTION' &&
+      this.state.players[0].realmIndex >= 3
+    ) {
+      this.prologueEmpowered = true;
+      const p = this.state.players[0];
+      p.realmIndex = 20;
+      p.qi = 10;
+      p.herbs = 2;
+      p.treasures = [
+        {
+          instanceId: 'auc_donghuang#tut_peak',
+          cardId: 'auc_donghuang',
+          usedThisTurn: false,
+          revealed: true,
+        },
+      ];
+    }
+
     this.version += 1;
     this.emit(projectEventsForViewer(res.events, 'human_0'));
     this.scheduleAiIfNeeded();
@@ -453,9 +791,10 @@ export class TutorialTransport implements GameTransport {
     this.listeners.clear();
   }
 
+  // 将最新状态雾化投影为 `human_0` 视角快照并同步推送给所有订阅监听器（`<GameTable />` 与 `<TutorialSpotlightOverlay />`）
   private emit(events: StateSyncEnvelope['events']): void {
     const prio = getPriorityPlayerId(this.state);
-    const legal = prio === 'human_0' ? getLegalActions(this.state, 'human_0') : [];
+    const legal = this.getFilteredLegalForHuman();
     const env: StateSyncEnvelope = {
       stateVersion: this.version,
       view: buildProjectedPlayerView(this.state, 'human_0', prio, legal, this.version),
@@ -475,6 +814,8 @@ export class TutorialTransport implements GameTransport {
     for (const cb of this.listeners) cb(env);
   }
 
+  // 异步陪练调度器：每当状态推进后若行动权落在 `isBot === true` 的陪练身上（且牌局尚未 `GAME_OVER`），延迟 260ms 自动执行一步确定性陪练动作；
+  // 定时器回调内二次校验 `curPrio` 以防玩家在 260ms 窗口内点击了【重置本关】或【退出】导致过期回调误操作新状态。
   private scheduleAiIfNeeded(): void {
     if (this.aiTimer) clearTimeout(this.aiTimer);
     const prio = getPriorityPlayerId(this.state);
@@ -495,9 +836,9 @@ export class TutorialTransport implements GameTransport {
 
 /**
  * 纯 L2 确定性教学陪练傀儡决策器（严守 L2 不反向导入 L3 AI 层的单向架构边界）：
- * - 在试炼二竞拍中，陪练韩立会尽全力出价至其灵石上限（3石），逼迫玩家体验东道主 -1 石喊 4 石绝杀；
- * - 在试炼四战败逃脱中，玄骨上人优先选择破财逃脱（pay_escape），直观演示“破财移位中断元婴护道”；
- * - 其余阶段执行稳健走位、结印停手或结束回合。
+ * - 在试炼二竞拍中，陪练韩立稳定出价至其 3 石上限，让玩家体验坊市格东道主少付 1 石喊 4 石绝杀；
+ * - 在试炼四战败逃脱中，玄骨上人优先选择花灵石逃脱（pay_escape），直观演示“离开原格立即打断终极护道”；
+ * - 其余阶段执行稳健原地调息或结束回合。
  */
 function chooseTutorialBotAction(
   state: FullGameState,

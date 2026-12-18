@@ -32,9 +32,12 @@
 // - 灵石（Stones，鎏金色）：跨回合永久保值硬通货，用于万宝坊市明拍竞价、大荒奇遇交易及 PVP 战败破财免灾；
 // - 灵草（Herbs，翡翠色，上限 4 株）：跨回合保留的天材地宝，既是跨越大境瓶颈的刚需引子，也可在冲关时按“1 草抵 3 灵力”燃烧冲刺。
 //
-// 新手防漏打保护（Unplayed-Card Guard）触发条件：
-// - 仅当处于本人 `TURN_ACTION` 阶段、手牌中仍存在引擎判定此刻可合法打出的手牌（`playableHandActions.length > 0`），且玩家首次点击【结束回合】时，
-//   原地展开醒目琥珀色提醒条（支持点“先去打牌”取消或点“仍要结束”强行留牌过回合，兼顾结丹期战术留牌需求）。
+// 新手防漏打保护（Unplayed-Card Guard）与 📌 战术留牌协同契约：
+// - 常规防呆：当处于本人 `TURN_ACTION` 阶段、手牌中仍有未打出的可打手牌且玩家未主动锁定 `📌` 留牌时，首次点击【结束回合】会原地展开紧凑确认条；
+// - 快速留牌直通：若玩家已主动点击某张手牌右上角 `📌`（`heldInstanceId !== null`），且其余未留手牌均已打完（`unheldPlayableCount === 0`），
+//   点击【结束回合】直接携带 `keepCardInstanceId: heldInstanceId` 丝滑过回合，无需二次弹窗打断节奏；
+// - 高度紧凑化适配：底部手牌栏总高度已从旧版 `212u` 精简至 `166u`，把宝贵的纵向视口空间让渡给上方放大约 38% 的星盘大转盘。
+// - 强引导聚光锚点：顶层容器挂载 `data-tut-zone="hand"`，在序章第 2 步期间自动激活金色呼吸外框引导新手关注出牌顺序、洗髓删牌与四维资源球联动。
 import React, { useEffect, useState } from 'react';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
@@ -84,10 +87,11 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
   const bundle = getBundle();
   const self = view.players.find((p) => p.id === view.viewerId);
   const [confirmEndWithPlayable, setConfirmEndWithPlayable] = useState(false);
-  // 实时计算四阶回合态势：当 `hasMeaningfulActionLeft === false` 时驱动右下角【结束回合】按钮亮起炉石式翠绿完成态：
-  // - 仅当处于本人优先权、`TURN_ACTION` 常规行动期且无挂起二级选择弹窗时才允许点亮绿灯；
-  // - 一旦玩家打完所有免费手牌且剩余蓝灵力/紫法力不足以买牌、打怪、突破或升功法，`isTurnAllDone` 即刻变为 `true`，
-  //   按钮切换为翡翠绿呼吸边框与 `✅ 结束回合（本回做完 · 点此过牌）`，彻底消除新手“我这回合还能不能干点啥”的迷茫感！
+  // 战术留牌状态（最多锁定 1 张手牌跨回合保留）：
+  // 业务规则（Why）：常规回合末手牌全弃并重抽 5 张；若玩家主动点亮某张关键牌右上角 `📌`，点击结束回合时会将 `keepCardInstanceId` 提交给引擎，
+  // 引擎将该牌保留在手牌中并额外补抽 5 张（除了结丹及以上留牌上限外，全境界保底可留 1 张凑下回合 6 张牌大爆发），大幅提升手牌规划深度！
+  const [heldInstanceId, setHeldInstanceId] = useState<string | null>(null);
+  // 实时计算四阶回合态势：当 `hasMeaningfulActionLeft === false`（或仅剩玩家主动锁定的 1 张留牌）时点亮绿色结束按钮
   const turnGuidance = deriveTurnGuidance(view, isEn ? 'en-US' : 'zh-CN');
   const isTurnAllDone =
     view.priorityPlayerId === view.viewerId &&
@@ -95,10 +99,13 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
     !view.pendingChoice &&
     !turnGuidance.hasMeaningfulActionLeft;
 
-  // 状态推进后自动收起未打完牌的二次确认提示
+  // 状态推进后自动收起未打完牌的二次确认提示，并在锁定牌已被打出或离开手牌时自动清除留牌游标
   useEffect(() => {
     setConfirmEndWithPlayable(false);
-  }, [view.stateVersion]);
+    if (heldInstanceId && !(self?.hand ?? []).some((c) => c.instanceId === heldInstanceId)) {
+      setHeldInstanceId(null);
+    }
+  }, [view.stateVersion, heldInstanceId, self?.hand]);
 
   if (!self) return null;
 
@@ -113,10 +120,33 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
     if (act.type === 'END_TURN') endTurnAction = act;
   }
 
-  // 筛选无顺序依赖的基础牌（吐纳诀/御气术），支持一键自动倾泻连打
+  // 筛选无顺序依赖且未被标记“📌留牌”的基础牌（吐纳诀/御气术），支持一键自动倾泻连打
   const basicPlayableActions = hand
-    .filter((c) => db.cardById[c.cardId]?.isBasic && playActionByInstance.has(c.instanceId))
+    .filter(
+      (c) =>
+        c.instanceId !== heldInstanceId &&
+        db.cardById[c.cardId]?.isBasic &&
+        playActionByInstance.has(c.instanceId),
+    )
     .map((c) => playActionByInstance.get(c.instanceId)!);
+
+  const unpinnedPlayableCount = Array.from(playActionByInstance.keys()).filter(
+    (id) => id !== heldInstanceId,
+  ).length;
+
+  const isEffectiveTurnDone =
+    isTurnAllDone ||
+    (view.priorityPlayerId === view.viewerId &&
+      view.phase === 'TURN_ACTION' &&
+      !view.pendingChoice &&
+      unpinnedPlayableCount === 0 &&
+      !view.legalActions.some(
+        (a) =>
+          a.type === 'BUY_CARD' ||
+          a.type === 'SLAY_MONSTER' ||
+          a.type === 'BREAKTHROUGH' ||
+          a.type === 'UPGRADE_LINEAGE',
+      ));
 
   // 错峰 48ms 依次发射全部无顺序亏损的基础牌（吐纳诀/御气术）：
   // 既能在屏幕上划出错落有致的并发飞牌流光与连拨古琴弦音，又保留《养剑术》《淬器火种》《斩妖剑气》等顺序敏感牌由玩家亲手微操。
@@ -135,12 +165,16 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
   // 首次点击先切换为内联醒目双按钮提示“仍有未打出的手牌！[仍结束] [继续打]”，彻底避免新手误触白白把满手灵力牌弃掉。
   const handleClickEndTurn = () => {
     if (!endTurnAction) return;
-    if (playActionByInstance.size > 0 && !confirmEndWithPlayable) {
+    if (unpinnedPlayableCount > 0 && !confirmEndWithPlayable) {
       setConfirmEndWithPlayable(true);
       return;
     }
     setConfirmEndWithPlayable(false);
-    onAction(endTurnAction);
+    onAction({
+      ...endTurnAction,
+      type: 'END_TURN',
+      keepCardInstanceId: heldInstanceId ?? undefined,
+    });
   };
 
   return (
@@ -226,6 +260,10 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
           </div>
         </div>
 
+        {/* 牌堆三合一透明检视入口：
+            1. 抽牌堆（统计剩余未抽牌种数量分布，防剧透洗牌顺序）；
+            2. 弃牌堆（挂载 `data-vfx-anchor="discard-pile"` 承接仙市购入新卡的飞牌落点，提示玩家“买来的新牌先入弃牌堆，抽牌堆抽空后洗回手里”）；
+            3. 放逐堆（已被洗髓永久删掉的弱牌与消耗掉的一次性仙丹）。 */}
         <div style={{ display: 'flex', gap: 5 }}>
           <button
             className="xx-btn"
@@ -261,8 +299,8 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
                 ? 'All hand cards played — Buy cards, Slay monsters, Breakthrough, or End Turn'
                 : '本回合手牌已悉数打出，可在右侧购牌 / 斩妖 / 破境冲关或结束回合'
               : isEn
-                ? 'Meditating off-turn (Hand refills at turn start; 2D6 Duels & Snatch use equipped Treasures)'
-                : '场外调息中（回合初自动抽满手牌；零手牌亦可参与场外夺宝与 2D6 决斗）'}
+                ? 'Meditating off-turn (Hand refills at turn start; off-turn Duels & Snatch use equipped Treasures)'
+                : '场外调息中（回合初自动抽满手牌；场外夺宝与对决直接比拼已穿戴法宝）'}
           </div>
         ) : (
           // 计算每张手牌相对于扇面中心的微旋转角（每张偏移 1.6°），外层包裹 .xx-hand-slot 实现悬停时右侧邻牌自动向右平移让位
@@ -286,6 +324,15 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
                   actionMode={playAct ? 'playable' : 'none'}
                   flightKind={playAct ? inferHandCardFlightKind(item.cardId) : undefined}
                   speedScale={speedScale}
+                  isHeld={heldInstanceId === item.instanceId}
+                  onToggleHold={
+                    view.priorityPlayerId === view.viewerId && view.phase === 'TURN_ACTION'
+                      ? () =>
+                          setHeldInstanceId((prev) =>
+                            prev === item.instanceId ? null : item.instanceId,
+                          )
+                      : undefined
+                  }
                   actionBadge={
                     playAct
                       ? cfg?.category === 'treasure'
@@ -330,23 +377,31 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
           </button>
         )}
 
-        {/* 结束回合主印章（集成新手未打牌二次防呆与炉石式“本回做完自动变绿”双态视觉反馈） */}
+        {/* 结束回合主印章与未打完手牌二次防呆流转：
+            - 若手牌中仍有未标 `📌` 的可打手牌便点结束，先原地切为紧凑双钮确认（可直接点【📌留1张过】把最后一张留到下回合，或点【继续打】返回出牌）；
+            - 若所有非留牌动作均已做完（`isEffectiveTurnDone === true`），主印章自动切换为翠玉呼吸态 `.xx-endturn-ready` 提示放心过回合。 */}
         {confirmEndWithPlayable ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-            <span style={{ fontSize: '0.82em', color: '#fde68a', textAlign: 'center' }}>
-              {isEn ? 'Unplayed cards remain!' : '仍有未打出的手牌！'}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ fontSize: '0.78em', color: '#fde68a', textAlign: 'center' }}>
+              {isEn ? 'Unplayed cards remain!' : '还有手牌没打（可留1张到下回）'}
             </span>
-            <div style={{ display: 'flex', gap: 4 }}>
+            <div style={{ display: 'flex', gap: 3 }}>
               <button
-                className="xx-btn xx-btn-danger"
-                style={{ flex: 1, padding: '6px 6px', fontSize: '0.85em' }}
-                onClick={() => endTurnAction && onAction(endTurnAction)}
+                className="xx-btn xx-btn-jade"
+                style={{ flex: 1, padding: '4px 5px', fontSize: '0.78em' }}
+                onClick={() => {
+                  const keepId =
+                    heldInstanceId ?? hand[hand.length - 1]?.instanceId ?? undefined;
+                  if (endTurnAction) {
+                    onAction({ ...endTurnAction, type: 'END_TURN', keepCardInstanceId: keepId });
+                  }
+                }}
               >
-                {isEn ? 'End' : '仍结束'}
+                {isEn ? '📌Hold 1' : '📌留1张过'}
               </button>
               <button
                 className="xx-btn"
-                style={{ flex: 1, padding: '6px 6px', fontSize: '0.85em' }}
+                style={{ flex: 1, padding: '4px 5px', fontSize: '0.78em' }}
                 onClick={() => setConfirmEndWithPlayable(false)}
               >
                 {isEn ? 'Back' : '继续打'}
@@ -355,10 +410,10 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
           </div>
         ) : (
           <button
-            className={`xx-btn ${isTurnAllDone ? 'xx-btn-jade xx-endturn-ready' : 'xx-btn-gold'}`}
+            className={`xx-btn ${isEffectiveTurnDone ? 'xx-btn-jade xx-endturn-ready' : 'xx-btn-gold'}`}
             style={{
-              padding: '10px 12px',
-              fontSize: '1.02em',
+              padding: '8px 10px',
+              fontSize: '0.96em',
               flexDirection: 'column',
               gap: 2,
             }}
@@ -366,18 +421,22 @@ export const HandFanBar: React.FC<HandFanBarProps> = ({
             onClick={handleClickEndTurn}
           >
             <span>
-              {isTurnAllDone ? '✅ ' : ''}
+              {isEffectiveTurnDone ? '✅ ' : ''}
               {bundle.ui.endTurn}
             </span>
             {endTurnAction && (
-              <small style={{ fontSize: '0.74em', fontWeight: 500, opacity: 0.92 }}>
-                {isTurnAllDone
+              <small style={{ fontSize: '0.72em', fontWeight: 500, opacity: 0.92 }}>
+                {heldInstanceId
                   ? isEn
-                    ? 'All Done! Click Here'
-                    : '本回做完 · 点此过牌'
-                  : isEn
-                    ? 'Actions Available'
-                    : '还有可做的事'}
+                    ? '📌 Hold 1 Card → Next'
+                    : '📌 留1张牌进下回'
+                  : isEffectiveTurnDone
+                    ? isEn
+                      ? 'All Done! Click Here'
+                      : '本回做完 · 点此过牌'
+                    : isEn
+                      ? 'Actions Available'
+                      : '还有可做的事'}
               </small>
             )}
           </button>

@@ -32,9 +32,17 @@
 //    - 若玩家是从「首次启动温柔邀请函」一键直入序章（`initialStageId === 'prologue'`），当其通关点击【领奖返回】或中途退出时，
 //      直接调用 `onBackToHub()` 送回「太虚主殿」，让刚拿完【青锋剑韵】卡背的新玩家立刻见到主殿四大模式全貌；
 //    - 若玩家是从主殿主动点进「问道试炼殿」挑选残局（`initialStageId === null`），通关单道残局后点击返回则先退回五关试炼列表页，方便一鼓作气连闯下一关！
-// 8. 内存与订阅安全：
-//    - `launchStage` 每次拉起新残局前必定先执行 `transport?.disconnect()` 销毁旧实例；
-//    - `useEffect([transport, activeStage])` 返回 `unsub` 解绑监听闭包，杜绝多次重开关卡时产生重复的音效播放或档案写入。
+// 9. 序章开场「10 秒看懂《修仙第一步》基本游玩逻辑」三卡片弹窗设计契约：
+//    - 触发时机：首次进入 `prologue` 关卡时（`showIntro = stage.id === 'prologue'`）默认自动弹出；在牌桌点击【重置本关】时传 `showIntro = false` 跳过开场弹窗直接重开第 1 步，避免重复打断；
+//    - 随时回看：关闭三卡弹窗进入 7 步实操后，左下 `<TutorialSpotlightOverlay />` 顶部常驻【📖 玩法逻辑】按钮，点击可随时再次唤起三卡弹窗温习全局目标；
+//    - 聚光互斥：当 `showCoreLogicModal === true` 时，向底层 `<GameTable />` 传入 `tutorialHighlightZone={null}` 暂停底层金色呼吸框，待玩家点“看懂啦！开始 7 步实操”后再点亮第 1 步星盘金框。
+// 10. 七大境二十一阶与战术留牌教学同步说明：
+//    - 三卡弹窗与序章第 6 步同步传授“练气→筑基→结丹→元婴→化神→婴变→问鼎（每境前/中/后期共 21 阶）大小境界均可连续升级”的新版核心爽点；
+//    - 第 3 张心智卡与序章第 2 步同步点明手牌右上角 `📌 留牌` 机制（可留 1 张关键好牌跨回合凑 6 张牌打爆发），彻底消除“每回合只会无脑打完所有牌”的误区。
+// 11. 老手零阻碍跳过保证：
+//    - 无论是首启直入序章弹出的三卡逻辑窗右上角【老手跳过教学 →】，还是实操途中左下导师框右上角【跳过/退出】，均可一键断开教学传输器直返太虚主殿，绝不强制锁死老玩家。
+// 12. 内存与订阅安全闭环：
+//    - `launchStage` 每次重建关卡前必先执行 `transport?.disconnect()` 清理 260ms 陪练定时器，组件卸载时同样双保险断连，防止后台残留异步动作。
 
 import React, { useEffect, useState } from 'react';
 import { getProfileSync, markTutorialOrTrialCleared } from '../../data/profile-store';
@@ -91,9 +99,11 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
   const [initialEnv, setInitialEnv] = useState<StateSyncEnvelope | null>(null);
   // 左下角导师高亮指引浮层的实时步骤文案与通关判定快照
   const [prompt, setPrompt] = useState<TutorialDynamicPrompt | null>(null);
+  // 序章开场「10 秒看懂《修仙第一步》基本游玩逻辑」三图导览弹窗开关
+  const [showCoreLogicModal, setShowCoreLogicModal] = useState(false);
 
-  // 启动或一键重置指定教学/残局试炼关卡：先销毁旧传输实例再按固定关卡种子重建初始残局，支持无限次零惩罚重试
-  const launchStage = (stage: TutorialStageConfig) => {
+  // 启动或一键重置指定教学/残局试炼关卡：先销毁旧传输实例再按固定关卡种子重建初始残局，序章自动展开三图基本逻辑导览
+  const launchStage = (stage: TutorialStageConfig, showIntro = stage.id === 'prologue') => {
     transport?.disconnect();
     const nextTransport = new TutorialTransport(stage.id);
     const env = nextTransport.buildInitialEnvelope();
@@ -101,6 +111,7 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
     setTransport(nextTransport);
     setInitialEnv(env);
     setPrompt(evaluateTutorialProgress(stage.id, env.view));
+    setShowCoreLogicModal(showIntro);
   };
 
   // 首次启动直通序章生命周期：若由首启弹窗传入 `initialStageId="prologue"` 则直接进桌，卸载时断开教学传输器
@@ -114,8 +125,7 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
     };
   }, []);
 
-  // 监听残局每步推进，实时刷新导师指引并在首次达成通关条件时立即发放道果奖励
-  // 首次启动直通序章生命周期：若由首启弹窗传入 `initialStageId="prologue"` 则直接进桌，卸载时断开教学传输器
+  // 监听残局每步状态同步：实时刷新左下导师指引文案与高亮区域；当首次侦测到 `nextPrompt.cleared === true` 时播放晋升仙音并幂等写入生涯档案解锁称号与卡背
   useEffect(() => {
     if (!transport || !activeStage) return;
     const unsub = transport.onSync((env) => {
@@ -130,19 +140,20 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
     return unsub;
   }, [transport, activeStage]);
 
-  // 实操态：复用 100% 真实牌桌 + 左下实时导师指引浮层
+  // 实操态：同构挂载正式 `<GameTable />`（三图核心逻辑导览弹窗打开期间暂时传 `tutorialHighlightZone=null` 关闭底层面板呼吸框，防双重焦点闪烁）
   if (activeStage && transport && initialEnv && prompt) {
     return (
       <>
         <GameTable
           transport={transport}
           initialEnvelope={initialEnv}
+          tutorialHighlightZone={showCoreLogicModal ? null : prompt.highlightZone}
           displayPrefs={displayPrefs}
           locale={locale}
           animSpeed={animSpeed}
           onOpenSettings={onOpenSettings}
           onOpenRulebook={onOpenRulebook}
-          onRestartSolo={() => launchStage(activeStage)}
+          onRestartSolo={() => launchStage(activeStage, false)}
           onToggleFullscreen={onToggleFullscreen}
           onCycleFontZoom={onCycleFontZoom}
           onToggleLocale={onToggleLocale}
@@ -160,7 +171,8 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
           stage={activeStage}
           prompt={prompt}
           locale={locale}
-          onResetStage={() => launchStage(activeStage)}
+          onOpenCoreLogic={() => setShowCoreLogicModal(true)}
+          onResetStage={() => launchStage(activeStage, false)}
           onFinishAndReturn={() => {
             transport.disconnect();
             setTransport(null);
@@ -170,6 +182,117 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
             }
           }}
         />
+        {/* 序章开场与随时回看的「10 秒看懂《修仙第一步》基本游玩逻辑」三卡片导览弹窗：
+            为什么必须在动手点第 1 张牌前先用 3 张极简卡片建立全局心智模型（Why）：
+            新手只有先明白 ① 终极目标（21 阶连升渡劫获胜）、② 每回合固定两步（走棋抢地形 + 打牌分蓝紫双资源）、③ 为什么要动脑（出牌顺序奖励 / 删 +1 弱牌提纯牌库 / 📌留 1 张好牌下回合爆发），
+            后续 7 步实操点击才不会变成机械盲点，同时右上角保留【老手跳过教学 →】一键直返主殿的自由度。 */}
+        {showCoreLogicModal && (
+          <div className="xx-modal-backdrop" style={{ zIndex: 109 }}>
+            <div
+              className="xx-modal-scroll"
+              style={{ width: 'min(calc(860 * var(--u)), 95vw)', gap: 14 }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h2 style={{ margin: 0, color: '#facc15', fontFamily: 'var(--font-serif)' }}>
+                  🌟 {isZh ? '10 秒看懂《修仙第一步》基本游玩逻辑' : '10-Sec Core Gameplay Loop'}
+                </h2>
+                <button
+                  className="xx-btn"
+                  style={{ fontSize: '0.84em' }}
+                  onClick={() => {
+                    transport.disconnect();
+                    setTransport(null);
+                    setActiveStage(null);
+                    onBackToHub();
+                  }}
+                >
+                  {isZh ? '老手跳过教学 →' : 'Skip Tutorial →'}
+                </button>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                  gap: 12,
+                }}
+              >
+                {/* 第 1 张心智卡：建立终局胜利目标与“大小境界均可厚积薄发连续升级”的核心爽点认知 */}
+                <div
+                  style={{
+                    background: 'rgba(16, 62, 76, 0.9)',
+                    border: '1.5px solid rgba(250, 204, 21, 0.55)',
+                    borderRadius: 11,
+                    padding: '12px 14px',
+                    lineHeight: 1.55,
+                  }}
+                >
+                  <div style={{ fontWeight: 800, color: '#fde047', fontSize: '1.05em', marginBottom: 6 }}>
+                    🏆 {isZh ? '1. 怎么赢？' : '1. How to Win?'}
+                  </div>
+                  <div style={{ fontSize: '0.92em', color: '#f1f5f9' }}>
+                    {isZh
+                      ? '从【练气前期】起步（练气→筑基→结丹→元婴→化神→婴变→问鼎，每境分前/中/后期共 21 阶）。只要点数够，大小境界都能连续升级！谁先修满第 21 阶渡过天劫（或把对手全淘汰）谁就赢！'
+                      : 'Start at Qi Early and climb 7 Realms × 3 Stages (21 total)! Both minor & major Realms can level up continuously—pass Final Tribulation at Stage 21 to win!'}
+                  </div>
+                </div>
+
+                {/* 第 2 张心智卡：拆解每回合固定的两步节奏（先大转盘走 1 步抢地形资源，再打手牌分流蓝灵力与紫法力） */}
+                <div
+                  style={{
+                    background: 'rgba(16, 62, 76, 0.9)',
+                    border: '1.5px solid rgba(56, 189, 248, 0.55)',
+                    borderRadius: 11,
+                    padding: '12px 14px',
+                    lineHeight: 1.55,
+                  }}
+                >
+                  <div style={{ fontWeight: 800, color: '#7dd3fc', fontSize: '1.05em', marginBottom: 6 }}>
+                    👣 {isZh ? '2. 每回合干哪两步？' : '2. Two Steps Each Turn'}
+                  </div>
+                  <div style={{ fontSize: '0.92em', color: '#f1f5f9' }}>
+                    {isZh
+                      ? '① 左边大转盘走 1 步（去外圈捡绿灵草、踩奇遇、占拍卖坊市；没保命牌就回宗门免费补）；② 打下方手牌领点数：蓝灵力用来【买强牌 / 连升境界】，紫法力用来【打红框妖兽】拿金币和职业材料！'
+                      : '1) Move 1 step on the Star Board for Herbs, Events & Markets; 2) Play hand cards: Blue Qi buys stronger cards or levels up Realms, Purple Mana defeats red Monsters!'}
+                  </div>
+                </div>
+
+                {/* 第 3 张心智卡：点破牌库构筑三大核心抉择（出牌先后顺序奖励、删掉 +1 弱牌提纯抽牌质量、📌留 1 张好牌跨回合爆发） */}
+                <div
+                  style={{
+                    background: 'rgba(16, 62, 76, 0.9)',
+                    border: '1.5px solid rgba(52, 211, 153, 0.55)',
+                    borderRadius: 11,
+                    padding: '12px 14px',
+                    lineHeight: 1.55,
+                  }}
+                >
+                  <div style={{ fontWeight: 800, color: '#6ee7b7', fontSize: '1.05em', marginBottom: 6 }}>
+                    🧠 {isZh ? '3. 怎么动脑抉择打牌？' : '3. Tactical Card Choices'}
+                  </div>
+                  <div style={{ fontSize: '0.92em', color: '#f1f5f9' }}>
+                    {isZh
+                      ? '不是无脑乱点！① 讲究出牌顺序（如先打养剑术再打怪多赚 1 灵）；② 买的新牌在抽牌堆抽空后洗回手里，永久删掉 +1 小弱牌能让好牌越抽越猛；③ 还能点手牌右上【📌留牌】留 1 张好牌到下回合凑 6 张牌爆发！'
+                      : 'Not mindless clicking! 1) Play order grants bonus Qi/Mana; 2) Remove weak +1 starter cards to draw strong cards every turn; 3) Pin 📌 1 card to hold for a 6-card burst next turn!'}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'center', marginTop: 4 }}>
+                <button
+                  className="xx-btn xx-btn-gold"
+                  style={{ padding: '11px 28px', fontSize: '1.06em' }}
+                  onClick={() => {
+                    audioBus.play('ui_click');
+                    setShowCoreLogicModal(false);
+                  }}
+                >
+                  👆 {isZh ? '看懂啦！开始 7 步全区域手把手实操 →' : 'Got It! Start 7-Step Hands-On Tour →'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </>
     );
   }
@@ -232,6 +355,7 @@ export const TutorialTrialScreen: React.FC<TutorialTrialScreenProps> = ({
                   gap: 14,
                 }}
               >
+                {/* 左侧关卡详情区：标题 + 通关状态印章 + 残局破局目标简介 + 首次通关奖励说明 */}
                 <div style={{ flex: 1, minWidth: 260, display: 'flex', flexDirection: 'column', gap: 5 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <span style={{ fontSize: '1.15em', fontWeight: 800, color: '#fffbeb', fontFamily: 'var(--font-serif)' }}>

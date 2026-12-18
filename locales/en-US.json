@@ -1,7 +1,7 @@
 {
   "meta": {
-    "gameTitle": "Ascend to Nascent Soul",
-    "gameSubtitle": "Easy to Learn · Deep Xianxia Deck-Building Board Game"
+    "gameTitle": "First Step to Immortality",
+    "gameSubtitle": "Easy to Learn · Burst-Progression Xianxia Deck-Building Board Game"
   },
   "ui": {
     "singlePlayer": "Solo Adventure (vs AI)",
@@ -14,7 +14,7 @@
     "endTurn": "End Turn",
     "breakthrough": "Level Up Realm",
     "snatchPrompt": "Rest your next turn to duel and seize this newly bought card?",
-    "victoryAscension": "Heavenly Ascension · Nascent Soul",
+    "victoryAscension": "Beyond Peak · Grand Ascension",
     "victorySurvivor": "Supreme Overlord · Last Immortal",
     "unitQi": " Qi",
     "unitMana": " MP",
@@ -60,15 +60,27 @@
     "lingyun": "Spirit Essence"
   },
   "realms": {
-    "0": { "name": "Qi Cond. I", "bonusDesc": "Level 1 (Start): Can equip up to 2 Treasures" },
-    "1": { "name": "Qi Cond. II", "bonusDesc": "Level 2: Duel Combat Power +1" },
-    "2": { "name": "Qi Cond. III", "bonusDesc": "Level 3: Power +2; leveling up to Foundation lets you remove up to 2 weak Basic cards & expands Treasure slots to 3" },
-    "3": { "name": "Foundation I", "bonusDesc": "Level 4: Duel Power +3, 3 Treasure slots" },
-    "4": { "name": "Foundation II", "bonusDesc": "Level 5: Duel Power +4, 3 Treasure slots" },
-    "5": { "name": "Foundation III", "bonusDesc": "Level 6: Power +5; leveling up to Core lets you remove up to 2 cards, expands slots to 4 & adds +1 Move step" },
-    "6": { "name": "Core Form. I", "bonusDesc": "Level 7: Duel Power +6, 4 slots, Move +1" },
-    "7": { "name": "Core Form. II", "bonusDesc": "Level 8: Duel Power +7, 4 slots, Move +1" },
-    "8": { "name": "Core Form. III", "bonusDesc": "Level 9 (Max): Power +8! Spend 12 Qi + 3 Herbs in Outer Ring to start Tribulation, then roll 9+ on 2 dice next turn to win!" }
+    "0": { "name": "Qi Early", "bonusDesc": "Stage 1 (Start): Equip up to 2 Treasures; only 2 Qi to take your first step!" },
+    "1": { "name": "Qi Mid", "bonusDesc": "Stage 2: Duel Power +1" },
+    "2": { "name": "Qi Late", "bonusDesc": "Stage 3: Power +1; crossing to Foundation removes up to 2 Basic cards & unlocks 3 slots" },
+    "3": { "name": "Foundation Early", "bonusDesc": "Stage 4: Duel Power +2, 3 Treasure slots" },
+    "4": { "name": "Foundation Mid", "bonusDesc": "Stage 5: Duel Power +2, 3 Treasure slots" },
+    "5": { "name": "Foundation Late", "bonusDesc": "Stage 6: Power +3; crossing to Core removes 1 Basic card" },
+    "6": { "name": "Core Early", "bonusDesc": "Stage 7: Duel Power +4, 3 Treasure slots" },
+    "7": { "name": "Core Mid", "bonusDesc": "Stage 8: Duel Power +4, 3 Treasure slots" },
+    "8": { "name": "Core Late", "bonusDesc": "Stage 9: Power +5; crossing to Nascent Soul unlocks 4 slots, Move +1 & removes 1 card" },
+    "9": { "name": "Nascent Early", "bonusDesc": "Stage 10: Duel Power +6, 4 slots, Move +1" },
+    "10": { "name": "Nascent Mid", "bonusDesc": "Stage 11: Duel Power +6, 4 slots, Move +1" },
+    "11": { "name": "Nascent Late", "bonusDesc": "Stage 12: Power +7; crossing to Spirit Severing removes 1 unwanted card" },
+    "12": { "name": "Spirit Early", "bonusDesc": "Stage 13: Duel Power +8, 4 slots, Move +1" },
+    "13": { "name": "Spirit Mid", "bonusDesc": "Stage 14: Duel Power +8, 4 slots, Move +1" },
+    "14": { "name": "Spirit Late", "bonusDesc": "Stage 15: Power +9; crossing to Soul Transformation unlocks 5 slots & removes 1 card" },
+    "15": { "name": "Soul Trans. Early", "bonusDesc": "Stage 16: Duel Power +10, 5 slots, Move +1" },
+    "16": { "name": "Soul Trans. Mid", "bonusDesc": "Stage 17: Duel Power +10, 5 slots, Move +1" },
+    "17": { "name": "Soul Trans. Late", "bonusDesc": "Stage 18: Power +11; crossing to Ascendant Peak removes 1 card" },
+    "18": { "name": "Ascendant Early", "bonusDesc": "Stage 19: Duel Power +11, 5 slots, Move +1" },
+    "19": { "name": "Ascendant Mid", "bonusDesc": "Stage 20: Duel Power +12, 5 slots, Move +1" },
+    "20": { "name": "Ascendant Late", "bonusDesc": "Stage 21 (Peak): Power +12! Pay Qi & Herbs in Outer Ring to trigger Final Tribulation and roll 9+ on 2 dice next turn to win!" }
   },
   "nodes": {
     "I-1": { "name": "Taixu Sword Plaza", "desc": "Safe Sect (No fighting; entering refills 1 Escape Token for free; stay up to 2 turns; 1 step to Azure Gate)" },

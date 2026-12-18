@@ -61,21 +61,22 @@ export const ChronicleLog: React.FC<ChronicleLogProps> = ({ logs, view }) => {
   };
 
   return (
-    <div className="xx-panel-card" style={{ flex: 1, minHeight: 'calc(114 * var(--u))' }}>
+    <div className="xx-panel-card" style={{ flex: 1, minHeight: 'calc(76 * var(--u))', overflow: 'hidden' }}>
       <div className="xx-panel-header">
-        <span>{bundle.ui.battleLogHeader}</span>
-        <span style={{ fontSize: '0.78em', color: '#94a3b8', fontWeight: 400 }}>
-          {isEn ? 'Hover card/event names to inspect' : '悬停《卡名/奇遇》可看详情'}
+        <span style={{ fontSize: '0.94em' }}>{bundle.ui.battleLogHeader}</span>
+        <span style={{ fontSize: '0.76em', color: '#94a3b8', fontWeight: 400 }}>
+          {isEn ? 'Hover names to inspect' : '悬停《卡名/奇遇》看详'}
         </span>
       </div>
       <div
         style={{
           display: 'flex',
           flexDirection: 'column',
-          gap: 5,
+          gap: 4,
           overflowY: 'auto',
-          maxHeight: 'calc(184 * var(--u))',
-          fontSize: '0.9em',
+          flex: 1,
+          minHeight: 0,
+          fontSize: '0.84em',
         }}
       >
         {recent.length === 0 ? (

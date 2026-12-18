@@ -18,6 +18,8 @@
 //    - 每条生涯结算用例起始显式调用 `saveProfile(createDefaultProfile('测试道尊'))` 重置内存热档案，确保多条测试用例以任意并发顺序重跑均 100% 幂等无状态串扰；
 //    - 所有时间相关断言（防烧绳 75s/15s 超时与快捷传音 3s 冷却）均通过显式注入毫秒整数 `nowMs` 驱动，零 `sleep` 等待，整套用例 <15ms 瞬时跑完！
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { getBundle } from '../src/data/i18n';
 import {
@@ -34,6 +36,12 @@ import {
 } from '../src/engine/tutorial-controller';
 import { RoomController } from '../src/net/room-controller';
 import { audioBus } from '../src/presentation/audio/audio-bus';
+import {
+  CENTER,
+  computeBoardTypographyMetrics,
+  computeStarNodePositions,
+  OUTER_RADIUS,
+} from '../src/presentation/board/board-geometry';
 import type { StateSyncEnvelope } from '../src/shared/transport';
 import { deriveTurnGuidance } from '../src/ui/hud/turn-advisor';
 import {
@@ -232,5 +240,106 @@ describe('v0.3.0 商业化系统：联机防烧绳、快捷传音、试炼残局
     const guideDone = deriveTurnGuidance(actViewDone, 'zh-CN');
     expect(guideDone.hasMeaningfulActionLeft).toBe(false);
     expect(guideDone.shouldDoAdvice).toContain('结束回合');
+  });
+
+  // 星盘棋盘字号与几何不重叠契约回归测试：
+  // 为什么不仅断言字号变大，还要同时校验 16 个节点在 760×760 空间中的真实欧氏距离：
+  // WebGL / Canvas2D 星盘中的文字并非流式 DOM，若只把 `青云山门 / 太虚剑坪` 字号乘以 1.3 而不校验圆盘外扩后的弦距与画布上界，
+  // 极易引发相邻外圈圆盘撞车、阵心圆章顶到内圈四宗、或外海宝船木牌被 `760×760` 视口裁切掉半截的视觉事故。
+  it('星盘棋盘字号随 100% / 115% / 130% 全局倍率等比放大，且在 130% 特大倍率下 16 个节点圆盘互不重叠、不出界', () => {
+    const m100 = computeBoardTypographyMetrics(1, false);
+    const m115 = computeBoardTypographyMetrics(1.15, false);
+    const m130 = computeBoardTypographyMetrics(1.3, false);
+
+    // 1. 节点地名（如“青云山门”“太虚剑坪”）、编号副标、阵心印章、宝船与道号棋子字号必须严格随倍率递增
+    expect(m100.nodeTitleFontSize).toBe(13.5);
+    expect(m115.nodeTitleFontSize).toBe(15.5);
+    expect(m130.nodeTitleFontSize).toBe(17.6);
+    expect(m130.nodeSubFontSize).toBeGreaterThan(m115.nodeSubFontSize);
+    expect(m115.nodeSubFontSize).toBeGreaterThan(m100.nodeSubFontSize);
+    expect(m130.centerFontSize).toBeGreaterThan(m100.centerFontSize);
+    expect(m130.boatFontSize).toBeGreaterThan(m100.boatFontSize);
+    expect(m130.tokenFontPair).toBeGreaterThan(m100.tokenFontPair);
+
+    // 2. 空间几何不重叠防线：即使在 130% 特大倍率且开启可落子 +7px 辉光圈时，任意两处外圈节点圆盘之间仍留有宽裕间隙
+    const positions = computeStarNodePositions();
+    const outerIds = Array.from(positions.keys()).filter((id) => id.startsWith('O-'));
+    expect(outerIds).toHaveLength(12);
+    for (let i = 0; i < outerIds.length; i++) {
+      for (let j = i + 1; j < outerIds.length; j++) {
+        const pA = positions.get(outerIds[i])!;
+        const pB = positions.get(outerIds[j])!;
+        const dist = Math.hypot(pA.x - pB.x, pA.y - pB.y);
+        expect(dist).toBeGreaterThan(2 * (m130.outerNodeRadius + 7) + 25);
+      }
+    }
+
+    // 3. 阵心印章与内圈四宗、以及外海宝船木牌与 760×760 画布边界均不越界
+    for (const innerId of ['I-1', 'I-2', 'I-3', 'I-4']) {
+      const pIn = positions.get(innerId)!;
+      const radialDist = Math.hypot(pIn.x - CENTER, pIn.y - CENTER);
+      expect(radialDist).toBeGreaterThan(m130.centerSealRadius + m130.innerNodeRadius + 20);
+    }
+    expect(OUTER_RADIUS + m130.boatRadialOffset + m130.boatHeight / 2).toBeLessThan(CENTER);
+  });
+
+  // 序章《初入仙门》7 步强锁步全流程通关与零旧名/零全源码黑话门禁：
+  // 1. 验证第 1 步文案动态对齐真实地图名“青云山门”（绝不出现“苍梧山门”），且强锁步过滤屏蔽了“原地留守”；
+  // 2. 验证玩家顺着唯一解锁动作一路点击（含引动问鼎天劫后等待陪练 AI 260ms 自动过回合），100% 确定性毕业通关，绝不卡死在第 2 步循环；
+  // 3. 扫描 UI 模态窗、战报导演与教学控制器源码，拦截任何 `2D6`、`1D6`、`≥`、`≤`、`苍梧山门` 回潮。
+  it('《初入仙门》7 步强锁步引导与地图地名 100% 一致、全流程零死循环通关，且 UI 源码零 2D6>=2 黑话残留', async () => {
+    const tut = new TutorialTransport('prologue');
+    let latestEnv = tut.buildInitialEnvelope();
+    tut.onSync((env) => {
+      latestEnv = env;
+    });
+
+    const step1 = evaluateTutorialProgress('prologue', latestEnv.view);
+    expect(step1.instructionZh).toContain('青云山门');
+    expect(step1.instructionZh).not.toContain('苍梧山门');
+    expect(latestEnv.view.legalActions).toHaveLength(1);
+    expect(latestEnv.view.legalActions[0]).toMatchObject({ type: 'MOVE', targetNodeId: 'O-1' });
+
+    // 模拟零基础新手玩家完全顺着强锁步白名单（每次仅点击 `legalActions[0]` 唯一放行动作）实操推进：
+    // - 当 `priorityPlayerId !== 'human_0'`（第 7 步开启问鼎天劫后轮到陪练木人过回合）时，等待 310ms 让 `TutorialTransport` 内部的 260ms 异步陪练定时器自然走完；
+    // - 循环上限 `guard < 25` 严格约束整套 7 步序章必须在 25 次点击/等待内确定性抵达 `GAME_OVER`，一旦重现旧版“第 2 步无限打牌死循环”立即超时标红失败！
+    let guard = 0;
+    while (latestEnv.view.phase !== 'GAME_OVER' && guard < 25) {
+      guard += 1;
+      if (latestEnv.view.priorityPlayerId !== 'human_0') {
+        await new Promise((r) => setTimeout(r, 310));
+        continue;
+      }
+      expect(latestEnv.view.legalActions.length).toBeGreaterThan(0);
+      await tut.sendAction(latestEnv.view.legalActions[0]);
+    }
+    tut.disconnect();
+
+    const finalPrompt = evaluateTutorialProgress('prologue', latestEnv.view);
+    expect(finalPrompt.cleared).toBe(true);
+    expect(latestEnv.view.winnerId).toBe('human_0');
+
+    // 全源码玩家可见文件零黑话扫描（过滤掉 `//`、`/*`、`*`、`{/*` 注释行后，严禁在玩家可见代码中出现骰子公式黑话或废弃旧地名）：
+    // 正则豁免说明：内部工具函数标识符 `calc2D6SuccessPercent` 属于纯数学函数名而非展示给玩家的 UI 字符串，先行剥离后再做严格断言。
+    const filesToAudit = [
+      'locales/zh-CN.json',
+      'data/core/tutorials.json',
+      'src/engine/tutorial-controller.ts',
+      'src/presentation/director.ts',
+      'src/ui/modals/TribulationVictoryModal.tsx',
+      'src/ui/modals/CombatDuelModal.tsx',
+      'src/ui/modals/EncounterModal.tsx',
+      'src/ui/modals/RulebookModal.tsx',
+      'src/ui/cards/CardInspectOverlay.tsx',
+    ];
+    for (const rel of filesToAudit) {
+      const content = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+      const codeLines = content
+        .split(/\r?\n/)
+        .filter((line) => !/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(line))
+        .join('\n')
+        .replace(/calc2D6SuccessPercent/g, '');
+      expect(codeLines, `${rel} 不应包含公式黑话或废弃地名`).not.toMatch(/2D6|1D6|≥|≤|苍梧/);
+    }
   });
 });

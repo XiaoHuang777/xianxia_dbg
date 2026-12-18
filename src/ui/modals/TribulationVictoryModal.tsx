@@ -287,15 +287,17 @@ export const TribulationVictoryModal: React.FC<TribulationVictoryModalProps> = (
     <div className="xx-modal-backdrop">
       <div className="xx-modal-scroll">
         <div className="xx-panel-header">
-          <span>🌩️ 九天元婴雷劫降临！（总点数 ≥ 9 即证道元婴飞升获胜！）</span>
+          <span>
+            🌩️{' '}
+            {isEn
+              ? 'Final Ascendant Tribulation! (2 Dice + Bonus reaching 9 wins the game!)'
+              : '终极问鼎天劫降临！（两颗骰子点数 + 你的保底加成凑够 9 点即飞升获胜！）'}
+          </span>
         </div>
         <div style={{ color: '#e2e8f0', lineHeight: 1.5 }}>
-          渡劫公式：
-          <code>
-            {'2D6 + 功法等级('}
-            {self.lineageLevel}
-            {') + 留场法宝渡劫加值 + 献祭法宝数×2 ≥ 9'}
-          </code>
+          {isEn
+            ? `How it works: Roll 2 dice + Class Level (+${self.lineageLevel}) + Equipped Relic bonuses (+2 extra per Relic you sacrifice below) — reach 9 points to win!`
+            : `渡劫大白话算法：投掷两颗骰子 + 你的职业功法等级（+${self.lineageLevel}）+ 留场法宝渡劫加成（每多献祭 1 件身上的法宝还能再多 +2 点），加起来满 9 点直接夺冠！`}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {tribActs.map((act, i) => {
@@ -307,7 +309,10 @@ export const TribulationVictoryModal: React.FC<TribulationVictoryModalProps> = (
                   style={{ padding: '14px 18px', fontSize: '1.08em' }}
                   onClick={() => onAction(act)}
                 >
-                  🔔 放逐【东皇残钟】镇压天威 → 100% 直接大道飞升获胜！
+                  🔔{' '}
+                  {isEn
+                    ? 'Banish [Eastern Emperor Bell] → 100% Guaranteed Grand Ascension!'
+                    : '放逐【东皇残钟】镇压天威 → 100% 直接踏破问鼎飞升获胜！'}
                 </button>
               );
             }
@@ -335,9 +340,15 @@ export const TribulationVictoryModal: React.FC<TribulationVictoryModalProps> = (
                 onClick={() => onAction(act)}
               >
                 <span>
-                  献祭 {sacIds.length} 件常驻法宝（固定加值 +{fixedBonus}，仅需 2D6 ≥ {needRoll}）
+                  {isEn
+                    ? `Sacrifice ${sacIds.length} Relic(s) (+${fixedBonus} bonus · need ${needRoll} or higher on 2 dice)`
+                    : needRoll <= 2
+                      ? `献祭 ${sacIds.length} 件法宝（保底加成 +${fixedBonus}，两颗骰子最少也是 2 点，稳过天劫！）`
+                      : `献祭 ${sacIds.length} 件法宝（保底加成 +${fixedBonus}，两颗骰子只需掷出 ${needRoll} 点或以上）`}
                 </span>
-                <span style={{ color: '#34d399', fontWeight: 800 }}>飞升成功率 {winPct}% →</span>
+                <span style={{ color: '#34d399', fontWeight: 800 }}>
+                  {isEn ? `Win Chance ${winPct}% →` : `飞升成功率 ${winPct}% →`}
+                </span>
               </button>
             );
           })}

@@ -1,76 +1,64 @@
-// 修行道途破境、常驻法宝坞与功法转职进度指挥台（src/ui/hud/CultivationDock.tsx，L6 界面层）。
-// 商业化与博弈体验升级（v0.3.0）：
-// 1. 破境冲关透明化：动态展示【天道追赶·前人余韵 (-1/-2灵)】减免，并清晰并列所有【主动烧灵草抵 3 点灵力】的可选档位（如“耗 5 灵” vs “烧1草省3灵 · 耗 2 灵 + 1 草”）；
-// 2. 功法升级条件常驻显示：在功法面板实时核算当前战利品总经验（X/2 或 X/4）及玄铁/妖丹/灵蕴材料缺口，无需悬停背表即可一眼规划该杀哪只大妖；
-// 3. 完整保留常驻法宝坞飞牌锚点（data-vfx-anchor="treasure-dock"）、主动决斗飞剑瞄准弧线与 2.2× 高清悬浮大卡联动。
-//
-// 右栏三大核心修仙成长与对抗指挥模块深度导读（严格遵循“零客户端规则复制、100% 权威动作驱动”架构铁律）：
-// 1. 模块 A —— 四期九阶破境冲关、主动烧草置换与前人余韵追赶看板：
-//    - 同源门槛算账：直接调用引擎导出的只读纯函数 `computeBreakthroughRequirement(self, pillCardId, Boolean(pill), view)`，
-//      一次性融合丹修小阶 `-1 灵`、九转丹圣大境 `-1 草`、多宝天君留场法宝 `-1~-3 灵`、九窍蕴灵玉当回折扣以及【天道追赶·前人余韵】（每有 1 名更高大境存活对手自动 `-1 灵`，封顶 `-2 灵`）！
-//    - 主动烧草抵灵多档位并列展示（回应“灵草冲关时可代替 3 点灵气”核心玩法需求）：
-//      后端 `getLegalBreakthroughActions` 会枚举出从 `minBurn`（补齐灵力缺口所需最少烧草数）到 `maxBurn`（主动多烧草省灵力上限）的全部合法档位；
-//      本面板为每一档精确打印实付账单：例如拥有 `5` 灵力 + `2` 灵草冲练气中期（需 `5` 灵）时，同时并列渲染：
-//      ① 金色标准按钮 `⚡ 破境冲关 → 练气中期 (耗5灵)`（保留宝贵灵草冲筑基瓶颈）；
-//      ② 青玉烧草按钮 `🌿 破境冲关 → 练气中期 (耗2灵+1草·烧1草抵3灵)`（主动烧 1 草省下 3 点灵力，当回合还能顺手买走一张 3 费宗门强卡！）；
-//    - 外圈邻格主动 PVP 挑战按钮：鼠标移入时自动查询左下 `[data-vfx-anchor="res-mana"]` 法力球坐标，拉出一道跨面板金色贝塞尔飞剑瞄准虚线，移出或点击瞬间自动擦除。
-// 2. 模块 B —— 常驻护身法宝坞、暗藏纳戒状态与宗门遁令回显：
-//    - 标题栏左侧展示当前留场法宝占槽进度 `(已装数 / 境界基础槽+器修加成)`，右侧常驻展示当前持有的保命 `🪙 宗门遁令: X/1`；
-//    - 本人视角透明标识：当本机玩家装备了纯战斗攻防法宝（`eq.revealed === false`）时，本人依然能完整看到法宝真名与效果，并在标题旁附带紫色 `[暗藏中]` 标记，
-//      直观提示玩家“这件杀器目前在对手眼里显示为❓暗藏纳戒，尚未暴露底牌”；
-//    - 瓶颈破境仙丹防误吃保护：尚未跨过对应瓶颈的【筑基灵丹】【九转结金丹】与【紫府破婴丹】在模块 B 绝不渲染单独的“激发”按钮，统一收敛于模块 A 冲关按钮中配套服用！
-// 3. 模块 C —— 六脉功法双分支转职树与常驻升级条件缺口看板（回应“功法升级条件显示”需求）：
-//    - 过去玩家必须把鼠标移上去或去翻规则表才记得本流派升 Lv2 / Lv3 需要哪几种妖兽材料；
-//    - 现在模块 C 内嵌常驻【晋升条件与实时完成度看板】（`formatMaterialReq`）：
-//      ① 处于 `Lv1` 时：直观显示 `晋升 Lv2 条件：战利经验 X/2 + 玄铁(0/1)`（经验达标自动变翠绿 `#34d399`，未达标呈醒目浅红 `#fca5a5`）；
-//      ② 处于 `Lv2` 时：上下并列展示 A/B 两条终极转职分支的实时材料进度，例如剑修同时看到 `转职 A【诛仙剑狂】：经验 X/4 + 玄铁(1/2)` 与 `转职 B【御剑谪仙】：经验 X/4 + 玄铁(1/1) + 灵蕴(0/1)`，
-//         玩家扫一眼右上大荒牌列哪只妖兽掉对应材料即可精准锁定狩猎目标！
-//      ③ 处于 `Lv3` 时：切换为翠绿金章 `★ 功法已臻化境：永久转职【分支威名】`，并动态点亮丹圣烧草、毒王施毒、魔功献祭或巨灵爆宝秒妖等主动流派神通按钮。
-// 4. 五大流派主动神通（USE_LINEAGE_SKILL，每回合限发动 1 次）交互映射与战术定位速查：
-//    - 丹修 Lv3-A【九转丹圣】（`dan_qi` / `dan_heal`）：
-//      并列提供“烧 1 株灵草 -> +4 灵力”与（当道基 `< 3` 时）“烧 1 株灵草 -> 恢复 1 点道基”，把富余野生灵草灵活转化为高费购牌爆发或残血续命；
-//    - 丹修 Lv3-B【毒蛊药王】（`dan_poison`）：
-//      身处外圈时为环形距离 `<= 2` 格的每位在世对手生成专属“☠️ 毒蛊逼宫 → [道号]”按钮，逼迫目标当场交 2 灵石买解药或承受下回少抽 2 牌+被攻+2战力；
-//    - 魔修 Lv2+《天魔噬魂策》（`mo_sacrifice`）：
-//      允许销毁战利品匣内已完成转职使命的富余妖兽战利品换取 `+2` 灵力，实现“以战养道、杀妖换牌”的高速滚雪球；
-//    - 器修 Lv3-B【破界巨灵】（`qi_slay`）：
-//      身处外圈且留有在场循环法宝时，对大荒牌列中法力消耗 `<= 5` 的妖兽生成“💥 巨灵爆宝秒杀【妖兽名】”按钮（循环法宝仅退回个人弃牌堆，零法力白拿战利品与灵石！）。
-// 5. 等价战利品组合去重机制（`upgradeMap`）：
-//    - 当玩家背包同时攒了 3~4 件妖兽战利品时，后端 `getLegalLineageUpgradeActions` 会枚举出多种满足 4 经验双材的极小子集组合；
-//    - 前端按 `${targetLevel}_${branch}` 复合键做首项聚合去重，保证界面对 Lv2、Lv3-A、Lv3-B 各自至多渲染 1 枚清爽的金色晋升大按钮，杜绝重复按钮刷屏。
-// 6. 材料进度核算边界说明（`formatMaterialReq`）：
-//    - 规则 4 规定单件多材大妖战利品（如千年蛟龙皇同时携带 `玄铁/妖丹/灵蕴`）在单次升级中可贡献其中一种所需材料，而双同名材料（如 `玄铁 + 玄铁`）需两件含玄铁的独立战利品；
-//    - `self.trophies.filter(tr => tr.materials.includes(mat)).length` 精确统计携带该材料标签的独立战利品件数并以 `(当前/所需)` 格式回显，与引擎校验口径完全一致。
-// 7. 法宝双模态与循环腾位体验（《九窍蕴灵玉》与 `UNEQUIP_CYCLE_TREASURE`）：
-//    - 《九窍蕴灵玉》在场时右侧并列渲染 `破境-4灵` 与 `化1灵草` 两枚精准模态小按钮；
-//    - 所有 `lifecycle === 'cycle'` 的循环法宝（如聚灵蒲团、神行纸鹤）右侧均提供 `卸下` 按钮：当玩家法宝槽已满却在手牌抽到更强的《山河社稷图》或《东皇残钟》时，
-//      可一键卸下旧循环法宝归入弃牌堆腾出槽位，彻底消除“法宝卡手装不上”的挫败感！
-// 8. 飞牌与瞄准锚点契约：
-//    - 模块 B 根节点固定携带 `data-vfx-anchor="treasure-dock"`，供底部 `<HandFanBar />` 打出法宝卡时精确定位金色飞牌落点；
-//    - 模块 A 主动决斗按钮在点击瞬间必定先调 `renderSwordTargetArc(null)` 清理瞄准虚线再派发动作，防止进入决斗弹窗后屏幕残留悬空箭头。
-// 9. 零重排高度预算：
-//    - 三大模块统一共享 `.xx-panel-card` 紧凑内边距，在 1080p 标准全屏下无需滚动右栏即可同时看全上方仙市、中部破境/法宝/功法与下方最新战报。
-// 10. 冲关按钮视觉色彩语义分级（金色标准冲关 vs 青玉烧草省灵冲关）：
-//    - 当 `bt.burnHerbs === 0`（纯耗灵力与瓶颈必交底草，不额外多烧灵草）时，采用帝王鎏金 `.xx-btn-gold` 主样式前置 `⚡` 图标；
-//    - 当 `bt.burnHerbs > 0`（额外燃烧 1~N 株野生灵草，每株抵扣 3 点突破灵力）时，自动切换为神农翠玉 `.xx-btn-jade` 样式前置 `🌿` 图标，
-//      并在括号内完整打印 `(耗X灵+Y草·烧K草抵3K灵)`，让玩家在毫秒间分辨“不烧草硬冲”与“烧草留灵力买卡”两种战术路线，彻底杜绝误烧破境草！
-// 11. 三大瓶颈仙丹配套冲关回显逻辑：
-//    - 当玩家在练气后期（`realmIndex=2`）装有《筑基灵丹》、筑基后期（`realmIndex=5`）装有《九转结金丹》或结丹后期（`realmIndex=8`）装有《紫府破婴丹》时，
-//      `bt.useTreasureInstanceId` 非空，按钮自动前置 `[仙丹名]` 并传入 `computeBreakthroughRequirement(self, pill.cardId, true, view)`
-//      精确扣除仙丹减免后的实付灵力与灵草（且传入 `excludingPillInSlot=true` 防止多宝天君把正在吞服放逐的这颗仙丹重复算进留场法宝减费！）。
-// 12. 空状态人性化引导（零死板空面板）：
-//    - 模块 A 在无可执行冲关或主动决斗时，按优先级智能显示：① 元婴护道倒计时与防移位打断提醒；② 本回合已冲关完毕提示；③ 常规攒灵/烧草抵 3 灵规则提示；
-//    - 模块 B 在空法宝槽时主动提示“战斗法宝装备时自动暗藏于纳戒，开战前不向对手泄露”，潜移默化教会新手利用暗藏纳戒打信息差。
-// 13. 悬停高清检视无缝衔接：
-//    - 鼠标移入模块 B 任意法宝行或模块 C 功法面板时分别推送 `{ kind: 'card' }` 与 `{ kind: 'lineage' }` 至外部检视源，移出即刻清零。
+// 右栏一屏零滚动修行道途（七大境 21 阶连续突破）、单行图标化法宝栏与单行紧凑功法条（src/ui/hud/CultivationDock.tsx，L6 界面层）。
+// 模块职责与上下游关系：
+// - 上游输入：接收 `GameTable` 下发的投影视图 `PlayerView`（含当前境界刻度 `0..20`、已穿戴法宝槽、战利品列表及合法动作集合）与 `onAction` 派发回调；
+// - 下游联动：
+//   1. 鼠标悬停法宝小图标或职业功法条时，调用 `inspect-context` 的外部订阅器 `setInspectedTarget` 局部驱动左下 2.2× 高清大卡，绝不触发 `GameTable` 父树重绘；
+//   2. 鼠标悬停邻格主动挑战按钮时，调用 `card-flight.ts` 的 `renderSwordTargetArc` 从左下紫色法力球向目标按钮绘制贝塞尔飞剑瞄准弧线。
+// 核心空间预算与渐进披露契约（Why）：
+// 1. 为什么必须把法宝栏与剑诀栏做成“单行图标+基础数值、悬停看全貌”？
+//    - 旧版在右栏常驻平铺每件法宝的完整说明与功法三级转职长文，当穿满 4~6 件法宝时右栏总高度超过 1150px，迫使玩家在 1080p 下反复滚动右栏才能点到突破或升级按钮；
+//    - 现将右栏下半区严格锁死在 3 张恒定高度微缩面板内（境界进度约 115u + 单行法宝槽约 84u + 单行功法条约 62u），配合右上 `mini` 仙市卡牌实现 100% 一屏零滚动；
+// 2. 七大境 21 阶分段胶囊映射公式（数据样例）：
+//    - 输入 `self.realmIndex = 4`（筑基中期） -> `curMajorIdx = Math.floor(4 / 3) = 1`（第 2 段“筑基”亮暖金框）；
+//    - 子星点 `stageIdx = mIdx * 3 + sub`：`0..3` 亮翠玉绿（已修成），`4` 亮耀金（当前小阶），`5..20` 呈暗灰（待突破）；
+// 3. 暗置戒指法宝隐私契约：
+//    - 当 `eq.revealed === false`（战斗/防御型法宝尚未在决斗中翻开）时，本地玩家自己可见真实卡图并冠以 `💍` 暗藏角标，提示“对手目前只看得到神秘戒指，看不见这件底牌”。
+// 4. 右栏一屏零滚动高度预算与视觉层级拆解表（基于 1080p 基准设计高度 `--u = 1px`，配合上方 `MarketPanel` 380u + 下方 `ChronicleLog` 弹性余量）：
+//    - 模块 A（七大境 21 阶进度卡）：标题行 22u + 七段星点胶囊 38u + 缺口白话行 18u + 动态冲关/挑战按钮行（无动作时 0u，有动作时 30u）≈ 78u ~ 108u；
+//    - 模块 B（单行横向法宝图标栏）：标题与保命遁令行 20u + 单行图标卡槽 44u（含内嵌微缩激发/卸下钮）+ 内边距 16u ≈ 80u；
+//    - 模块 C（单行流派功法状态条）：左侧 30u 圆形卡通头像 + 双行紧凑战力/经验摘要 + 右侧升级/主动神通按钮 ≈ 58u；
+//    - 三大模块合计纵向占用仅约 228u ~ 258u，即使在 1280×720 小屏窗口或调大 120% 全局字号倍率时，右栏依然稳居一屏之内绝不产生纵向滚动条！
+// 5. 与序章《初入仙门》7 步强锁步聚光灯的 DOM 锚点契约：
+//    - `data-tut-zone="realm"`   ：对应序章第 6 步（练气前期连破三阶入筑基）与第 7 步（问鼎后期引动终极天劫），挂载 `.tut-focus-realm` 金色脉冲框；
+//    - `data-tut-zone="treasure"`：对应序章第 3 步（悬停检视法宝并主动激发《聚灵蒲团》爆发 +2 灵力），挂载 `.tut-focus-treasure` 金色脉冲框；
+//    - `data-tut-zone="lineage"` ：对应序章第 5 步（消耗妖兽玄铁战利品将《太白剑诀》升至 Lv2），挂载 `.tut-focus-lineage` 金色脉冲框。
+// 6. 多语言与无障碍悬停提示兜底策略：
+//    - 除左下 `2.2×` 高清检视大卡外，模块 A 顶层与空法宝槽、保命遁令徽标均同时绑定原生 `title` 白话说明，确保新玩家鼠标停在任意陌生图标上 0.5 秒内必有清晰反馈；
+//    - 所有数值标签均从 `getBundle()` 读取（`unitQi` / `breakthrough` / `treasureHeader`），在局内一键热切换中英文时零残留硬编码文本。
+// 7. 冲关动作多方案并列渲染规则（输入 -> 输出样例）：
+//    - 场景样例：玩家处于【练气后期 (realmIndex=2)】，冲破筑基前期需 `3 灵 + 1 草`，当前玩家拥有 `1 灵 + 2 草` 且穿戴了《筑基灵丹》；
+//    - 引擎下发两条合法 `BREAKTHROUGH` 动作：
+//      ① `{ burnHerbs: 1, useTreasureInstanceId: undefined }` -> 渲染青玉按钮 `🌿 突破升级→筑基前期 (0灵+2草·烧1草)`（保留筑基丹留待更高阶直接服用升 1 小阶）；
+//      ② `{ burnHerbs: 0, useTreasureInstanceId: 'auc_zhujidan#1' }` -> 渲染鎏金按钮 `⚡ [筑基灵丹]突破升级→筑基前期 (1灵+0草)`（吞服仙丹免草且减 3 灵）；
+//    - 两种方案同屏并列并显式标出净付灵力与总耗草数，把资源取舍权 100% 透明地交给玩家。
+// 8. 流派功法双分支升级与主动神通同栏排布约束：
+//    - 右下功法条右侧操作区最多同屏出现 2 枚按钮（例如 Lv2 满材料时并列 `✨ 转诛仙剑狂` 与 `✨ 转御剑谪仙`，或丹修 Lv3 满级后并列 `🌿 烧1草+4灵` 与 `🌿 烧1草+1心`）；
+//    - 通过 `lineageSkills.slice(0, 2)` 与 `flexWrap: 'wrap'` 限制单行按钮密度，若毒修在外圈存在多名可施毒目标，优先展示前两名顺位目标以防挤占左侧功法名。
+// 9. 状态只读与纯派发保证：
+//    - 本组件内部不维护任何 `useState` 局部业务状态，所有高亮、可点性与数值均由权威 `PlayerView` 单向派生，网络断线重连或时间旅行回放时 UI 瞬间对齐零脏状态。
+// 10. 七大境胶囊短名设计依据：
+//    - 右栏宽度已精简至 `364u`，7 段等宽网格每格内宽约 `44u`，2 字中文简称 / 3~4 字母英文缩写可在不换行不截断的前提下横排展现全部 21 阶成长轨迹。
+// 11. 飞剑瞄准弧线（`renderSwordTargetArc`）卸载保障：
+//    - 在 `onMouseLeave` 与 `onClick` 双出口均同步调用 `renderSwordTargetArc(null)` 清空顶层 SVG 瞄准弧；
+//    - 防止玩家点击发起挑战瞬间由于按钮从 DOM 卸载未触发 `mouseleave`，导致金色虚线飞剑残留在决斗弹窗背景上。
+// 12. 主动激发与卸下循环法宝的互斥展示规则：
+//    - 当一件循环法宝（如《聚灵蒲团》）在本回合尚未主动激发时，`actActions.length > 0`，卡槽底部优先展示鎏金【激发】微钮（激发后既拿爆发收益又自动回弃牌堆腾出槽位）；
+//    - 仅当一件循环法宝无主动激发动作（如纯被动《青罡飞剑》）且玩家法宝槽已满需要腾位穿新法宝时，才展示素雅【卸下】微钮，杜绝两枚微钮挤爆 44u 单格宽度。
+// 13. 天道追赶折扣回显契约：
+//    - 当场上最高领跑者领先本人至少 2 小阶时，`baseBtReq.trailblazerDiscount > 0`，面板右上角显式拼出 `[追赶-N]`，让落后玩家直观感知破风追赶红利。
 
-import React, { useState } from 'react';
+import React from 'react';
+import {
+  getProceduralCardVisual,
+  resolveCardArtUrl,
+  resolveLineageAvatarUrl,
+} from '../../data/asset-resolver';
 import { getBundle, getLocale } from '../../data/i18n';
 import { loadGameDatabase } from '../../data/loader';
 import { computeBreakthroughRequirement, getPlayerLineageTier } from '../../engine';
 import { renderSwordTargetArc } from '../../presentation/vfx/card-flight';
 import type { GameAction } from '../../shared/actions';
-import type { PlayerView, TrophyMaterial } from '../../shared/types';
+import type { MajorRealm, PlayerView, TrophyMaterial } from '../../shared/types';
 import { setInspectedTarget } from '../state/inspect-context';
 import { deriveTurnGuidance } from './turn-advisor';
 
@@ -79,35 +67,54 @@ export interface CultivationDockProps {
   onAction: (action: GameAction) => void;
 }
 
+// 七大修仙境界短标签表（每个大境界含前/中/后期 3 小阶，合计 21 阶）
+const MAJOR_REALM_LABELS: ReadonlyArray<{ id: MajorRealm; zh: string; en: string }> = [
+  { id: 'lianqi', zh: '练气', en: 'Qi' },
+  { id: 'zhuji', zh: '筑基', en: 'Fnd' },
+  { id: 'jiedan', zh: '结丹', en: 'Core' },
+  { id: 'yuanying', zh: '元婴', en: 'Soul' },
+  { id: 'huashen', zh: '化神', en: 'Svr' },
+  { id: 'yingbian', zh: '婴变', en: 'Trn' },
+  { id: 'wending', zh: '问鼎', en: 'Peak' },
+];
+
 export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction }) => {
   const db = loadGameDatabase();
   const isEn = getLocale() === 'en-US';
   const bundle = getBundle();
-  // 手动展开/折叠功法后期升级表的开关（当玩家获得首件妖兽战利品或已满足晋升条件时自动展开，无需手动点）
-  const [manualExpandUpgrade, setManualExpandUpgrade] = useState(false);
+  // 提取当前观察者自身席位数据；观战态或牌局尚未初始化完成时若无对应席位则安全短路不渲染右中下坞区
   const self = view.players.find((p) => p.id === view.viewerId);
   if (!self) return null;
 
+  // 动态读取配表总境界阶数（当前为 21 阶，下标 `0..20`）：
+  // 严禁在 UI 层硬编码数字 `8` 或 `20`，后续若平衡性微调或 DLC 扩展仙界新境界，前端进度条与满阶渡劫文案自动适配配表长度。
+  const totalRealms = db.realms.length;
+  const maxRealmIdx = totalRealms - 1;
   const linCfg = db.lineageById[self.lineageId];
   const linText = bundle.lineages[self.lineageId];
-  // 读取本人当前功法等级（Lv1 / Lv2 / Lv3A / Lv3B）对应的实时基础战力与移动步数，用于右栏顶条图标化展示
+  // 解析流派专属国风卡通头像资源 URL（指向 `public/assets/avatars/<lineageId>.webp`，构建期清单校验零 404）
+  const avatarUrl = resolveLineageAvatarUrl(self.lineageId);
+  // 查询当前流派等级与转职分支对应的即时面板基础属性（基础决斗战力 `combat` 与每回合基础步数 `move`）
   const curTierStats = getPlayerLineageTier(self);
-  // 调用四阶回合参谋推导器获取「我要干什么」的下一级突破精确差额提示（自动折算丹修/多宝/前人余韵减免）
+  // 复用四阶回合参谋纯函数拿到“距离下一小阶还差几点蓝灵力/几株绿灵草”的白话差额说明，保持顶栏参谋与右栏进度口算口径绝对一致
   const guidance = deriveTurnGuidance(view, isEn ? 'en-US' : 'zh-CN');
   const realmCfg = db.realms[self.realmIndex];
   const realmName = bundle.realms[String(self.realmIndex)]?.name ?? '';
   const nextRealmName =
-    self.realmIndex < 8
+    self.realmIndex < maxRealmIdx
       ? bundle.realms[String(self.realmIndex + 1)]?.name ?? ''
       : isEn
-        ? 'Tribulation'
-        : '元婴雷劫';
+        ? 'Final Tribulation'
+        : '问鼎天劫';
+  // 边界算式：器修（lineageId === 'qi'）天生自带“多宝灵躯”被动，常驻法宝槽上限在当前境界基础配额上恒定 +1（例如练气期 2+1=3 槽，问鼎期 5+1=6 槽）
   const treasureCap = realmCfg.treasureCap + (self.lineageId === 'qi' ? 1 : 0);
-
-  // 调用引擎同源公式核算当前净冲关门槛与【前人余韵】落后追赶减免，确保面板展示与实际扣费零误差
+  // 预估不含单次破境丹时的下阶裸冲关门槛（含天道追赶红利 trailblazerDiscount），用于面板右上角常驻提示“下阶还需多少灵力与灵草”
   const baseBtReq = computeBreakthroughRequirement(self, undefined, false, view);
 
-  // 筛选当前玩家在行动阶段可执行的四类核心右栏指令：破境冲关、外圈邻格挑战、功法主动神通、战利品晋升转职
+  // 从当前合法动作集中分拣出三类右栏可执行动作：
+  // 1. `BREAKTHROUGH`：可能同时存在“纯灵力突破 (burnHerbs=0)”、“多烧 N 株灵草抵 3N 灵力突破”以及“吞服筑基丹/结金丹减费突破”多个并列按钮；
+  // 2. `INITIATE_PVP`：当玩家身处外圈危险格且同格存在其他存活修士、自身剩余法力够支付出手费时解锁主动决斗挑战；
+  // 3. `USE_LINEAGE_SKILL`：丹修烧草炼气/回血/毒人、魔修献祭战利品换灵、器修自爆法宝秒杀外圈大妖等流派主动神通。
   const breakthroughs = view.legalActions.filter(
     (a): a is Extract<GameAction, { type: 'BREAKTHROUGH' }> => a.type === 'BREAKTHROUGH',
   );
@@ -118,7 +125,10 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
     (a): a is Extract<GameAction, { type: 'USE_LINEAGE_SKILL' }> => a.type === 'USE_LINEAGE_SKILL',
   );
 
-  // 聚合合法的功法升级动作（同一目标阶位与分支可能存在多种战利品组合，取首个满足条件的组合一键点亮晋升按钮）
+  // 为什么需要对 `UPGRADE_LINEAGE` 按 `targetLevel_branch` 聚合去重：
+  // 当玩家攒下多件符合材料要求的战利品（例如 3 件都含玄铁的妖兽战利品，而升 Lv2 只需任选 1~2 件组合凑够 2 经验 + 1 玄铁）时，
+  // 底层 `getLegalActions` 会穷举所有合法的 `trophyIds` 排列组合供 AI 评估最优消耗；
+  // 对人类 UI 而言，同等级同分支展示 1 个升级按钮（默认取引擎按低溢出优先排序的首组战利品组合）即可避免重复按钮刷屏。
   const upgradeMap = new Map<string, Extract<GameAction, { type: 'UPGRADE_LINEAGE' }>>();
   for (const act of view.legalActions) {
     if (act.type === 'UPGRADE_LINEAGE') {
@@ -127,13 +137,13 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
     }
   }
 
-  // 统计当前战利品匣内的总经验值与材料频次，用于常驻展示 Lv2 / Lv3-A / Lv3-B 晋升条件与实时完成度
-  // 数据样例：`reqMats = ['xuantie', 'xuantie']`，玩家持有 1 件带玄铁的战利品 -> 输出 `"玄铁(1/2)"`
+  // 核算当前战利品总经验与三色材料（玄铁/灵蕴/妖丹）持有进度，仅注入悬停检视大卡的 `upgradeHint` 中按需披露，不在右栏常驻堆砌多行公式。
+  // 数据转换样例：输入 `reqMats = ['xuantie', 'xuantie']` 且玩家仅有 1 件含玄铁的战利品 -> 输出 `"玄铁(1/2)"`；
+  // 注意规则契约：同一件双词条妖兽战利品可同时提供其携带的多种材料，但多件同名材料需求（如双玄铁）必须来自不同的战利品实体。
   const totalTrophyExp = self.trophies.reduce((sum, tr) => sum + tr.exp, 0);
   const formatMaterialReq = (reqMats: TrophyMaterial[]): string => {
     const needed: Record<string, number> = {};
     for (const m of reqMats) needed[m] = (needed[m] ?? 0) + 1;
-    // 统计拥有该材料标签的独立战利品件数
     return Object.entries(needed)
       .map(([mat, reqCnt]) => {
         const haveCnt = self.trophies.filter((tr) =>
@@ -142,448 +152,498 @@ export const CultivationDock: React.FC<CultivationDockProps> = ({ view, onAction
         const mName = bundle.materials[mat as TrophyMaterial] ?? mat;
         return `${mName}(${Math.min(haveCnt, reqCnt)}/${reqCnt})`;
       })
-      .join(' + ');
+      .join('+');
   };
 
-  // 将三大流派（丹圣烧草产灵/回道基、毒蛊逼宫、魔功毁战利品产灵、巨灵爆循环宝秒妖兽）的主动技能动作转译为清晰按钮标签
+  // 拼装传入左下 `CardInspectOverlay` 流派检视大卡的升级条件摘要行：
+  // - Lv1 阶段：提示升 Lv2 所需的妖兽总经验与单件指定材料完成度；
+  // - Lv2 阶段：同屏并列对比 Lv3-A 与 Lv3-B 两条终极转职分支的材料缺口，方便玩家在右上商店挑选对应颜色材料的妖兽讨伐；
+  // - Lv3 阶段：已达终极转职形态，标注功法已满级。
+  const upgradeHoverSummary =
+    self.lineageLevel === 1
+      ? isEn
+        ? `Lv2 Needs: EXP ${totalTrophyExp}/${linCfg.lv2.reqExp} + ${formatMaterialReq(linCfg.lv2.reqMaterials)}`
+        : `升Lv2条件：经验 ${totalTrophyExp}/${linCfg.lv2.reqExp} + ${formatMaterialReq(linCfg.lv2.reqMaterials)}`
+      : self.lineageLevel === 2
+        ? isEn
+          ? `Lv3-A: EXP ${totalTrophyExp}/${linCfg.lv3A.reqExp}+${formatMaterialReq(linCfg.lv3A.reqMaterials)} ｜ Lv3-B: ${formatMaterialReq(linCfg.lv3B.reqMaterials)}`
+          : `升3级A【${linText?.lv3AName}】：经验${totalTrophyExp}/${linCfg.lv3A.reqExp}+${formatMaterialReq(linCfg.lv3A.reqMaterials)} ｜ B【${linText?.lv3BName}】：${formatMaterialReq(linCfg.lv3B.reqMaterials)}`
+        : isEn
+          ? 'Max Level Reached'
+          : '功法已满级转职';
+
+  // 将流派主动神通动作转换为单行紧凑短按钮文案（控制在 6~8 个汉字以内，确保单行功法条右侧不换行挤压标题）：
+  // - `dan_qi` / `dan_heal` / `dan_poison`：丹修神农百草经主动烧草转化灵力、修补受损道基或远程毒损外圈对手；
+  // - `mo_sacrifice`：魔修天魔解体主动献祭低价值妖兽战利品爆发灵力抢冲高阶境界；
+  // - `qi_slay`：器修万宝天工引爆一件在场法宝直接免法力讨伐外圈高阶妖兽。
   const formatSkillLabel = (act: Extract<GameAction, { type: 'USE_LINEAGE_SKILL' }>): string => {
     switch (act.subAction) {
       case 'dan_qi':
-        return isEn ? '🌿 Burn 1 Herb → +4 Qi' : '🌿 丹圣神通：烧1草 → +4灵力';
+        return isEn ? '🌿 -1Herb→+4Qi' : '🌿 烧1草+4灵';
       case 'dan_heal':
-        return isEn ? '🌿 Burn 1 Herb → +1 Dao' : '🌿 丹圣神通：烧1草 → +1道基';
+        return isEn ? '🌿 -1Herb→+1Dao' : '🌿 烧1草+1心';
       case 'dan_poison': {
         const t = view.players.find((p) => p.id === act.targetPlayerId);
-        return isEn ? `☠️ Poison → ${t?.name ?? ''}` : `☠️ 毒蛊逼宫 → ${t?.name ?? ''}`;
+        return isEn ? `☠️ Poison ${t?.name ?? ''}` : `☠️ 毒→${t?.name ?? ''}`;
       }
       case 'mo_sacrifice':
-        return isEn ? '🔥 Sacrifice Trophy → +2 Qi' : '🔥 魔功献祭：毁1战利品 → +2灵力';
+        return isEn ? '🔥 -Trophy→+2Qi' : '🔥 献祭+2灵';
       case 'qi_slay': {
         const mCard = view.outerRow.find((c) => c.instanceId === act.monsterInstanceId);
-        const mName = mCard ? bundle.cards[mCard.cardId]?.name : isEn ? 'Monster' : '妖兽';
-        return isEn ? `💥 Detonate Relic → Slay ${mName}` : `💥 巨灵爆宝秒杀【${mName}】`;
+        const mName = mCard ? bundle.cards[mCard.cardId]?.name : isEn ? 'Foe' : '妖兽';
+        return isEn ? `💥 Slay ${mName}` : `💥 爆宝斩${mName}`;
       }
     }
   };
 
+  // 提取在场法宝极简 4 字以内核心徽标（供单行图标槽在 `calc(9.5 * var(--u))` 微字号下零截断展示）。
+  // 转换样例：
+  // - 明置产灵法宝《聚灵蒲团》（`passiveQi=1, concealed=false`） -> `"+1灵"`；
+  // - 暗藏进储物戒的战斗法宝《青罡飞剑》（`passiveCombat=1, concealed=true`） -> `"💍战+1"`；
+  // - 纯主动爆发型一次性仙丹《筑基灵丹》（各项常驻被动均为 0） -> `"法宝"`（悬停大卡查看具体破境减费数值）。
+  const getTreasureMicroTag = (cardId: string, concealed: boolean): string => {
+    const t = db.cardById[cardId]?.treasure;
+    const parts: string[] = [];
+    if (concealed) parts.push('💍');
+    if (t) {
+      if (t.passiveQi > 0) parts.push(isEn ? `+${t.passiveQi}Qi` : `+${t.passiveQi}灵`);
+      else if (t.passiveMana > 0) parts.push(isEn ? `+${t.passiveMana}MP` : `+${t.passiveMana}法`);
+      else if (t.passiveCombat > 0) parts.push(isEn ? `Atk+${t.passiveCombat}` : `战+${t.passiveCombat}`);
+      else if (t.passiveDefense > 0) parts.push(isEn ? `Def+${t.passiveDefense}` : `防+${t.passiveDefense}`);
+      else if (t.passiveMove > 0) parts.push(isEn ? `Mv+${t.passiveMove}` : `步+${t.passiveMove}`);
+      else if (t.passiveTribulation > 0) parts.push(isEn ? `Trb+${t.passiveTribulation}` : `劫+${t.passiveTribulation}`);
+    }
+    return parts.join('') || (isEn ? 'Relic' : '法宝');
+  };
+
   return (
     <>
-      {/* 模块 A：「我要干什么」9 级飞升进度条、差额直算提示、突破升级多方案与邻格挑战 */}
-      <div className="xx-panel-card">
+      {/* 模块 A：七大境 21 阶连续突破进度与邻格挑战紧凑面板 */}
+      <div
+        className="xx-panel-card"
+        data-tut-zone="realm"
+        title={bundle.realms[String(self.realmIndex)]?.bonusDesc}
+      >
+        {/* 顶部标题行：左侧显示「当前境界全称 (第几阶/总21阶) · 常驻决斗战力加成」，右侧以暖黄小字常驻预告下一阶净消耗与天道追赶减免 */}
         <div className="xx-panel-header">
           <span>
-            {bundle.ui.realmHeader} · {realmName} ({self.realmIndex + 1}/9)
+            {realmName} ({self.realmIndex + 1}/{totalRealms}) · ⚔️+{realmCfg.pvpBonus}
           </span>
-          <span style={{ fontSize: '0.86em', color: '#fde68a' }}>
-            {isEn ? 'Need: ' : '下级需 '}
+          <span style={{ fontSize: '0.82em', color: '#fde68a' }}>
+            {isEn ? 'Next: ' : '下阶 '}
             {baseBtReq.reqQi}
             {bundle.ui.unitQi}
-            {baseBtReq.reqHerbs > 0
-              ? ` + ${baseBtReq.reqHerbs}${isEn ? ' Herb' : '草'}`
-              : ''}
+            {baseBtReq.reqHerbs > 0 ? `+${baseBtReq.reqHerbs}${isEn ? 'H' : '草'}` : ''}
             {baseBtReq.trailblazerDiscount > 0
               ? isEn
-                ? ` (Catch-up -${baseBtReq.trailblazerDiscount} Qi)`
-                : ` [落后追赶-${baseBtReq.trailblazerDiscount}灵]`
+                ? ` (-${baseBtReq.trailblazerDiscount})`
+                : `[追赶-${baseBtReq.trailblazerDiscount}]`
               : ''}
           </span>
         </div>
 
-        {/* 9 级境界可视化进度格：已达成等级涂翠绿、当前所在级涂亮金、三大瓶颈关口（筑基/结丹/元婴）以淡金底色标记 */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(9, 1fr)', gap: 3 }}>
-          {Array.from({ length: 9 }, (_, idx) => {
-            const reached = idx <= self.realmIndex;
-            const isMajor = idx === 3 || idx === 6 || idx === 8;
+        {/* 七大境分段胶囊（每段含前/中/后 3 颗小阶星点，清晰直观呈现 21 阶成长旅程） */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 3 }}>
+          {MAJOR_REALM_LABELS.map((mj, mIdx) => {
+            const curMajorIdx = Math.floor(self.realmIndex / 3);
+            const isPastMajor = mIdx < curMajorIdx;
+            const isCurMajor = mIdx === curMajorIdx;
             return (
               <div
-                key={idx}
-                title={bundle.realms[String(idx)]?.name}
+                key={mj.id}
                 style={{
-                  height: 6,
-                  borderRadius: 99,
-                  background: reached
-                    ? idx === self.realmIndex
-                      ? '#facc15'
-                      : '#34d399'
-                    : isMajor
-                      ? 'rgba(250, 204, 21, 0.25)'
-                      : 'rgba(148, 163, 184, 0.2)',
+                  borderRadius: 5,
+                  padding: '2px 2px',
+                  textAlign: 'center',
+                  background: isCurMajor
+                    ? 'rgba(180, 120, 20, 0.46)'
+                    : isPastMajor
+                      ? 'rgba(16, 185, 129, 0.22)'
+                      : 'rgba(15, 45, 58, 0.65)',
+                  border: `1px solid ${
+                    isCurMajor ? '#fde047' : isPastMajor ? '#34d399' : 'rgba(148,163,184,0.22)'
+                  }`,
                 }}
-              />
+              >
+                <div
+                  style={{
+                    fontSize: 'calc(10 * var(--u))',
+                    fontWeight: 700,
+                    color: isCurMajor ? '#fef08a' : isPastMajor ? '#6ee7b7' : '#94a3b8',
+                    lineHeight: 1.15,
+                  }}
+                >
+                  {isEn ? mj.en : mj.zh}
+                </div>
+                {/* 每段大境界胶囊底部内嵌 3 颗圆点，分别映射该大境界的前期(sub=0)、中期(sub=1)、后期(sub=2)：
+                    当前所处小阶亮耀目金（#fde047），已修成过往小阶亮翠玉绿（#34d399），尚未企及的未来小阶呈半透明石青灰 */}
+                <div style={{ display: 'flex', justifyContent: 'center', gap: 2, marginTop: 2 }}>
+                  {[0, 1, 2].map((sub) => {
+                    const stageIdx = mIdx * 3 + sub;
+                    const reached = stageIdx <= self.realmIndex;
+                    const isNow = stageIdx === self.realmIndex;
+                    return (
+                      <span
+                        key={sub}
+                        style={{
+                          width: 5,
+                          height: 5,
+                          borderRadius: '50%',
+                          background: isNow ? '#fde047' : reached ? '#34d399' : 'rgba(148,163,184,0.3)',
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </div>
 
-        {/* 实时差额白话提示行：直接告诉玩家升下一级还差几点蓝灵力或几株绿灵草（点数凑齐时即时切换为绿色可突破提示） */}
-        <div style={{ fontSize: '0.86em', color: '#e2e8f0', lineHeight: 1.38 }}>
+        <div style={{ fontSize: '0.8em', color: '#dbeafe', lineHeight: 1.3 }}>
           {guidance.goalDeficitText}
         </div>
 
-        {/* 突破完成轻提示：仅当本回合刚刚执行过突破升级且无邻格挑战按钮时显示绿色勾标，保持面板紧凑不堆废话 */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-          {breakthroughs.length === 0 && pvpAttacks.length === 0 && self.turnFlags.breakthroughUsed && (
-            <span style={{ fontSize: '0.85em', color: '#34d399' }}>
-              {isEn ? '✓ Leveled up this turn!' : '✓ 本回合已成功突破升级！'}
-            </span>
-          )}
-
-          {/* 清晰列出每一种合法的冲关与主动烧草省灵力方案，精确显示实扣灵力与总耗草数 */}
-          {breakthroughs.map((bt, idx) => {
-            const pill = bt.useTreasureInstanceId
-              ? self.treasures.find((t) => t.instanceId === bt.useTreasureInstanceId)
-              : undefined;
-            const req = computeBreakthroughRequirement(
-              self,
-              pill?.cardId,
-              Boolean(pill),
-              view,
-            );
-            // 核算主动多烧 `bt.burnHerbs` 株野生灵草（每株抵扣 3 点灵力）后的实际应付净灵力与总耗草数（样例：需 8 灵 1 草，多烧 1 草 -> 实付 5 灵 2 草）
-            const netQiPaid = Math.max(0, req.reqQi - bt.burnHerbs * 3);
-            const totalHerbsPaid = req.reqHerbs + bt.burnHerbs;
-            const pillText = pill ? `[${bundle.cards[pill.cardId]?.name}] ` : '';
-            const costDetail = isEn
-              ? `(${netQiPaid} Qi${totalHerbsPaid > 0 ? ` + ${totalHerbsPaid} Herb` : ''})`
-              : `(耗${netQiPaid}灵${totalHerbsPaid > 0 ? `+${totalHerbsPaid}草` : ''}${
-                  bt.burnHerbs > 0 ? `·烧${bt.burnHerbs}草抵${bt.burnHerbs * 3}灵` : ''
-                })`;
-
-            return (
-              <button
-                key={idx}
-                className={`xx-btn ${bt.burnHerbs > 0 ? 'xx-btn-jade' : 'xx-btn-gold'}`}
-                onClick={() => onAction(bt)}
-              >
-                {bt.burnHerbs > 0 ? '🌿 ' : '⚡ '}
-                {pillText}
-                {bundle.ui.breakthrough} → {nextRealmName} {costDetail}
-              </button>
-            );
-          })}
-
-          {/* 外圈邻格主动决斗挑战按钮组：悬停时从底栏灵力球拉出鎏金飞剑贝塞尔瞄准弧线（`renderSwordTargetArc`），直观锁定被挑战修士 */}
-          {pvpAttacks.map((atk) => {
-            const target = view.players.find((p) => p.id === atk.targetPlayerId);
-            return (
-              <button
-                key={atk.targetPlayerId}
-                className="xx-btn xx-btn-danger"
-                onMouseEnter={(ev) => {
-                  const manaOrb = document.querySelector('[data-vfx-anchor="res-mana"]');
-                  if (manaOrb) {
-                    const fromR = manaOrb.getBoundingClientRect();
-                    const toR = ev.currentTarget.getBoundingClientRect();
-                    renderSwordTargetArc({
-                      fromX: fromR.left + fromR.width / 2,
-                      fromY: fromR.top + fromR.height / 2,
-                      toX: toR.left + toR.width / 2,
-                      toY: toR.top + toR.height / 2,
-                      colorHex: '#facc15',
-                    });
-                  }
-                }}
-                onMouseLeave={() => renderSwordTargetArc(null)}
-                onClick={() => {
-                  renderSwordTargetArc(null);
-                  onAction(atk);
-                }}
-              >
-                ⚔️ {isEn ? `Duel [${target?.name}]` : `主动决斗挑战【${target?.name}】`}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 模块 B：常驻法宝坞 */}
-      <div className="xx-panel-card" data-vfx-anchor="treasure-dock">
-        <div className="xx-panel-header">
-          <span>
-            {bundle.ui.treasureHeader} ({self.treasures.length}/{treasureCap})
-          </span>
-          <span style={{ fontSize: '0.84em', color: '#fde68a' }}>
-            🪙 {isEn ? `Escape Token: ${self.escapeTokens}/1` : `宗门遁令: ${self.escapeTokens}/1`}
-          </span>
-        </div>
-
-        {self.treasures.length === 0 ? (
-          <div style={{ fontSize: '0.85em', color: '#94a3b8' }}>
-            {isEn
-              ? 'Empty — Buy a Relic card and play it from hand to equip!'
-              : '空置中 · 买到法宝牌后从手牌打出即可穿戴（战斗法宝会自动暗藏进戒指）'}
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {self.treasures.map((eq) => {
-              const cText = bundle.cards[eq.cardId];
-              // 检索该在场法宝当前回合可触发的主动能力（如破境仙丹减免灵力、神农鼎化灵草或一般法宝主动激发）
-              const actActions = view.legalActions.filter(
-                (a): a is Extract<GameAction, { type: 'ACTIVATE_TREASURE' }> =>
-                  a.type === 'ACTIVATE_TREASURE' && a.instanceId === eq.instanceId,
-              );
-              // 检索循环法宝主动卸下回弃牌堆动作（满槽位腾格子或配合洗髓提纯时使用）
-              const unequipAct = view.legalActions.find(
-                (a) => a.type === 'UNEQUIP_CYCLE_TREASURE' && a.instanceId === eq.instanceId,
-              );
+        {/* 仅当当前存在合法冲关方案或同格主动决斗目标时才渲染操作按钮行，平时自动收拢节省约 34u 纵向空间 */}
+        {(breakthroughs.length > 0 || pvpAttacks.length > 0) && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            {/* 遍历所有可执行冲关方案：纯灵力冲关用鎏金主按钮（xx-btn-gold），需要额外烧灵草抵扣 3 点灵力缺口的方案用青玉按钮（xx-btn-jade）区分风险 */}
+            {breakthroughs.map((bt, idx) => {
+              const pill = bt.useTreasureInstanceId
+                ? self.treasures.find((t) => t.instanceId === bt.useTreasureInstanceId)
+                : undefined;
+              const req = computeBreakthroughRequirement(self, pill?.cardId, Boolean(pill), view);
+              const netQiPaid = Math.max(0, req.reqQi - bt.burnHerbs * 3);
+              const totalHerbsPaid = req.reqHerbs + bt.burnHerbs;
+              const pillTag = pill ? `[${bundle.cards[pill.cardId]?.name}]` : '';
+              const costStr = isEn
+                ? `(${netQiPaid}Qi${totalHerbsPaid > 0 ? `+${totalHerbsPaid}H` : ''})`
+                : `(${netQiPaid}灵${totalHerbsPaid > 0 ? `+${totalHerbsPaid}草` : ''}${
+                    bt.burnHerbs > 0 ? `·烧${bt.burnHerbs}草` : ''
+                  })`;
 
               return (
-                <div
-                  key={eq.instanceId}
-                  onMouseEnter={() =>
-                    setInspectedTarget({
-                      kind: 'card',
-                      cardId: eq.cardId,
-                      zoneLabel: isEn ? 'Equipped Treasure' : '已装备法宝',
-                    })
-                  }
-                  onMouseLeave={() => setInspectedTarget(null)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    padding: '6px 10px',
-                    borderRadius: 7,
-                    background: 'rgba(24, 78, 94, 0.78)',
-                    border: '1px solid rgba(201,164,92,0.35)',
+                <button
+                  key={idx}
+                  className={`xx-btn ${bt.burnHerbs > 0 ? 'xx-btn-jade' : 'xx-btn-gold'}`}
+                  style={{ padding: '4px 8px', fontSize: '0.82em', flex: 1 }}
+                  onClick={() => onAction(bt)}
+                >
+                  {bt.burnHerbs > 0 ? '🌿' : '⚡'} {pillTag}
+                  {bundle.ui.breakthrough}→{nextRealmName} {costStr}
+                </button>
+              );
+            })}
+
+            {/* 同格主动 PVP 挑战按钮：鼠标移入时通过 DOM `data-vfx-anchor="res-mana"` 定位左下法力球几何中心，用 `getBoundingClientRect` 跨层绘制金色飞剑指向弧，直观告知消耗法力出手 */}
+            {pvpAttacks.map((atk) => {
+              const target = view.players.find((p) => p.id === atk.targetPlayerId);
+              return (
+                <button
+                  key={atk.targetPlayerId}
+                  className="xx-btn xx-btn-danger"
+                  style={{ padding: '4px 8px', fontSize: '0.82em' }}
+                  onMouseEnter={(ev) => {
+                    const manaOrb = document.querySelector('[data-vfx-anchor="res-mana"]');
+                    if (manaOrb) {
+                      const fromR = manaOrb.getBoundingClientRect();
+                      const toR = ev.currentTarget.getBoundingClientRect();
+                      renderSwordTargetArc({
+                        fromX: fromR.left + fromR.width / 2,
+                        fromY: fromR.top + fromR.height / 2,
+                        toX: toR.left + toR.width / 2,
+                        toY: toR.top + toR.height / 2,
+                        colorHex: '#facc15',
+                      });
+                    }
+                  }}
+                  onMouseLeave={() => renderSwordTargetArc(null)}
+                  onClick={() => {
+                    renderSwordTargetArc(null);
+                    onAction(atk);
                   }}
                 >
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: '0.96em', fontWeight: 700, color: '#fffbeb' }}>
-                      {cText?.name}
-                      {/* 仅本人可见的 `[暗藏中]` 紫标：提示该战斗法宝目前对全桌对手处于暗藏纳戒保密态，尚未在决斗或渡劫中暴露 */}
-                      {eq.revealed === false && (
-                        <span style={{ fontSize: '0.8em', color: '#c084fc', marginLeft: 6 }}>
-                          {isEn ? '[Concealed]' : '[暗藏中]'}
-                        </span>
-                      )}
-                      <span style={{ fontSize: '0.82em', color: '#a8b5ca', marginLeft: 8 }}>
-                        {cText?.typeLabel}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '0.86em', color: '#e2e8f0', lineHeight: 1.32 }}>
-                      {cText?.desc}
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
-                    {actActions.map((act, i) => (
-                      <button
-                        key={i}
-                        className="xx-btn xx-btn-gold"
-                        style={{ padding: '4px 8px', fontSize: '0.86em' }}
-                        onClick={() => onAction(act)}
-                      >
-                        {act.mode === 'discount'
-                          ? isEn
-                            ? '-4 Qi'
-                            : '破境-4灵'
-                          : act.mode === 'herb'
-                            ? isEn
-                              ? '+1 Herb'
-                              : '化1灵草'
-                            : isEn
-                              ? 'Activate'
-                              : '激发'}
-                      </button>
-                    ))}
-                    {unequipAct && (
-                      <button
-                        className="xx-btn"
-                        style={{ padding: '4px 7px', fontSize: '0.84em' }}
-                        onClick={() => onAction(unequipAct)}
-                      >
-                        {isEn ? 'Unequip' : '卸下'}
-                      </button>
-                    )}
-                  </div>
-                </div>
+                  ⚔️ {isEn ? `Duel ${target?.name}` : `挑战【${target?.name}】`}
+                </button>
               );
             })}
           </div>
         )}
       </div>
 
-      {/* 模块 C：功法当前能力 + 按需智能折叠/自动展开的升级条件与妖兽战利品匣 */}
+      {/* 模块 B：单行横向图标化常驻法宝栏（带 `data-tut-zone="treasure"` 供序章第 3 步聚光灯精准高亮，以及 `data-vfx-anchor="treasure-dock"` 承接手牌装备法宝飞入落点） */}
+      <div className="xx-panel-card" data-tut-zone="treasure" data-vfx-anchor="treasure-dock">
+        <div className="xx-panel-header">
+          <span>
+            {bundle.ui.treasureHeader} ({self.treasures.length}/{treasureCap})
+          </span>
+          {/* 保命遁令常驻角标：上限恒为 1 枚，回内圈宗门免费补满；被攻击或被夺宝时可掷单骰逃脱（3~6 点直接脱战免伤） */}
+          <span
+            style={{ fontSize: '0.8em', color: '#fde68a', cursor: 'help' }}
+            title={bundle.keywords.token}
+          >
+            🪙 {isEn ? `Token ${self.escapeTokens}/1` : `保命遁令 ${self.escapeTokens}/1`}
+          </span>
+        </div>
+
+        {/* 单行自适应网格列数契约：`Math.max(2, Math.min(treasureCap, 5))` 确保练气期 2 槽舒展并排、高境 5 槽紧凑单行；器修满境 6 槽时才平滑折入紧凑双行而不溢出横向宽度 */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: `repeat(${Math.max(2, Math.min(treasureCap, 5))}, minmax(0, 1fr))`,
+            gap: 4,
+          }}
+        >
+          {/* 遍历 `0 .. treasureCap-1` 渲染固定槽位：空槽以虚线微框提示可从手牌穿戴法宝，已装备槽展示 22u 缩略卡图 + 卡名 + 4 字核心微标 */}
+          {Array.from({ length: treasureCap }, (_, slotIdx) => {
+            const eq = self.treasures[slotIdx];
+            if (!eq) {
+              return (
+                <div
+                  key={`empty_${slotIdx}`}
+                  title={
+                    isEn
+                      ? 'Empty Relic Slot: Play a Relic card from hand to equip (combat relics stay hidden in your ring!)'
+                      : '空法宝槽：从手牌打出法宝牌即可穿戴（战斗法宝会自动暗藏进戒指）'
+                  }
+                  style={{
+                    height: 'calc(44 * var(--u))',
+                    borderRadius: 6,
+                    border: '1px dashed rgba(148,163,184,0.32)',
+                    background: 'rgba(15, 48, 60, 0.42)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '0.76em',
+                    color: '#94a3b8',
+                  }}
+                >
+                  + {isEn ? 'Slot' : '空槽'}
+                </div>
+              );
+            }
+
+            // 已穿戴法宝槽：同时检索本回合是否允许主动激发（如《聚灵蒲团》爆发+2灵、《九窍蕴灵玉》二选一模式）以及槽满腾位时的主动卸下动作
+            const cfg = db.cardById[eq.cardId];
+            const cText = bundle.cards[eq.cardId];
+            const artUrl = resolveCardArtUrl(eq.cardId);
+            const proc = cfg
+              ? getProceduralCardVisual(eq.cardId, cfg.deckSource, cfg.category)
+              : null;
+            const actActions = view.legalActions.filter(
+              (a): a is Extract<GameAction, { type: 'ACTIVATE_TREASURE' }> =>
+                a.type === 'ACTIVATE_TREASURE' && a.instanceId === eq.instanceId,
+            );
+            const unequipAct = view.legalActions.find(
+              (a) => a.type === 'UNEQUIP_CYCLE_TREASURE' && a.instanceId === eq.instanceId,
+            );
+
+            return (
+              <div
+                key={eq.instanceId}
+                onMouseEnter={() =>
+                  setInspectedTarget({
+                    kind: 'card',
+                    cardId: eq.cardId,
+                    zoneLabel: isEn ? 'Equipped Treasure' : '已装备法宝',
+                  })
+                }
+                onMouseLeave={() => setInspectedTarget(null)}
+                style={{
+                  borderRadius: 6,
+                  padding: '3px 4px',
+                  background: 'rgba(24, 78, 94, 0.9)',
+                  border: '1px solid rgba(250, 204, 21, 0.55)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: 2,
+                  minWidth: 0,
+                  cursor: 'help',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                  {artUrl ? (
+                    <img
+                      src={artUrl}
+                      alt={cText?.name}
+                      style={{
+                        width: 'calc(22 * var(--u))',
+                        height: 'calc(22 * var(--u))',
+                        borderRadius: 4,
+                        objectFit: 'cover',
+                        flexShrink: 0,
+                      }}
+                    />
+                  ) : (
+                    <span style={{ fontSize: '0.95em' }}>{proc?.emblem ?? '💠'}</span>
+                  )}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontSize: 'calc(10.5 * var(--u))',
+                        fontWeight: 700,
+                        color: '#fffbeb',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        lineHeight: 1.15,
+                      }}
+                    >
+                      {cText?.name}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 'calc(9.5 * var(--u))',
+                        color: '#fde68a',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        lineHeight: 1.15,
+                      }}
+                    >
+                      {getTreasureMicroTag(eq.cardId, eq.revealed === false)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 仅在法宝拥有当前可点击的主动激发（优先展示）或槽满可主动卸下回弃牌堆时渲染底部微型操作条；两者互斥展示以防挤破 44u 单行卡槽 */}
+                {(actActions.length > 0 || unequipAct) && (
+                  <div style={{ display: 'flex', gap: 2 }}>
+                    {actActions.map((act, i) => (
+                      <button
+                        key={i}
+                        className="xx-btn xx-btn-gold"
+                        style={{ padding: '1px 4px', fontSize: 'calc(9.5 * var(--u))', flex: 1 }}
+                        onClick={() => onAction(act)}
+                      >
+                        {act.mode === 'discount'
+                          ? isEn
+                            ? '-4Qi'
+                            : '-4灵'
+                          : act.mode === 'herb'
+                            ? isEn
+                              ? '+1H'
+                              : '+1草'
+                            : isEn
+                              ? 'Use'
+                              : '激发'}
+                      </button>
+                    ))}
+                    {unequipAct && actActions.length === 0 && (
+                      <button
+                        className="xx-btn"
+                        style={{ padding: '1px 4px', fontSize: 'calc(9.5 * var(--u))', flex: 1 }}
+                        onClick={() => onAction(unequipAct)}
+                      >
+                        {isEn ? 'Drop' : '卸下'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 模块 C：单行图标化职业功法条（带 `data-tut-zone="lineage"` 供序章第 5 步聚光灯高亮；移入整条即在左下唤醒流派全景检视大卡展示 Lv1~Lv3 双分支详情） */}
       <div
         className="xx-panel-card"
+        data-tut-zone="lineage"
+        style={{ cursor: 'help' }}
         onMouseEnter={() =>
           setInspectedTarget({
             kind: 'lineage',
             lineageId: self.lineageId,
             level: self.lineageLevel,
             branch: self.lineageBranch,
+            upgradeHint: upgradeHoverSummary,
           })
         }
         onMouseLeave={() => setInspectedTarget(null)}
       >
-        <div className="xx-panel-header">
-          <span>
-            {linText?.name}《{linText?.artName}》·{' '}
-            {self.lineageLevel < 3
-              ? `Lv${self.lineageLevel}`
-              : self.lineageBranch === 'B'
-                ? linText?.lv3BName
-                : linText?.lv3AName}
-          </span>
-          <span style={{ fontSize: '0.84em', color: '#fde68a' }}>
-            ⚔️{curTierStats.combat} · 👣{curTierStats.move}
-            {totalTrophyExp > 0 ? (isEn ? ` · EXP ${totalTrophyExp}` : ` · 经验 ${totalTrophyExp}`) : ''}
-          </span>
-        </div>
-
-        <div style={{ fontSize: '0.9em', color: '#e2e8f0', lineHeight: 1.4 }}>
-          {self.lineageLevel === 1 && linText?.lv1Desc}
-          {self.lineageLevel === 2 && linText?.lv2Desc}
-          {self.lineageLevel === 3 &&
-            (self.lineageBranch === 'B' ? linText?.lv3BDesc : linText?.lv3ADesc)}
-        </div>
-
-        {/* 渐进披露智能折叠逻辑（遵循 docs/ux-design-laws.md 法则 1）：
-            - 当玩家处于开局 Lv1、尚未打死过任何外圈妖兽（`trophies.length === 0`）且不可升级时，默认收起复杂的经验与三色材料公式，只留一句白话打怪指引；
-            - 一旦玩家打死第 1 只怪拿到战利品（`trophies.length > 0`）或已满足升级条件（`upgradeMap.size > 0`），无需手动点击即自动展开完整进度看板！ */}
-        {self.lineageLevel === 1 &&
-        self.trophies.length === 0 &&
-        upgradeMap.size === 0 &&
-        !manualExpandUpgrade ? (
-          <button
-            className="xx-btn"
-            style={{
-              width: '100%',
-              justifyContent: 'space-between',
-              padding: '5px 9px',
-              fontSize: '0.82em',
-              color: '#cbd5e1',
-            }}
-            onClick={() => setManualExpandUpgrade(true)}
-          >
-            <span>
-              💡{' '}
-              {isEn
-                ? 'Defeat red Monsters in Outer Ring to upgrade your Class'
-                : '去外圈打败红框【妖兽牌】可升级功法'}
-            </span>
-            <span style={{ color: '#fde68a' }}>{isEn ? 'Requirements ▾' : '查看条件 ▾'}</span>
-          </button>
-        ) : (
-          <div
-            style={{
-              background: 'rgba(16, 62, 76, 0.72)',
-              border: '1px solid rgba(148, 163, 184, 0.24)',
-              borderRadius: 7,
-              padding: '6px 9px',
-              fontSize: '0.84em',
-              color: '#cbd5e1',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 3,
-            }}
-          >
-            {self.lineageLevel === 1 && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                <div>
-                  <strong style={{ color: '#fde68a' }}>
-                    {isEn ? 'Lv2 Upgrade: ' : '升到 Lv2 需打怪攒：'}
-                  </strong>
-                  {isEn ? 'EXP ' : '经验 '}
-                  <span style={{ color: totalTrophyExp >= linCfg.lv2.reqExp ? '#34d399' : '#fca5a5' }}>
-                    {Math.min(totalTrophyExp, linCfg.lv2.reqExp)}/{linCfg.lv2.reqExp}
-                  </span>{' '}
-                  + {formatMaterialReq(linCfg.lv2.reqMaterials)}
-                </div>
-                {self.trophies.length === 0 && manualExpandUpgrade && (
-                  <button
-                    className="xx-btn"
-                    style={{ padding: '1px 6px', fontSize: '0.8em' }}
-                    onClick={() => setManualExpandUpgrade(false)}
-                  >
-                    {isEn ? 'Hide' : '收起'}
-                  </button>
-                )}
-              </div>
-            )}
-            {self.lineageLevel === 2 && (
-              <>
-                <div>
-                  <strong style={{ color: '#fde68a' }}>
-                    {isEn ? `Lv3-A [${linText?.lv3AName}]: ` : `3级路线A【${linText?.lv3AName}】需：`}
-                  </strong>
-                  {isEn ? 'EXP ' : '经验 '}
-                  <span style={{ color: totalTrophyExp >= linCfg.lv3A.reqExp ? '#34d399' : '#fca5a5' }}>
-                    {Math.min(totalTrophyExp, linCfg.lv3A.reqExp)}/{linCfg.lv3A.reqExp}
-                  </span>{' '}
-                  + {formatMaterialReq(linCfg.lv3A.reqMaterials)}
-                </div>
-                <div>
-                  <strong style={{ color: '#7dd3fc' }}>
-                    {isEn ? `Lv3-B [${linText?.lv3BName}]: ` : `3级路线B【${linText?.lv3BName}】需：`}
-                  </strong>
-                  {isEn ? 'EXP ' : '经验 '}
-                  <span style={{ color: totalTrophyExp >= linCfg.lv3B.reqExp ? '#34d399' : '#fca5a5' }}>
-                    {Math.min(totalTrophyExp, linCfg.lv3B.reqExp)}/{linCfg.lv3B.reqExp}
-                  </span>{' '}
-                  + {formatMaterialReq(linCfg.lv3B.reqMaterials)}
-                </div>
-              </>
-            )}
-            {self.lineageLevel === 3 && (
-              <div style={{ color: '#34d399', fontWeight: 700 }}>
-                ★{' '}
-                {isEn
-                  ? `Mastered Lv3 Class: [${self.lineageBranch === 'B' ? linText?.lv3BName : linText?.lv3AName}]`
-                  : `已满级转职：【${self.lineageBranch === 'B' ? linText?.lv3BName : linText?.lv3AName}】`}
-              </div>
-            )}
-          </div>
-        )}
-
-        {self.trophies.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-            {self.trophies.map((tr) => (
-              <span
-                key={tr.id}
-                className="xx-tag"
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+          {/* 左半区：30u 圆形金框流派头像 + 功法名与当前境界称号 + 战力/步数/战利品经验单行速览 */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
+            {avatarUrl && (
+              <img
+                src={avatarUrl}
+                alt={linText?.name}
                 style={{
-                  background: 'rgba(120, 53, 15, 0.42)',
-                  border: '1px solid rgba(251,191,36,0.45)',
-                  color: '#fde68a',
+                  width: 'calc(30 * var(--u))',
+                  height: 'calc(30 * var(--u))',
+                  borderRadius: '50%',
+                  border: '1.5px solid #fde047',
+                  objectFit: 'cover',
+                  flexShrink: 0,
+                }}
+              />
+            )}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div
+                style={{
+                  fontSize: 'calc(12.2 * var(--u))',
+                  fontWeight: 800,
+                  color: '#fef08a',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
                 }}
               >
-                {tr.exp}
-                {isEn ? 'EXP' : '经'}·{tr.materials.map((m) => bundle.materials[m]).join('/')}
-              </span>
+                {linText?.artName} ·{' '}
+                {self.lineageLevel < 3
+                  ? `Lv${self.lineageLevel}`
+                  : self.lineageBranch === 'B'
+                    ? linText?.lv3BName
+                    : linText?.lv3AName}
+              </div>
+              <div style={{ fontSize: 'calc(10.5 * var(--u))', color: '#cbd5e1' }}>
+                ⚔️{isEn ? 'Pwr ' : '战'}
+                {curTierStats.combat} · 👣{isEn ? 'Mv ' : '步'}
+                {curTierStats.move}
+                {self.lineageLevel < 3
+                  ? isEn
+                    ? ` · EXP ${totalTrophyExp}/${self.lineageLevel === 1 ? linCfg.lv2.reqExp : linCfg.lv3A.reqExp}`
+                    : ` · 战利经验 ${totalTrophyExp}/${self.lineageLevel === 1 ? linCfg.lv2.reqExp : linCfg.lv3A.reqExp} (悬停看详)`
+                  : isEn
+                    ? ' · Hover for details'
+                    : ' · 悬停看详'}
+              </div>
+            </div>
+          </div>
+
+          {/* 右半区：当战利品凑齐升级配方时自动弹出鎏金【✨ 升Lv2 / 转职】按钮，或展示丹修/魔修/器修当回合可发动的青玉主动神通按钮 */}
+          <div style={{ display: 'flex', gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            {Array.from(upgradeMap.values()).map((up, idx) => (
+              <button
+                key={idx}
+                className="xx-btn xx-btn-gold"
+                style={{ padding: '3px 7px', fontSize: '0.8em' }}
+                onClick={() => onAction(up)}
+              >
+                ✨{' '}
+                {up.targetLevel === 2
+                  ? isEn
+                    ? 'Lv2'
+                    : '升Lv2'
+                  : isEn
+                    ? `${up.branch}`
+                    : `转${up.branch === 'B' ? linText?.lv3BName : linText?.lv3AName}`}
+              </button>
+            ))}
+
+            {lineageSkills.slice(0, 2).map((sk, idx) => (
+              <button
+                key={idx}
+                className="xx-btn xx-btn-jade"
+                style={{ padding: '3px 7px', fontSize: '0.78em' }}
+                onClick={() => onAction(sk)}
+              >
+                {formatSkillLabel(sk)}
+              </button>
             ))}
           </div>
-        )}
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {Array.from(upgradeMap.values()).map((up, idx) => (
-            <button
-              key={idx}
-              className="xx-btn xx-btn-gold"
-              onClick={() => onAction(up)}
-            >
-              ✨{' '}
-              {up.targetLevel === 2
-                ? isEn
-                  ? 'Upgrade Art Lv2'
-                  : '晋升功法 Lv2'
-                : isEn
-                  ? `Ascend [${up.branch === 'B' ? linText?.lv3BName : linText?.lv3AName}]`
-                  : `永久转职【${up.branch === 'B' ? linText?.lv3BName : linText?.lv3AName}】`}
-            </button>
-          ))}
-
-          {lineageSkills.slice(0, 3).map((sk, idx) => (
-            <button
-              key={idx}
-              className="xx-btn xx-btn-jade"
-              style={{ fontSize: '0.88em' }}
-              onClick={() => onAction(sk)}
-            >
-              {formatSkillLabel(sk)}
-            </button>
-          ))}
         </div>
       </div>
     </>

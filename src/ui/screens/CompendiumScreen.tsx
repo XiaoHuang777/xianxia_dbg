@@ -401,7 +401,7 @@ export const CompendiumScreen: React.FC<CompendiumScreenProps> = ({ locale, onBa
                   <div style={{ color: '#fde68a' }}>
                     <strong>B：</strong>
                     {et?.optB}
-                    {enc.optionB.rollTarget ? ` (2D6 ≥ ${enc.optionB.rollTarget})` : ''}
+                    {enc.optionB.rollTarget ? `（两颗骰子凑够 ${enc.optionB.rollTarget} 点）` : ''}
                   </div>
                 </div>
               );

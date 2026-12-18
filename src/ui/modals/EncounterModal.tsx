@@ -126,7 +126,7 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({ view, onAction }
     );
     const probB =
       eCfg?.optionB.rollTarget !== null && eCfg?.optionB.rollTarget !== undefined
-        ? `（2D6 ≥ ${eCfg.optionB.rollTarget} 成功率 ${calc2D6SuccessPercent(eCfg.optionB.rollTarget)}%）`
+        ? `（两颗骰子凑够 ${eCfg.optionB.rollTarget} 点，成功率 ${calc2D6SuccessPercent(eCfg.optionB.rollTarget)}%）`
         : '';
 
     return (

@@ -87,14 +87,28 @@
   - **功能规格**：告别早期暗黑底色，升级为「仙山云海 · 天青碧玉」通透面板配暖金描边；落盘 `compass_bg / hub_bg / table_bg` 三大全景星盘图、6 大流派明亮卡通头像、55 张不重复主牌及 16 张大荒奇遇 `4:3` 情景插画（总计 **80 张 `.webp`，仅 `3.74 MB`**，画内零文字零边框），WebGL 与 Canvas 2D 双渲染器同构适配。
   - **验收方式**：80 张 `.webp` 与 19 项 `.ogg` 零 404 加载；`90/90` 模块中文注释率 `>= 15%`；`typecheck`、`27/27` 单测与 `npm run build:steam` 全绿。
 
+- [x] 任务 16（v0.3.3 星盘棋盘字号与节点圆盘随全局倍率联动缩放）：WebGL 与 Canvas 2D 双渲染器字号及防溢出圆盘联动 `100% / 115% / 130%` 全局倍率 — 依赖「任务 15」
+  - **涉及路径**：`src/presentation/board/{board-geometry,pixi-board,canvas2d-fallback}.ts`、`src/ui/screens/GameTable.tsx`、`tests/v03-commercial-systems.test.ts`
+  - **功能规格**：新增 `computeBoardTypographyMetrics` 与 `readActiveBoardFontZoom`，使星盘 16 节点地名（`13.5px -> 15.5px -> 17.6px`）、编号副标、阵心圆章、灵草/奇遇光珠、4 字拍卖宝船木牌与修士道号棋子随 `--ui-zoom` 等比放大，同时按空间弦距不重叠上界同步微扩节点圆盘与命中热区，彻底消除大字模式下棋盘字号不生效及文字冲出圆框的问题。
+  - **验收方式**：`90/90` 模块中文注释率 `>= 15%`；`28/28` 自动化测试（含 130% 特大倍率欧氏距离不重叠断言）与 `npm run build:steam` 全绿。
+
+- [x] 任务 17（v0.3.4 更名《修仙第一步》、七大境二十一阶厚积薄发连升、强锁步全盘聚光新手引导、星盘头像棋子放大与右栏零滚动重构） — 依赖「任务 16」
+  - **涉及路径**：`package.json`、`index.html`、`electron/main.ts`、`data/core/{realms,tutorials}.json`、`locales/{zh-CN,en-US}.json`、`src/shared/{types,actions}.ts`、`src/data/loader.ts`、`src/engine/{index,tutorial-controller,core/state-utils,rules/breakthrough,rules/combat-snatch}.ts`、`src/ai/evaluator.ts`、`src/presentation/{director.ts,audio/audio-bus.ts,board/{board-geometry,pixi-board,canvas2d-fallback}.ts}`、`src/ui/{App.tsx,styles/xianxia-theme.css,state/inspect-context.tsx,cards/{CardView,CardInspectOverlay}.tsx,hud/{MarketPanel,CultivationDock,HandFanBar,ChronicleLog,TutorialSpotlightOverlay,turn-advisor}.tsx,modals/{TribulationVictoryModal,CombatDuelModal,EncounterModal,RulebookModal,CreditsModal}.tsx,screens/{BootSplashScreen,GameTable,TutorialTrialScreen,CompendiumScreen,ModePrepScreen}.tsx}`、`tests/{data-loader,engine-realm-lineage,engine-combat-auction,v03-commercial-systems}.test.ts`
+  - **功能规格**：
+    1. **解绑境界正式定名《修仙第一步》**：窗口标题、主殿门匾、启动屏、律典与终局凯旋横幅统一更名为《修仙第一步》（`First Step to Immortality`）。
+    2. **七大境 × 前中后期 = 21 阶连续突破（厚积薄发）+ 战术留牌**：扩充为【练气 → 筑基 → 结丹 → 元婴 → 化神 → 婴变 → 问鼎】共 21 阶，前期仅需 `2~3` 灵力即可频繁体验小步升级快感，且**大小境界均允许同回合无限次连续突破**；新增手牌右上角 `📌 留牌`（`END_TURN.keepCardInstanceId`），允许保留 1 张好牌跨回合凑 6 张牌爆发。
+    3. **新手引导重做与双 BGM 叠音根治**：修复 `audio-bus.ts` 极速切场景时异步解码导致双 BGM 混叠的竞态；将硬编码错误地名“苍梧山门”改为动态读取语言包真实地名“青云山门”；新增开场「10 秒看懂基本游玩逻辑」三图弹窗，并将《初入仙门》升级为 **7 步强锁步（`filterTutorialLegalActions`）+ 牌桌 6 大功能区聚光高亮（`.tut-focus-*`）** 全流程实操教学，彻底消除第 2 步无限打牌循环。
+    4. **放大星盘与人物头像棋子 + 右栏一屏零滚动**：压缩右栏（`486u -> 364u`）与底栏（`212u -> 166u`）使中央大转盘放大约 38%；星盘人物棋子升级为带流派卡通头像、黑底金框铭牌与本地玩家头顶 `★我` 金冠底座；右栏仙市改为 `88u` 微缩牌面、法宝栏改为单行横向图标槽、剑诀功法改为单行图标+基础信息条（完整说明均由鼠标悬停左下 2.2× 高清大卡即时呈现，右栏 100% 零滚动）。
+    5. **全源码零黑话门禁**：彻底清除所有弹窗、战报导演、图鉴与律典中残余的 `2D6>=2`、`1D6>=3` 等公式黑话，并写入自动化源码扫描单测。
+  - **验收方式**：`90/90` 模块中文注释率 `>= 15%`（`0` JSX 泄漏）；`typecheck` 0 错误；`30/30` 自动化测试全绿；1,000 局蒙特卡洛模拟 `0` 死锁（平均 `20.55` 轮，6 流派胜率 `17.6% ~ 31.8%`）；`npm run build:steam` 重打包就绪。
+
 ## 最近一次交接
 
-- **做到哪里**：已完整合流并交付 **v0.3.2 全量易上手渐进引导 + 四阶回合行动罗盘 + 默认居中窗口/可调分辨率 +「仙山云海 · 天青碧玉」全局 UI 换肤与 80 张国风卡通全立绘 + 7 首多场景动态配乐与 12 项高保真音效（任务 1 ~ 任务 15）**；全工程 **90 个** `.ts`/`.tsx` 文件 100% 满足有效简体中文注释行占比 **`>= 15%`**（`Below 15%: 0`、`JSX // leaks: 0`）。
+- **做到哪里**：已完成 **v0.3.4《修仙第一步》21 阶连续突破、7 步强锁步全盘聚光新手引导、星盘头像棋子放大与右栏一屏零滚动重构（任务 1 ~ 任务 17）**；全工程 **90 个** `.ts`/`.tsx` 文件 100% 满足有效简体中文注释行占比 **`>= 15%`**（`Below 15%: 0`、`JSX // leaks: 0`）。
 - **实测结果**：
   - `npm run typecheck`：0 错误；
   - `npm run export-csv`：`158 + 4 = 162` 张白话版印卡 CSV 零断链；
-  - `npm test`：7 个测试套件共 **27 项**自动化测试全部通过（`58ms`）；
-  - `npm run simulate`：1,000 局 4 人蒙特卡洛模拟 **`0` 死锁**，平均 **`17.65 轮`**，6 大流派胜率全部处于 `[15.0%, 36.0%]` 健康区间；
-  - 全量音画资源核验：**`80/80` 张 `.webp` 美术资源**（`3.74 MB`，100% 覆盖主殿/牌桌/星盘、6 流派头像、55 主牌与 16 奇遇）+ **`19/19` 项 `.ogg` 音频资源**（`10.67 MB`，7 首无缝循环/结算配乐 + 12 项零延迟立体声音效）全部落盘并零 404 挂载；
-  - Steam 独立桌面版最新构建（`2026-12-18 06:26:02`，`npm run build:steam`）：`release/win-unpacked/WendingYuanying.exe` 已集成全套美术、音乐与最新易上手引导重打包落盘（前端 `dist/` `15.74 MB`，核心包 `resources/app.asar` **`15.79 MB`**，解压总目录 **`257.58 MB`**）。
-- **接手动作**：v0.3.2 完整商业音画与易上手版本已构建就绪（遵循授权边界未执行 `git commit / git push`）。
+  - `npm test`：7 个测试套件共 **30 项**自动化测试全部通过（新增 21 阶大小境界连续突破测试、📌 战术留牌凑 6 张爆发测试、7 步强锁步序章全流程通关与全源码零 `2D6>=2` 黑话门禁测试）；
+  - `npm run simulate`：1,000 局 4 人蒙特卡洛模拟 **`0` 死锁**，平均 **`20.55 轮`**，6 大流派胜率全部处于 `[15.0%, 36.0%]` 健康区间（`jian 31.8%, dan 28.8%, mo 24.6%, ti 23.8%, zhen 23.4%, qi 17.6%`）；
+  - Steam 独立桌面版最新构建（`npm run build:steam`）：`release/win-unpacked/WendingYuanying.exe` 已重打包更新。
+- **接手动作**：v0.3.4 已全部实装验证并更新桌面端可执行文件（遵循授权边界未执行 `git commit / git push`，待开发者试玩确认后按指令提交）。

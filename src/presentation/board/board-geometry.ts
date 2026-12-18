@@ -24,6 +24,100 @@ export const CENTER = DESIGN_SIZE / 2;
 export const INNER_RADIUS = 126;
 export const OUTER_RADIUS = 286;
 
+/**
+ * 星盘棋盘随全局字号倍率（`100% / 115% / 130%`）等比缩放的排版与容器防溢出几何参数包。
+ * 设计约束（基于 760×760 逻辑空间严格推导不重叠上界）：
+ * - 外圈相邻两格圆心弦距为 `2 * 286 * sin(15°) = 148.04px`，即使在 `130%` 特大字号下 `2 * outerNodeRadius = 95px < 148.04px`，仍留足 `53px` 安全净距；
+ * - 阵心圆章与内圈宗门径向间距：`centerSealRadius(55.9) + innerNodeRadius(44.9) = 100.8px < INNER_RADIUS(126px)`，留有 `25.2px` 清晰间隙；
+ * - 节点字号放大时同步微扩星宿圆盘、灵草/奇遇光珠、宝船木牌与修士道号棋子半径，彻底杜绝大字冲出圆框或遮挡地名。
+ */
+export interface BoardTypographyMetrics {
+  /** 钳制在 [0.85, 1.45] 安全区间内的有效字号倍率（对应 100% / 115% / 130% 三档） */
+  zoom: number;
+  /** 星盘最外层鎏金护圈半径（单位：760×760 逻辑像素，随大字模式外海宝船泊位轻微外扩） */
+  diskRadius: number;
+  /** 阵心“四宗独立·入山补令”青玉圆章半径（单位：逻辑像素） */
+  centerSealRadius: number;
+  centerFontSize: number;
+  centerLineOffset: number;
+  innerNodeRadius: number;
+  outerNodeRadius: number;
+  nodeTitleFontSize: number;
+  nodeTitleOffsetY: number;
+  nodeSubFontSize: number;
+  nodeSubOffsetY: number;
+  orbRadius: number;
+  orbFontSize: number;
+  boatRadialOffset: number;
+  boatWidth: number;
+  boatHeight: number;
+  boatFontSize: number;
+  tokenRadius: number;
+  tokenPrioRadius: number;
+  tokenSelfRingRadius: number;
+  tokenTribRingRadius: number;
+  tokenFontSingle: number;
+  tokenFontPair: number;
+}
+
+/**
+ * 读取当前激活的全局 UI 字号缩放倍率（优先使用显式传入的 `explicitZoom`，未传时回退读取根元素 CSS 变量 `--ui-zoom`）。
+ * 数据样例：输入 `1.3` -> `1.3`；未传参且 DOM `--ui-zoom: 1.15` -> `1.15`；Node 无头单测未传参 -> `1`。
+ */
+export function readActiveBoardFontZoom(explicitZoom?: number): number {
+  if (typeof explicitZoom === 'number' && Number.isFinite(explicitZoom) && explicitZoom > 0) {
+    return Math.min(1.45, Math.max(0.85, explicitZoom));
+  }
+  if (typeof document !== 'undefined') {
+    const raw = document.documentElement.style.getPropertyValue('--ui-zoom').trim();
+    const parsed = Number.parseFloat(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.min(1.45, Math.max(0.85, parsed));
+    }
+  }
+  return 1;
+}
+
+/**
+ * 按全局字号倍率（`1 / 1.15 / 1.3`）与当前语言（中/英）一次性计算星盘全部文字字号与圆盘包围盒尺寸。
+ * 关键边界校核样例（以 `rawZoom = 1.3` 特大字号、中文 `isEn = false` 为例）：
+ * - 地名主字号：`13.5 * 1.3 -> 17.6px`（4 字宽 `70.4px`），外圈圆盘直径 `47.5 * 2 = 95px`，圆内弦宽留白充裕；
+ * - 宝船外海极径：`OUTER_RADIUS(286) + boatRadialOffset(63.7) + boatHeight(32.5)/2 = 365.95px < CENTER(380px)`，距画布边缘仍有 `14px` 安全余量；
+ * - 修士棋子外缘停靠：棋子圆心停在 `nodeRadius + 2.5 * zoom` 处，使放大至 `r=20.8px` 的道号棋子始终贴靠星宿左上外弧而不遮盖圆心地名。
+ */
+export function computeBoardTypographyMetrics(
+  rawZoom?: number,
+  isEn = false,
+): BoardTypographyMetrics {
+  const zoom = readActiveBoardFontZoom(rawZoom);
+  const round1 = (n: number): number => Math.round(n * 10) / 10;
+  return {
+    zoom,
+    diskRadius: round1(OUTER_RADIUS + 54 + (zoom - 1) * 44),
+    centerSealRadius: round1(43 * zoom),
+    centerFontSize: round1(12.5 * zoom),
+    centerLineOffset: round1(8.2 * zoom),
+    innerNodeRadius: round1(34.5 * zoom),
+    outerNodeRadius: round1(36.5 * zoom),
+    nodeTitleFontSize: round1((isEn ? 11.2 : 13.5) * zoom),
+    nodeTitleOffsetY: round1(-6.5 * zoom),
+    nodeSubFontSize: round1(10.5 * zoom),
+    nodeSubOffsetY: round1(11.5 * zoom),
+    orbRadius: round1(11 * zoom),
+    orbFontSize: round1(10.5 * zoom),
+    boatRadialOffset: round1(49 * zoom),
+    boatWidth: round1((isEn ? 88 : 66) * zoom),
+    boatHeight: round1(25 * zoom),
+    boatFontSize: round1(11.5 * zoom),
+    tokenRadius: round1(21.5 * zoom),
+    tokenPrioRadius: round1(26.5 * zoom),
+    tokenSelfRingRadius: round1(24.5 * zoom),
+    tokenTribRingRadius: round1(28.5 * zoom),
+    tokenFontSingle: round1(12.2 * zoom),
+    tokenFontPair: round1(10.8 * zoom),
+  };
+}
+
 // 四道双向 1 步进出宗门山门对（正北/正东/正南/正西径向一一对齐，进宗门自动补满 1 枚宗门遁令）
 export const EXIT_GATES: ReadonlyArray<readonly [string, string]> = [
   ['I-1', 'O-1'],

@@ -76,9 +76,10 @@ export type GameAction =
       targetPlayerId: string;
     }
   | {
-      /** 行动阶段：主动结束本回合行动，推进手牌清理与拍卖宝船钟摆 */
+      /** 行动阶段：主动结束本回合行动，支持可选保留 1 张当前手牌带入下一回合蓄力，其余手牌进弃牌堆并推进拍卖宝船 */
       type: 'END_TURN';
       playerId: string;
+      keepCardInstanceId?: string;
     }
   | {
       /** 挂起子状态响应：阵符修从暗翻的 2 张奇遇中选 1 张结算（另一张置底） */

@@ -42,10 +42,20 @@ export type TreasureActiveTiming =
   | 'defeat'
   | 'defeat_or_tribulation';
 
-/** 四期九阶静态配置（index 0..8 对应练气初期..结丹后期） */
+/** 七大修仙境界代号（练气 -> 筑基 -> 结丹 -> 元婴 -> 化神 -> 婴变 -> 问鼎） */
+export type MajorRealm =
+  | 'lianqi'
+  | 'zhuji'
+  | 'jiedan'
+  | 'yuanying'
+  | 'huashen'
+  | 'yingbian'
+  | 'wending';
+
+/** 七大境二十一阶静态配置（index 0..20 对应练气前期..问鼎后期，每大境含前/中/后期三小阶） */
 export interface RealmConfig {
   index: number;
-  major: 'lianqi' | 'zhuji' | 'jiedan';
+  major: MajorRealm;
   stage: 'early' | 'mid' | 'late';
   pvpBonus: number;
   escapeCost: number;
@@ -54,11 +64,11 @@ export interface RealmConfig {
   nextCostQi: number;
   nextCostHerbs: number;
   isBottleneck: boolean;
-  /** 突破该阶瓶颈时允许洗髓放逐的最大张数（如破筑基=2，破结丹=2） */
+  /** 突破该阶瓶颈时允许洗髓放逐的最大张数 */
   cleanseMaxCount: number;
   /** true 表示洗髓仅限放逐基础牌（吐纳诀/御气术），false 表示可放逐任意牌 */
   cleanseBasicOnly: boolean;
-  /** true 表示在结丹后期提交突破后挂上护道引劫标记，下回合初渡元婴雷劫 */
+  /** true 表示在最高境后期（问鼎后期）提交突破后挂上护道引劫标记，下回合初渡终极天劫飞升 */
   triggersTribulation: boolean;
 }
 

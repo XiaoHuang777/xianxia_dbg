@@ -61,12 +61,12 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
   const [chapter, setChapter] = useState<RuleChapterId>('overview');
 
   const chapters: Array<{ id: RuleChapterId; zh: string; en: string }> = [
-    { id: 'overview', zh: '一、双轨获胜与回合', en: '1. Victory & Turn Flow' },
-    { id: 'board_token', zh: '二、独立四宗与宗门遁令', en: '2. 4 Sects & Escape Token' },
-    { id: 'breakthrough', zh: '三、九阶烧草冲关与追赶', en: '3. Breakthrough & Catch-up' },
-    { id: 'market_wild', zh: '四、动态奇遇灵草与坊市', en: '4. Dynamic Spawns & Market' },
-    { id: 'combat_snatch', zh: '五、暗藏纳戒与决斗破护道', en: '5. Concealed Ring & Duels' },
-    { id: 'lineages', zh: '六、猎妖双途转职与热键', en: '6. Dual-Branch & Hotkeys' },
+    { id: 'overview', zh: '一、获胜与留牌回合', en: '1. Victory & Turn Flow' },
+    { id: 'board_token', zh: '二、四宗与保命遁令', en: '2. 4 Sects & Escape Token' },
+    { id: 'breakthrough', zh: '三、21阶厚积薄发连升', en: '3. 21-Stage Chain Level-Up' },
+    { id: 'market_wild', zh: '四、动态奇遇与拍卖坊市', en: '4. Dynamic Spawns & Market' },
+    { id: 'combat_snatch', zh: '五、暗藏纳戒与对决断劫', en: '5. Concealed Ring & Duels' },
+    { id: 'lineages', zh: '六、打怪转职与快捷键', en: '6. Dual-Branch & Hotkeys' },
   ];
 
   return (
@@ -87,7 +87,7 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
         >
           <div>
             <h2 style={{ margin: 0, color: '#facc15', fontFamily: 'var(--font-serif)' }}>
-              📖 {isZh ? '《仙门律典》· v0.3.0 权威规则宝鉴' : 'Immortal Rulebook · v0.3.0'}
+              📖 {isZh ? '《修仙第一步》· 白话规则宝鉴' : 'First Step to Immortality · Rulebook'}
             </h2>
             <div style={{ fontSize: 'calc(12.5 * var(--u))', color: 'var(--text-secondary)', marginTop: 2 }}>
               {isZh
@@ -137,10 +137,10 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
                   ✦ {isZh ? '双轨胜利条件（达成其一立即获胜）' : 'Dual Victory Paths'}
                 </strong>
                 <div>
-                  1. <strong>{isZh ? '大道飞升' : 'Grand Ascension'}</strong>：
+                  1. <strong>{isZh ? '踏破问鼎 · 大道飞升' : 'Grand Ascension'}</strong>：
                   {isZh
-                    ? '修至第九阶【结丹后期】，身处外圈提交 12 灵力 + 3 灵草引动元婴雷劫进入一轮【护道期】；平安轮回自己回合初时，投掷 2D6 + 功法等级 + 留场渡劫加值 + 献祭法宝数×2 ≥ 9（或放逐【东皇残钟】必成），即证道元婴获胜！'
-                    : 'Reach Core Late (Tier 9) in the Outer Ring, pay 12 Qi + 3 Herbs to enter 1-round Tribulation Pending, and roll 2D6 + bonuses ≥ 9 at your next turn start!'}
+                    ? '从第 1 阶【练气前期】一路修满第 21 阶【问鼎后期】，身处外圈交齐灵力与灵草引动【问鼎天劫】进入一轮护道期；平安轮回自己回合初时，掷两颗骰子 + 功法等级 + 留场法宝渡劫加成 + 献祭法宝数×2 凑够 9 点（或放逐【东皇残钟】必成），即飞升获胜！'
+                    : 'Climb all 21 stages to Ascendant Late in the Outer Ring, trigger Final Tribulation for 1 round, and roll 2 dice + bonuses reaching 9 at your next turn start!'}
                 </div>
                 <div>
                   2. <strong>{isZh ? '唯我独尊' : 'Last Survivor'}</strong>：
@@ -157,8 +157,8 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
                   • <strong>{isZh ? '第 1 步（星盘走位）' : 'Step 1 (Move)'}</strong> →{' '}
                   <strong>{isZh ? '第 2 步（自由行动）' : 'Step 2 (Action)'}</strong>：
                   {isZh
-                    ? '打 0 费手牌产资源、购牌（原位补牌不移位）、斩妖兽、装/激发常驻法宝、灵力冲关（每回1次）、主动决斗（每回1次）。'
-                    : 'Play 0-cost hand cards, buy cards (in-place slot refill), slay monsters, equip/activate relics, breakthrough (1/turn), or initiate duel (1/turn).'}
+                    ? '按顺序打出免费手牌领点数、买新牌（原位补牌不移位）、打红框妖兽、穿戴/激发法宝、连续突破升境界（不限次数）、挑战邻格对手；还可点手牌右上 📌 保留 1 张好牌带到下回合凑 6 张爆发！'
+                    : 'Play hand cards in optimal order, buy cards, defeat Monsters, equip Relics, chain unlimited Realm level-ups, or pin 📌 1 card for next turn!'}
                 </div>
                 <div>
                   • {isZh ? '回合末临时【灵力】【法力】清零并重抽 5 张手牌；【灵石】与【灵草（上限4株）】跨回合永久保留！' : 'Qi & Mana reset at turn end (redraw 5 cards); Stones & Herbs (cap 4) persist across turns!'}
@@ -191,7 +191,7 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
                   • {isZh ? '开局每人自带 1 枚【宗门遁令】（上限 1 枚）；每当从外圈山门退入内圈宗门，或打出《金蝉护身符》时立即补满至 1 枚！' : 'Start with 1 Escape Token (cap 1). Stepping into an Inner Sect or playing Cicada Talisman refills it to 1.'}
                 </div>
                 <div>
-                  • {isZh ? '在外圈被对手主动挑战或被“杀人夺宝”开战前，防守方可捏碎 1 枚遁令投掷 1D6 ≥ 3（67% 成功率，若装备《虚空挪移令》则 100% 必成！）当场取消战斗并退避至相邻安全格！' : 'Before a duel starts, the defender may spend 1 Token to roll 1D6 ≥ 3 (67%, or 100% with Void Token) to cancel combat and shift 1 step away!'}
+                  • {isZh ? '在外圈被对手主动挑战或被抢新牌开打前，防守方可捏碎 1 枚遁令掷 1 颗骰子，掷出 3 点或以上（67% 成功率，戴《虚空挪移令》则 100% 必成！）当场免战溜到旁边安全格！' : 'Before a duel starts, spend 1 Token to roll 1 die (3 or higher escapes, 67%; 100% with Void Token) to cancel combat and step away safely!'}
                 </div>
               </div>
             </>
@@ -201,10 +201,10 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
             <>
               <div>
                 <strong style={{ color: '#34d399' }}>
-                  ✦ {isZh ? '四期九阶冲关与“1 草抵 3 灵”主动置换' : '9-Tier Breakthrough & Proactive Herb Burn'}
+                  ✦ {isZh ? '七大境二十一阶厚积薄发连升与“1 草顶 3 灵”' : '7 Realms × 3 Stages Continuous Level-Up & Herb Burn'}
                 </strong>
                 <div>
-                  • {isZh ? '九阶曲线：练气期（5 / 6 / 6灵+1草）→ 筑基期（8 / 9 / 9灵+2草）→ 结丹期（10 / 11 / 12灵+3草引劫）。跨入筑基与结丹大境时各获赠 1 次【洗髓删牌（至多放逐 2 张牌）】！' : 'Crossing into Foundation (Tier 4) and Core (Tier 7) grants a free Cleanse (banish up to 2 cards)!'}
+                  • {isZh ? '七大境界：练气 → 筑基 → 结丹 → 元婴 → 化神 → 婴变 → 问鼎，每个大境分前、中、后期（共 21 阶）。前期升 1 阶仅需 2~3 点灵力；只要灵力与灵草够，大小境界都能在同一回合连续升级！跨大境界时还会赠送免费删弱牌、扩法宝栏或加步数奖励！' : '7 Major Realms (Qi to Ascendant Peak), each with Early/Mid/Late (21 stages). Both minor and major Realms can level up continuously in one turn!'}
                 </div>
                 <div>
                   • {isZh ? '主动烧草抵灵：任何时候冲关，每额外多烧 1 株灵草均可直接代替 3 点突破灵力——即使手头灵力够用，也可主动烧草省下灵力当回合买强卡！' : 'Every extra Herb burned during Breakthrough substitutes 3 Qi — even proactively to save Qi for buying cards!'}
@@ -220,7 +220,7 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
                 </div>
                 <div>
                   2. <strong>{isZh ? '道首悬赏' : 'Leader Bounty'}</strong>：
-                  {isZh ? '在 PVP 决斗中以弱胜强击败境界高于你的对手，额外获天道悬赏 +1~3 枚灵石（按双方小阶差封顶 3 石）！' : 'Winning a PVP duel against a higher-realm rival awards +1~3 bonus Bounty Stones!'}
+                  {isZh ? '在对决中以弱胜强打赢境界比你高的对手，系统额外奖你 1~3 枚金灵石！' : 'Winning a Duel against a higher-realm rival awards +1~3 bonus Bounty Stones!'}
                 </div>
               </div>
             </>
@@ -257,28 +257,28 @@ export const RulebookModal: React.FC<RulebookModalProps> = ({ locale, onClose })
             <>
               <div>
                 <strong style={{ color: '#fda4af' }}>
-                  ✦ {isZh ? '暗藏纳戒、杀人夺宝与五维 2D6 决斗' : 'Concealed Ring, Snatch & 2D6 Duel'}
+                  ✦ {isZh ? '暗藏纳戒、杀人夺宝与仙途对决' : 'Concealed Ring, Snatch & Duels'}
                 </strong>
                 <div>
                   • <strong>{isZh ? '暗藏纳戒' : 'Concealed Ring'}</strong>：
-                  {isZh ? '装备纯战斗攻防法宝时默认暗置保密（对手仅见❓暗藏纳戒），直至正式开战或引动雷劫时当场亮剑翻开！点击顶栏任意对手席位可随时查看其公开弃牌堆与在场法宝。' : 'Combat relics equip face-down as Concealed Ring (❓) until combat or tribulation reveals them!'}
+                  {isZh ? '装备纯战斗攻防法宝时默认藏在纳戒戒指里（对手仅见❓暗藏纳戒），直至正式开打或引来终极天劫时才当场翻开！点顶栏任意对手头像可随时查看其公开弃牌堆与法宝。' : 'Combat relics equip face-down as Concealed Ring (❓) until a Duel or Tribulation reveals them!'}
                 </div>
                 <div>
                   • <strong>{isZh ? '杀人夺宝与暂收卷轴' : 'Snatch & Peek Table'}</strong>：
-                  {isZh ? '外圈买牌瞬间，2 格内（诡道阴魔 3 格）无跳回标记的修士可宣告“跳过自己下一回合”强行夺宝！所有决断弹窗均可点顶部【暂收卷轴】先观察桌面再拍板。' : 'Neighbors within 2 steps may skip their next turn to Snatch newly bought Outer cards! Use "Peek Table" to inspect the board mid-decision.'}
+                  {isZh ? '外圈买牌瞬间，2 格内（诡道阴魔 3 格）未休息的对手可选择“休息自己下一回合”强抢这张新牌！所有弹窗都可点顶部【暂收卷轴】先看清桌面再决定。' : 'Neighbors within 2 steps may rest their next turn to Snatch newly bought Outer cards! Use "Peek Table" anytime.'}
                 </div>
                 <div>
-                  • <strong>{isZh ? '五维战力公式' : '5-Part Power Formula'}</strong>：
-                  <code>{isZh ? '总战力 = 功法面板 + 境界加值 + 2D6双骰 + 法宝常驻 + 战中爆发' : 'Power = Art + Realm + 2D6 + Relic Passive + Burst'}</code>
-                  {isZh ? '（打平先比小阶境界，再平判守方胜）。' : ' (Ties go to higher minor realm, then Defender).'}
+                  • <strong>{isZh ? '对决战力算法' : 'Duel Power Formula'}</strong>：
+                  <code>{isZh ? '总战力 = 功法基础 + 境界加成 + 两颗骰子点数 + 法宝常驻 + 战中爆发' : 'Power = Art + Realm + 2 Dice + Relic Passive + Burst'}</code>
+                  {isZh ? '（打平先比谁境界高，还平则防守方赢）。' : ' (Ties go to higher stage, then Defender).'}
                 </div>
               </div>
               <div>
                 <strong style={{ color: '#fb7185' }}>
-                  ✦ {isZh ? '破财逃脱中断元婴护道铁律' : 'Pay-Escape Interrupts Tribulation'}
+                  ✦ {isZh ? '移位逃脱中断终极护道铁律' : 'Moving Escape Interrupts Tribulation'}
                 </strong>
                 <div>
-                  • {isZh ? '元婴护道期修士一旦通过【破财消灾】【护身玉牌移位】【宗门遁令突围】或【重伤退回宗门】离开原位，元婴渡劫立即中断（退还 1 株灵草）！全场唯有【东皇残钟】原地免罚可保住护道资格！' : 'Fleeing via Ransom Stones, Jade Token, Escape Token or Heavy Injury interrupts Nascent Tribulation (+1 Herb refunded). Only Donghuang Bell preserves it!'}
+                  • {isZh ? '问鼎护道期修士一旦通过【花灵石买命逃跑】【护身玉牌移位】【宗门遁令溜走】或【重伤退回宗门】离开原位，本次天劫立即中断（退还 1 株灵草）！唯有【东皇残钟】原地免伤能保住护道资格！' : 'Moving away via Ransom Stones, Jade Token, Escape Token or Heavy Injury cancels Tribulation (+1 Herb refunded). Only Eastern Emperor Bell protects in place!'}
                 </div>
               </div>
             </>

@@ -43,14 +43,21 @@ describe('配表与多语言契约校验 (src/data)', () => {
     expect(marketIds).toEqual(['O-3', 'O-8', 'O-12']);
   });
 
-  it('四期九阶控速瓶颈突破消耗与 6 大流派本命卡外键无误', () => {
+  // 验证七大境二十一阶（index 0..20）首尾与关键大境瓶颈配置契约：
+  // - 起步练气前期（index=0）：仅需 2 点蓝灵力即可迈出小步快跑第一步；
+  // - 练气后期破筑基（index=2）：降低至 3 灵 + 1 草（配合洗髓最多删 2 张基础弱牌）；
+  // - 最高第 21 阶问鼎后期（index=20）：唯一标记 `triggersTribulation=true` 的终极渡劫阶。
+  it('七大境二十一阶（练气至问鼎 × 前中后期）突破消耗与 6 大流派本命卡外键无误', () => {
     const db = loadGameDatabase();
-    // 重点核验三大跨阶瓶颈：练气后期->筑基(6灵力+1草)、筑基后期->结丹(9灵力+2草)、结丹后期->引元婴劫(12灵力+3草)
-    expect(db.realms[2]).toMatchObject({ nextCostQi: 6, nextCostHerbs: 1, isBottleneck: true });
-    expect(db.realms[5]).toMatchObject({ nextCostQi: 9, nextCostHerbs: 2, isBottleneck: true });
-    expect(db.realms[8]).toMatchObject({
-      nextCostQi: 12,
-      nextCostHerbs: 3,
+    expect(db.realms).toHaveLength(21);
+    expect(db.realms[0]).toMatchObject({ major: 'lianqi', stage: 'early', nextCostQi: 2, isBottleneck: false });
+    expect(db.realms[2]).toMatchObject({ major: 'lianqi', stage: 'late', nextCostQi: 3, nextCostHerbs: 1, isBottleneck: true });
+    expect(db.realms[8]).toMatchObject({ major: 'jiedan', stage: 'late', nextCostQi: 5, nextCostHerbs: 1, isBottleneck: true });
+    expect(db.realms[20]).toMatchObject({
+      major: 'wending',
+      stage: 'late',
+      nextCostQi: 9,
+      nextCostHerbs: 2,
       triggersTribulation: true,
     });
 
@@ -68,6 +75,7 @@ describe('配表与多语言契约校验 (src/data)', () => {
     expect(() => validateLocaleCompleteness('en-US')).not.toThrow();
 
     const zh = getBundle('zh-CN');
+    expect(zh.meta.gameTitle).toBe('修仙第一步');
     expect(zh.cards['auc_donghuang'].name).toBe('东皇残钟');
     expect(zh.encounters['enc_16'].name).toBe('云游仙商遗箱');
 

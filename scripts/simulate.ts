@@ -113,7 +113,7 @@ function runMonteCarloSimulation(): void {
 
   // 打印人类可读的对局平衡基线仪表盘报表（供策划每次调表后直观核对胜率偏移）
   console.log('============================================================');
-  console.log(`《问鼎元婴》${TOTAL_GAMES} 局 4 人蒙特卡洛平衡模拟报告 (耗时 ${elapsedSec}s)`);
+  console.log(`《修仙第一步》${TOTAL_GAMES} 局 4 人蒙特卡洛平衡模拟报告 (耗时 ${elapsedSec}s)`);
   console.log('============================================================');
   console.log(`死锁 / 超步数局数 : ${deadlocks}`);
   console.log(`平均完局轮数      : ${avgRound.toFixed(2)} 轮 (最短 ${minRound} 轮 / 最长 ${maxRound} 轮)`);

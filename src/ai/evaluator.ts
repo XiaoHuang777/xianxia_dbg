@@ -99,7 +99,15 @@ function estimateStaticCombatPower(player: PlayerProjectedState, isDefender: boo
  * 九转丹圣（丹修 Lv3-A）享受跨大境灵草 -1（保底 1），故筑基期仅需备 1 草、结丹期仅需备 2 草。
  */
 function getNeededHerbsForNextBottleneck(player: PlayerProjectedState): number {
-  const targetHerbs = player.realmIndex <= 2 ? 1 : player.realmIndex <= 5 ? 2 : 3;
+  const db = loadGameDatabase();
+  // 在 21 阶七大境曲线中向前扫描下一个跨大境瓶颈（isBottleneck=true）所需的灵草数
+  let targetHerbs = 1;
+  for (let i = player.realmIndex; i < db.realms.length; i++) {
+    if (db.realms[i].isBottleneck && db.realms[i].nextCostHerbs > 0) {
+      targetHerbs = db.realms[i].nextCostHerbs;
+      break;
+    }
+  }
   const danDiscount =
     player.lineageId === 'dan' && player.lineageLevel === 3 && player.lineageBranch === 'A' ? 1 : 0;
   const effectiveTarget = Math.max(1, targetHerbs - danDiscount);
@@ -162,10 +170,10 @@ function evaluateCardAcquisitionValue(
     }
   }
 
-  // 破境仙丹与宗门遁令卡按当前所处态势精准匹配价值
-  if (cardCfg.id === 'auc_zhujidan' && player.realmIndex <= 2) score += 9 * weights.breakthrough;
-  if (cardCfg.id === 'auc_jiedandan' && player.realmIndex <= 5) score += 11 * weights.breakthrough;
-  if (cardCfg.id === 'auc_poyingdan' && player.realmIndex >= 5) score += 13 * weights.breakthrough;
+  // 破境仙丹与宗门遁令卡按 21 阶七大境所处区间精准匹配价值
+  if (cardCfg.id === 'auc_zhujidan' && player.realmIndex <= 5) score += 9 * weights.breakthrough;
+  if (cardCfg.id === 'auc_jiedandan' && player.realmIndex <= 11) score += 11 * weights.breakthrough;
+  if (cardCfg.id === 'auc_poyingdan' && player.realmIndex >= 8) score += 13 * weights.breakthrough;
   if (cardCfg.id === 'in_jinchan') score += player.escapeTokens === 0 ? 4.5 : 2.2;
   if (cardCfg.id === 'out_xukong') score += player.escapeTokens === 0 ? 6.0 : 3.5;
 
@@ -296,10 +304,10 @@ export function scoreLegalAction(
       }
       if (eq.cardId === 'in_zhihe' || eq.cardId === 'auc_shanhetu') return 72;
       if (eq.cardId === 'out_jubaopen') return player.stones < 4 ? 68 : -20;
-      // 聚灵蒲团/凌虚飞舟仅在差一点灵力即可冲关时才舍得弃置爆发
+      // 聚灵蒲团/凌虚飞舟在差一点灵力即可突破下一阶（特别是大境瓶颈）时主动弃置爆发助推连升
       const nextRealmQi = db.realms[player.realmIndex].nextCostQi;
       const burstQi = eq.cardId === 'out_feizhou' ? 3 : 2;
-      if (!player.turnFlags.breakthroughUsed && player.qi < nextRealmQi && player.qi + burstQi >= nextRealmQi) {
+      if (player.qi < nextRealmQi && player.qi + burstQi >= nextRealmQi) {
         return 76;
       }
       return -50;
@@ -317,15 +325,16 @@ export function scoreLegalAction(
     }
 
     case 'BREAKTHROUGH': {
-      // 冲关破境评估：支持主动多烧灵草省灵力买牌，但严格优先保住下一大境瓶颈刚需灵草，不无故多烧稀缺灵草
-      const isBottleneck = db.realms[player.realmIndex].isBottleneck;
-      const neededAfter = isBottleneck ? 0 : (player.realmIndex < 2 ? 1 : player.realmIndex < 5 ? 2 : 3);
-      const herbsLeft = player.herbs - db.realms[player.realmIndex].nextCostHerbs - action.burnHerbs;
-      let score = 115 * weights.breakthrough - action.burnHerbs * 6;
+      // 21 阶连续破境评估：支持同回合厚积薄发连续冲关，同时优先保留跨大境瓶颈刚需灵草，避免在普通小阶无故烧光瓶颈草
+      const curRealm = db.realms[player.realmIndex];
+      const isBottleneck = curRealm.isBottleneck;
+      const neededAfter = isBottleneck ? 0 : (player.realmIndex < 15 ? 1 : 2);
+      const herbsLeft = player.herbs - curRealm.nextCostHerbs - action.burnHerbs;
+      let score = 115 * weights.breakthrough - action.burnHerbs * 7;
       if (action.useTreasureInstanceId) score += 15;
-      if (player.realmIndex === 8) score += 80;
+      if (curRealm.triggersTribulation) score += 85;
       if (!isBottleneck && action.burnHerbs > 0 && herbsLeft < neededAfter) {
-        score -= action.burnHerbs * 22;
+        score -= action.burnHerbs * 24;
       }
       return score;
     }
@@ -472,9 +481,7 @@ export function scoreLegalAction(
       if (action.outcome === 'pay_escape') {
         const isCritical =
           player.daoBase <= 1 ||
-          player.realmIndex === 0 ||
-          player.realmIndex === 3 ||
-          player.realmIndex === 6 ||
+          player.realmIndex % 3 === 0 ||
           player.tribulationPending;
         if (isCritical) return 90;
         // 满血且非大境初阶时，若灵石不多则宁可退回宗门重整也不掏空拍卖资金

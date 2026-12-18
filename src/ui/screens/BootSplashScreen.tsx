@@ -139,17 +139,17 @@ export const BootSplashScreen: React.FC<BootSplashScreenProps> = ({
           fontWeight: 900,
         }}
       >
-        鼎
+        修
       </div>
 
       <div style={{ textAlign: 'center' }}>
         <h1 className="xx-title-main" style={{ fontSize: 'calc(54 * var(--u))' }}>
-          {isZh ? '问鼎元婴' : 'ASCEND TO NASCENT SOUL'}
+          {isZh ? '修仙第一步' : 'FIRST STEP TO IMMORTALITY'}
         </h1>
         <div className="xx-title-sub" style={{ marginBottom: 0 }}>
           {isZh
-            ? '仙侠星盘跑团 × 暗藏法宝牌库构筑 × 杀人夺宝策略桌游'
-            : 'Xianxia Star-Board × Concealed-Relic Deckbuilding Tabletop Game'}
+            ? '仙侠星盘跑团 × 厚积薄发二十一阶破境 × 牌组构筑策略桌游'
+            : 'Xianxia Star-Board × 21-Stage Progression × Deckbuilding Tabletop Game'}
         </div>
       </div>
 

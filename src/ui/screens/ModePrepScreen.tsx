@@ -73,8 +73,9 @@
 //    - `1 星（新手推荐）`：剑修（直接减打怪/挑战费用）、体修（被动加防守与减买命费）、丹修（被动减突破灵力），全程零额外操作心智负担，拿起来就能爽玩；
 //    - `2 星（进阶策略）`：阵符修（奇遇二选一控底 + 首购打折）、器修（多宝槽蓄爆或引爆法宝秒怪），适合打过 1~2 局熟悉牌池后体验组合技；
 //    - `3 星（高手博弈）`：魔修（以战养战、献祭战利品与 3 格远程夺宝威慑），适合喜爱主动算血猎杀对手的进阶桌游玩家。
-// 16. 响应式双栏自适应说明：
-//    - 顶部三步赢法横幅采用 `repeat(auto-fit, minmax(220px, 1fr))` 弹性网格，在窄窗口下自动折行不挤压正文；
+// 16. 响应式双栏自适应与《修仙第一步》七大境二十一阶目标文案对齐说明：
+//    - 顶部三步赢法横幅已同步更新为“从练气一路突破筑基、结丹、元婴、化神、婴变直至问鼎（共 21 阶，大小境界均可厚积薄发连续升级）”；
+//    - 顶部横幅采用 `repeat(auto-fit, minmax(220px, 1fr))` 弹性网格，在窄窗口下自动折行不挤压正文；
 //    - 屏幕底部常驻挂载 `<CardInspectOverlay />`，鼠标移至左侧本命卡上即可在左下弹出 2.2× 高清无截断大卡与关键词白话词典。
 
 import React, { useState } from 'react';
@@ -295,22 +296,22 @@ export const ModePrepScreen: React.FC<ModePrepScreenProps> = ({
             </div>
             <div>
               <strong style={{ color: '#7dd3fc' }}>
-                {isZh ? '② 打光免费手牌领点数' : '② Play Free Hand Cards'}
+                {isZh ? '② 按顺序打牌与留牌蓄力' : '② Card Order & Pin 1 Card'}
               </strong>
               <div style={{ color: '#e2e8f0' }}>
                 {isZh
-                  ? '打手牌不花钱！【蓝灵力】用来买好牌和升境界，【紫法力】用来打怪和挑战对手。'
-                  : 'Hand cards cost 0! Spend Blue Qi to buy cards/level up, Purple Mana to fight.'}
+                  ? '【蓝灵力】买好牌/连升境界，【紫法力】打怪拿金币；还能点手牌右上 📌 留 1 张牌到下回合凑 6 张爆发！'
+                  : 'Blue Qi buys cards/levels up, Purple Mana fights Monsters; pin 📌 1 card for a 6-card burst next turn!'}
               </div>
             </div>
             <div>
               <strong style={{ color: '#facc15' }}>
-                {isZh ? '③ 谁先升满 9 级谁就赢！' : '③ First to Level 9 Wins!'}
+                {isZh ? '③ 厚积薄发连升 21 阶夺冠！' : '③ Chain 21 Stages to Win!'}
               </strong>
               <div style={{ color: '#e2e8f0' }}>
                 {isZh
-                  ? '从练气一路突破到第 9 级，在外圈渡过元婴雷劫，第一个成功的人直接夺冠！'
-                  : 'Break through from Lv.1 to Lv.9 and pass the Nascent Tribulation to win!'}
+                  ? '练气→筑基→结丹→元婴→化神→婴变→问鼎（每境前中后期共 21 阶），大小境界点数够都能连升，渡过终极天劫夺冠！'
+                  : 'Climb 7 Realms × 3 Stages (21 total) with continuous breakthroughs and pass Final Tribulation to win!'}
               </div>
             </div>
           </div>
@@ -661,7 +662,14 @@ export const ModePrepScreen: React.FC<ModePrepScreenProps> = ({
                     {tribTier >= 2 && <div>• {isZh ? '二阶：万宝坊市起拍底价 +1 灵石' : 'T2: Auction starting bid +1 Stone'}</div>}
                     {tribTier >= 3 && <div>• {isZh ? '三阶：所有 AI 对手开局额外 +1 灵石' : 'T3: AI starts with +1 Stone'}</div>}
                     {tribTier >= 4 && <div>• {isZh ? '四阶：所有 AI 对手开局额外 +1 灵草' : 'T4: AI starts with +1 Herb'}</div>}
-                    {tribTier >= 5 && <div>• {isZh ? '五阶：元婴雷劫成功门槛提升至总分 ≥ 10' : 'T5: Nascent Tribulation requires ≥ 10'}</div>}
+                    {tribTier >= 5 && (
+                      <div>
+                        •{' '}
+                        {isZh
+                          ? '五阶：终极问鼎天劫成功门槛提升至总分 10 点或以上'
+                          : 'T5: Final Tribulation requires 10 points or higher'}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

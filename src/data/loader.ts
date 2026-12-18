@@ -107,9 +107,9 @@ export function loadGameDatabase(): GameDatabase {
     ...enabledExpansions.flatMap((e) => e.encounters ?? []),
   ];
 
-  // 阶段 1：校验四期九阶表（index 0..8 连续，分别对应练气/筑基/结丹的初、中、后期）
-  if (realms.length !== 9) {
-    throw new Error(`配表错误：realms.json 必须包含 9 个小阶，当前为 ${realms.length}`);
+  // 阶段 1：校验七大境二十一阶表（index 0..20 连续，对应练气/筑基/结丹/元婴/化神/婴变/问鼎的前、中、后期）
+  if (realms.length !== 21) {
+    throw new Error(`配表错误：realms.json 必须包含 21 个小阶，当前为 ${realms.length}`);
   }
   realms.forEach((realm, idx) => {
     if (realm.index !== idx) {

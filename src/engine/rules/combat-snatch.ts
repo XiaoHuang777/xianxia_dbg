@@ -712,7 +712,7 @@ function concludePvpCombat(state: FullGameState, events: GameEvent[]): void {
     winner.stones += 1;
   }
 
-  // 【天道追赶·道首悬赏】：以弱胜强击败小阶境界高于自己的领跑修士时，额外从公共堆获得 min(3, 境界差) 枚悬赏灵石！
+  // 【天道追赶·道首悬赏】：以弱胜强击败境界高于自己的领跑修士时，按境界差从公共堆奖励至多 3 枚悬赏灵石！
   if (loser.realmIndex > winner.realmIndex) {
     const bounty = Math.min(3, loser.realmIndex - winner.realmIndex);
     winner.stones += bounty;

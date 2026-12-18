@@ -69,7 +69,7 @@ function createGameWindow(): void {
     fullscreen: false,
     autoHideMenuBar: true,
     backgroundColor: '#070a11',
-    title: '问鼎元婴 (Ascend to Nascent Soul)',
+    title: '修仙第一步 (First Step to Immortality)',
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,

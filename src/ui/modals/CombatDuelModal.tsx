@@ -206,10 +206,10 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
             <div style={{ flex: 1, minWidth: 250, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ lineHeight: 1.55, color: '#e2e8f0' }}>
                 {isEn
-                  ? `Spend 1 Sect Escape Token to roll 1D6 ≥ 3 (${hasXukong ? '100% Guaranteed via Void Token!' : '66.7% success'}) to cancel this duel and shift 1 step away.`
-                  : `是否捏碎 1 枚【宗门遁令】突围？投掷 1D6 ≥ 3（${
+                  ? `Spend 1 Sect Escape Token to roll 1 die (3 or higher escapes — ${hasXukong ? '100% Guaranteed via Void Token!' : '67% success'}) to cancel this duel and step away safely.`
+                  : `要不要捏碎 1 枚【宗门遁令】免战溜走？掷 1 颗骰子，掷出 3 点或以上（${
                       hasXukong ? '当前装备《虚空挪移令》100% 必定成功！' : '成功率 67%'
-                    }）即可当场化解本次战斗并挪移至相邻外圈安全格（若为被夺宝，新购卡牌安然保住！）。`}
+                    }）就能当场取消这场战斗并退到旁边安全格（若被抢牌，刚买的新牌也能平安保住！）。`}
               </div>
               {/* 元婴护道期捏碎遁令防误触红框警报：提醒防守方移位突围会中断下回合初的雷劫 */}
               {self.tribulationPending && (
@@ -244,8 +244,8 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
                         ? 'Use Escape Token (100% Escape!)'
                         : '捏碎宗门遁令（虚空令 100% 必成免战！）'
                       : isEn
-                        ? 'Use Escape Token (1D6 ≥ 3 · 67%)'
-                        : '捏碎宗门遁令突围（1D6 ≥ 3 · 67% 免战）'}
+                        ? 'Use Escape Token (Roll 3+ on 1 die · 67%)'
+                        : '捏碎宗门遁令溜走（1颗骰子掷3点以上免战 · 67%成功）'}
                   </button>
                 )}
                 {fightAct && (
@@ -296,7 +296,7 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
       const parts = [
         `${isEn ? 'Art' : '功法'} ${b.lineageBase}`,
         `${isEn ? 'Realm' : '境界'} +${b.realmBonus}`,
-        `${isEn ? '2D6' : '双骰'} +${b.diceSum}`,
+        `${isEn ? 'Dice' : '两颗骰子'} +${b.diceSum}`,
         `${isEn ? 'Relics' : '法宝常驻'} +${b.treasurePassive}`,
       ];
       if (b.specialMod !== 0) {
@@ -313,7 +313,7 @@ export const CombatDuelModal: React.FC<CombatDuelModalProps> = ({ view, onAction
         <div className="xx-modal-scroll" style={{ width: 'min(calc(840 * var(--u)), 95vw)' }}>
           <div className="xx-panel-header">
             <span>
-              ⚔️ 2D6 {isEn ? 'Immortal Duel' : '仙途对决'}（
+              ⚔️ {isEn ? 'Immortal Duel' : '仙途对决'}（
               {cb.kind === 'snatch'
                 ? isEn
                   ? 'Snatch Battle · Hidden Relics Revealed!'

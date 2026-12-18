@@ -1,10 +1,13 @@
-// 四期九阶灵力冲关、烧灵草抵灵力、仙丹破境减免、洗髓删牌与元婴雷劫渡劫飞升模块（src/engine/rules/breakthrough.ts，对应规则 3）。
-// 边界契约：
-// 1. 灵力冲关每回合限 1 次（奇遇顿悟、大梦千秋功、已破境后单吃仙丹不占此限额）；
-// 2. 额外销毁 1 株灵草可抵扣 3 点突破灵力（例如突破需 8 灵 + 1 草，手头仅有 5 灵 + 2 草时，可烧掉第 2 株草抵 3 灵完突破）；
-// 3. 结丹后期（realmIndex=8）必须身处外圈才能提交引劫（10灵+3草），提交后挂上护道标记并立即结束本回合；
-// 4. 护道期间防守战力 -1，若轮回自己前被打跌境或退回内圈，渡劫中断并退还 1 株灵草；
-// 5. 下回合初掷 2D6 + 功法等级(1..3) + 法宝渡劫加值 + 献祭法宝数×2 >= 9（或放逐东皇残钟直接免掷飞升）即大道飞升获胜。
+// 七大境二十一阶（练气 -> 筑基 -> 结丹 -> 元婴 -> 化神 -> 婴变 -> 问鼎，每境前/中/后期）厚积薄发连续灵力冲关、烧灵草抵灵力、仙丹减免与终极天劫飞升模块（src/engine/rules/breakthrough.ts）。
+// 核心业务契约（Why）：
+// 1. 大小境界均可连续升级（厚积薄发）：
+//    - 只要玩家当前回合拥有的蓝灵力与绿灵草足够支付下一阶费用，无论跨小阶还是跨大境瓶颈，均允许在同一回合内无限次连续点击突破（例如囤够资源一回合连破三阶直入筑基），彻底释放攒牌爆发爽感；
+//    - 丹修与器修 Lv3-A 的“每回合首次冲关减灵”借助 `turnFlags.breakthroughUsed` 限定为每回合首破生效，既保留高频小步快跑流派特色，又防止单回合 0 费无限白嫖连跳；
+// 2. 烧草抵灵机制：额外消耗 1 株绿灵草可抵扣 3 点突破蓝灵力（例如升筑基需 3 灵 + 1 草，手头 0 灵 + 2 草时，可烧掉第 2 株草抵 3 灵直接破境）；
+// 3. 第 21 阶终极天劫（问鼎后期，`realmIndex=20`，`triggersTribulation=true`）：
+//    - 必须身处外圈危险格才能提交引劫（基础 9 灵 + 2 草），提交后挂上 `tribulationPending=true` 护道标记并立即结束本回合；
+//    - 护道期间防守战力 -1，若在轮回自己回合初前战败移位（无论重伤回宗门还是花灵石逃往邻格），渡劫当场中断并退还 1 株灵草；
+//    - 守住原格轮回自己回合初：掷双骰 + 功法等级(1..3) + 法宝渡劫加值 + 献祭法宝数×2 达到 9 点（或放逐《东皇残钟》免掷必成）即踏破问鼎大道飞升获胜！
 //
 // 渡劫失败惩罚阶梯（防止高风险赌劫完全无代价，同时避免单次脸黑直接暴毙）：
 // - 若总判定点数 < 9：渡劫失败，境界由结丹后期（8）跌落至结丹中期（7），卸去护道标记并正常继续该回合，允许重整旗鼓二次引劫；
@@ -19,21 +22,21 @@ import { pushBanishChoiceIfAvailable } from '../effects';
 import { SeededRng } from '../core/rng';
 import { checkLastSurvivorVictory } from '../core/state-utils';
 
-/** 三大坊市破境仙丹在大境瓶颈处配套冲关时的灵草与灵力抵扣规格 */
+/** 三大坊市破境仙丹在对应大境瓶颈处配套冲关时的灵草与灵力抵扣规格（支持 21 阶七大境界全覆盖） */
 interface PillDiscountSpec {
   cardId: string;
-  targetRealmIndex: number;
+  targetRealmIndices: number[];
   herbDiscount: number;
   qiDiscount: number;
 }
 
 const BOTTLENECK_PILLS: PillDiscountSpec[] = [
-  // 筑基灵丹：练气后期(2)破筑基时放逐免 1 草且 -3 灵
-  { cardId: 'auc_zhujidan', targetRealmIndex: 2, herbDiscount: 1, qiDiscount: 3 },
-  // 九转结金丹：筑基后期(5)破结丹时放逐免 2 草且 -3 灵
-  { cardId: 'auc_jiedandan', targetRealmIndex: 5, herbDiscount: 2, qiDiscount: 3 },
-  // 紫府破婴丹：结丹后期(8)引元婴雷劫时放逐免 2 草且 -3 灵
-  { cardId: 'auc_poyingdan', targetRealmIndex: 8, herbDiscount: 2, qiDiscount: 3 },
+  // 筑基灵丹：练气后期(2)破筑基免 1 草且 -3 灵（已达筑基及以上也可单独服用直升 1 小阶）
+  { cardId: 'auc_zhujidan', targetRealmIndices: [2], herbDiscount: 1, qiDiscount: 3 },
+  // 九转结金丹：筑基后期(5)破结丹或结丹后期(8)破元婴免 2 草且 -3 灵（已达结丹及以上也可单独服用直升 1 小阶）
+  { cardId: 'auc_jiedandan', targetRealmIndices: [5, 8], herbDiscount: 2, qiDiscount: 3 },
+  // 紫府破婴丹：结丹后期(8)及以上任意大境瓶颈（破元婴/化神/婴变/问鼎及终极天劫）免 2 草且 -3 灵
+  { cardId: 'auc_poyingdan', targetRealmIndices: [8, 11, 14, 17, 20], herbDiscount: 2, qiDiscount: 3 },
 ];
 
 /**
@@ -57,8 +60,8 @@ export function computeBreakthroughRequirement(
   let reqQi = realm.nextCostQi;
   let reqHerbs = realm.nextCostHerbs;
 
-  // 丹修被动：冲破非瓶颈小阶消耗 -1 灵力
-  if (player.lineageId === 'dan' && !realm.isBottleneck) {
+  // 丹修被动：每回合首次冲破非瓶颈小阶消耗 -1 灵力（连续破境时首破享折扣，既保高频小步优势又防单回无限白嫖）
+  if (player.lineageId === 'dan' && !realm.isBottleneck && !player.turnFlags.breakthroughUsed) {
     reqQi -= 1;
   }
   // 九转丹圣（丹修 Lv3-A）：跨大境所需灵草 -1（最低保留 1 株）
@@ -71,8 +74,13 @@ export function computeBreakthroughRequirement(
   ) {
     reqHerbs = Math.max(1, reqHerbs - 1);
   }
-  // 多宝天君（器修 Lv3-A）：每件留场常驻法宝冲关 -1 灵力（至多减 3；正在被放逐服用的仙丹不重复计入留场减免）
-  if (player.lineageId === 'qi' && player.lineageLevel === 3 && player.lineageBranch === 'A') {
+  // 多宝天君（器修 Lv3-A）：每回合首次冲关时每件留场常驻法宝 -1 灵力（至多减 3；正在被放逐服用的仙丹不重复计入留场减免）
+  if (
+    player.lineageId === 'qi' &&
+    player.lineageLevel === 3 &&
+    player.lineageBranch === 'A' &&
+    !player.turnFlags.breakthroughUsed
+  ) {
     const activeTreasureCount = Math.max(
       0,
       player.treasures.length - (excludingPillInSlot ? 1 : 0),
@@ -80,7 +88,7 @@ export function computeBreakthroughRequirement(
     reqQi -= Math.min(3, activeTreasureCount);
   }
 
-  // 【天道追赶·前人余韵】：场上每有 1 名存活修士的大境界高于当前玩家（练气0 < 筑基1 < 结丹2），冲关灵力自动 -1（至多 -2）
+  // 【天道追赶·前人余韵】：场上每有 1 名存活修士的大境界高于当前玩家（7大境 0..6），每步连续冲关灵力均自动 -1（至多 -2），助落后玩家厚积薄发连追多阶！
   let trailblazerDiscount = 0;
   if (state) {
     const myMajor = Math.floor(player.realmIndex / 3);
@@ -95,11 +103,10 @@ export function computeBreakthroughRequirement(
   reqQi = Math.max(1, reqQi);
   reqQi -= player.turnFlags.jiuqiaoQiDiscount;
 
-  // 仙丹减免叠加规则：仅当所选仙丹的 targetRealmIndex 与玩家当前瓶颈小阶（2/5/8）精确吻合时，
-  // 才在流派被动（如九转丹圣 -1 草、多宝天君 -1~-3 灵）基础上继续叠加抵扣灵草与灵力，最终下限钳制为 0。
+  // 仙丹减免叠加规则：当所选仙丹覆盖玩家当前大境瓶颈时，叠加抵扣灵草与灵力，最终下限钳制为 0
   if (pillCardId) {
     const spec = BOTTLENECK_PILLS.find(
-      (p) => p.cardId === pillCardId && p.targetRealmIndex === player.realmIndex,
+      (p) => p.cardId === pillCardId && p.targetRealmIndices.includes(player.realmIndex),
     );
     if (spec) {
       reqHerbs = Math.max(0, reqHerbs - spec.herbDiscount);
@@ -123,18 +130,20 @@ export function getLegalBreakthroughActions(
   state?: FullGameState,
 ): GameAction[] {
   const db = loadGameDatabase();
-  if (player.turnFlags.breakthroughUsed || player.tribulationPending) {
+  // 厚积薄发连续破境规则：不再限制每回合只能突破 1 次！无论是小阶还是跨大境界，只要灵力与灵草足够均可当回合连续突破；
+  // 唯独已挂上终极天劫护道标记（tribulationPending === true）期间不可重复冲关。
+  if (player.tribulationPending) {
     return [];
   }
-  // 引劫硬性前提校验：结丹后期（realmIndex=8）若仍躲在内圈宗门避战，严禁发起元婴引劫（必须先移动出山踏入外圈大荒险境）
-  if (player.realmIndex === 8 && db.mapById[player.nodeId].ring !== 'outer') {
+  const currentRealm = db.realms[player.realmIndex];
+  // 终极引劫硬性前提校验：最高境后期（triggersTribulation=true，问鼎后期）若仍躲在内圈宗门避战，必须先走 1 步出山踏入外圈方可引动天劫
+  if (currentRealm.triggersTribulation && db.mapById[player.nodeId].ring !== 'outer') {
     return [];
   }
 
   const actions: GameAction[] = [];
 
-  // 方案 1：不使用仙丹直接冲关——支持玩家在 minBurn..maxBurn 范围内主动多烧灵草（1 草顶 3 灵力）以留出当回灵力购牌！
-  // 上界 maxUsefulBurn = ceil(reqQi / 3) 保证绝不生成超出抵满 reqQi 所需的冤枉烧草项。
+  // 方案 1：不使用仙丹直接冲关——支持玩家在 minBurn..maxBurn 范围内主动多烧灵草（1 草顶 3 灵力）以留出当回灵力购牌或继续连升！
   const baseReq = computeBreakthroughRequirement(player, undefined, false, state);
   if (player.herbs >= baseReq.reqHerbs) {
     const qiShortfall = Math.max(0, baseReq.reqQi - player.qi);
@@ -153,7 +162,7 @@ export function getLegalBreakthroughActions(
   // 方案 2：若正处于大境瓶颈且场上装有对应破境仙丹，生成携仙丹放逐冲关选项（同样支持主动烧草省灵力）
   for (const eq of player.treasures) {
     const matched = BOTTLENECK_PILLS.find(
-      (p) => p.cardId === eq.cardId && p.targetRealmIndex === player.realmIndex,
+      (p) => p.cardId === eq.cardId && p.targetRealmIndices.includes(player.realmIndex),
     );
     if (!matched) continue;
     const pillReq = computeBreakthroughRequirement(player, eq.cardId, true, state);
@@ -226,8 +235,8 @@ export function applyBreakthroughAction(
     events.push({
       type: 'REALM_CHANGED',
       playerId: player.id,
-      fromRealm: 8,
-      toRealm: 8,
+      fromRealm: player.realmIndex,
+      toRealm: player.realmIndex,
       tribulationStarted: true,
     });
     return { endTurnImmediately: true };

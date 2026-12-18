@@ -35,9 +35,9 @@ describe('规则 3：四期九阶突破、烧草抵灵、前人余韵追赶与�
     const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-1')!;
     state = applyAction(state, m1).nextState;
 
-    // 构造 p1 处于练气后期（realmIndex=2，基础破筑基需 6 灵 + 1 草），且对手 p2 已在筑基初期（realmIndex=3）：
-    // 触发【前人余韵】大境落后减 1 灵力 -> 仅需 5 灵 + 1 草！
-    // 同时给 p1 6 灵 + 2 草，验证即使灵力已够 5 灵，引擎仍同时开放 burnHerbs=0（花5灵留1灵）与 burnHerbs=1（烧1草仅花2灵，留4灵买牌）！
+    // 构造 p1 处于练气后期（realmIndex=2，基础破筑基需 3 灵 + 1 草），且对手 p2 已在筑基前期（realmIndex=3）：
+    // 触发【前人余韵】大境落后减 1 灵力 -> 仅需 2 灵 + 1 草！
+    // 同时给 p1 5 灵 + 2 草，验证即使灵力已够 2 灵，引擎仍同时开放 burnHerbs=0（花2灵留3灵）与 burnHerbs=1（烧1草仅花0灵，留全部5灵买牌）！
     state = {
       ...state,
       players: state.players.map((p, idx) =>
@@ -45,7 +45,7 @@ describe('规则 3：四期九阶突破、烧草抵灵、前人余韵追赶与�
           ? {
               ...p,
               realmIndex: 2,
-              qi: 6,
+              qi: 5,
               herbs: 2,
               hand: [
                 { instanceId: 'b1', cardId: 'starter_tuna' },
@@ -67,10 +67,10 @@ describe('规则 3：四期九阶突破、烧草抵灵、前人余韵追赶与�
     expect(noBurn).toBeDefined();
     expect(burnOne).toBeDefined();
 
-    // 主动选烧 1 草冲关：原本需 5 灵 + 1 草 -> 扣 2 灵 + 2 草，成功省下 4 点灵力！
+    // 主动选烧 1 草冲关：原本需 2 灵 + 1 草 -> 扣 0 灵 + 2 草，成功省下全部 5 点灵力！
     state = applyAction(state, burnOne!).nextState;
     expect(state.players[0].realmIndex).toBe(3);
-    expect(state.players[0].qi).toBe(4);
+    expect(state.players[0].qi).toBe(5);
     expect(state.players[0].herbs).toBe(0);
     expect(state.phase).toBe('PENDING_CHOICE');
 
@@ -94,7 +94,7 @@ describe('规则 3：四期九阶突破、烧草抵灵、前人余韵追赶与�
     expect(state.phase).toBe('TURN_ACTION');
   });
 
-  it('结丹后期在外圈提交 12 灵 + 3 草立即结束本回合进入护道期，回到下回合初渡劫 >=9 大道飞升获胜', () => {
+  it('第 21 阶【问鼎后期】在外圈提交灵力与灵草立即结束本回合进入护道期，回到下回合初渡劫满 9 点飞升获胜', () => {
     let state = createGame({
       matchId: 'test-tribulation',
       seed: 888,
@@ -104,7 +104,7 @@ describe('规则 3：四期九阶突破、烧草抵灵、前人余韵追赶与�
       ],
     });
 
-    // p1 先出山到 O-1，设为结丹后期（realmIndex=8）、Lv3-A 不灭武神（渡劫+2），持 12 灵 + 3 草 + 2 件法宝可献祭
+    // p1 先出山到 O-1，设为第 21 阶问鼎后期（realmIndex=20）、Lv3-A 不灭武神（渡劫+2），持 9 灵 + 2 草 + 2 件法宝可献祭
     const outMove = getLegalActions(state, 'p1').find(
       (a) => a.type === 'MOVE' && a.targetNodeId === 'O-1',
     )!;
@@ -120,11 +120,11 @@ describe('规则 3：四期九阶突破、烧草抵灵、前人余韵追赶与�
         idx === 0
           ? {
               ...p,
-              realmIndex: 8,
+              realmIndex: 20,
               lineageLevel: 3,
               lineageBranch: 'A',
-              qi: 12,
-              herbs: 3,
+              qi: 9,
+              herbs: 2,
               treasures: [
                 { instanceId: 'tr1', cardId: 'in_putuan', usedThisTurn: false },
                 { instanceId: 'tr2', cardId: 'in_qinggang', usedThisTurn: false },
@@ -174,7 +174,7 @@ describe('规则 3：四期九阶突破、烧草抵灵、前人余韵追赶与�
     const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-1')!;
     state = applyAction(state, m1).nextState;
 
-    // 筑基后期(5)破结丹基础需 9灵+2草；装 1 件蒲团(-1灵) + 1 颗九转结金丹(放逐免2草-3灵) -> 净需 5灵+0草
+    // 筑基后期(5)破结丹基础需 4灵+1草；装 1 件蒲团(-1灵) + 1 颗九转结金丹(放逐免草-3灵) -> 净需 max(0, 3 - 3) = 0灵+0草
     state = {
       ...state,
       players: state.players.map((p, idx) =>
@@ -184,7 +184,7 @@ describe('规则 3：四期九阶突破、烧草抵灵、前人余韵追赶与�
               realmIndex: 5,
               lineageLevel: 3,
               lineageBranch: 'A',
-              qi: 5,
+              qi: 0,
               herbs: 0,
               treasures: [
                 { instanceId: 'keep_t1', cardId: 'in_putuan', usedThisTurn: false },
@@ -195,20 +195,70 @@ describe('规则 3：四期九阶突破、烧草抵灵、前人余韵追赶与�
       ),
     };
 
-    // 回归防坑验证（对应蒙特卡洛千局模拟捕获的临界灵力不一致缺陷）：
-    // 多宝天君筑基后期(5)破结丹基础需 7灵+2草；留场聚灵蒲团提供 -1灵，放逐九转结金丹提供免 2草且 -3灵 -> 净需 7 - 1 - 3 = 3灵+0草。
-    // 即将被放逐吃掉的结金丹自身绝不能再被多算一次“留场法宝 -1灵”，否则枚举算 2灵可冲而扣费算 3灵报错。
     const pillBt = getLegalActions(state, 'p1').find(
       (a) => a.type === 'BREAKTHROUGH' && a.useTreasureInstanceId === 'pill_t2',
     );
     expect(pillBt).toBeDefined();
     state = applyAction(state, pillBt!).nextState;
-    // 断言服用仙丹冲关结果：境界顺利由筑基后期(5)跨入结丹初期(6)，3 点临界灵力恰好扣光归零
     expect(state.players[0].realmIndex).toBe(6);
     expect(state.players[0].qi).toBe(0);
   });
+
+  it('支持厚积薄发单回合连续突破大小境界，且支持在结束回合时保留 1 张手牌带入下回合凑 6 张爆发', () => {
+    let state = createGame({
+      matchId: 'test-chain-bt-hold',
+      seed: 555,
+      seats: [
+        { id: 'p1', name: '剑修', lineageId: 'jian' },
+        { id: 'p2', name: '体修', lineageId: 'ti' },
+      ],
+    });
+    const m1 = getLegalActions(state, 'p1').find((a) => a.type === 'MOVE' && a.targetNodeId === 'I-1')!;
+    state = applyAction(state, m1).nextState;
+
+    // 给 p1 充足的 11 灵 + 1 草（练气前期0 -> 中期1[2灵] -> 后期2[3灵] -> 筑基前期3[3灵+1草] -> 筑基中期4[3灵]，合计 11 灵 + 1 草！）
+    const heldCard = state.players[0].hand[0];
+    state = {
+      ...state,
+      players: state.players.map((p, idx) =>
+        idx === 0 ? { ...p, qi: 11, herbs: 1, hand: [heldCard], discard: [] } : p,
+      ),
+    };
+
+    // 第 1 升：0 -> 1；第 2 升：1 -> 2；第 3 升（跨筑基大境瓶颈！）：2 -> 3；第 4 升（跨过大境后继续连升！）：3 -> 4！
+    for (let step = 1; step <= 4; step++) {
+      if (state.phase === 'PENDING_CHOICE') {
+        state = applyAction(state, { type: 'RESOLVE_BANISH_CARDS', playerId: 'p1', instanceIds: [] }).nextState;
+      }
+      const bt = getLegalActions(state, 'p1').find((a) => a.type === 'BREAKTHROUGH' && a.burnHerbs === 0);
+      expect(bt).toBeDefined();
+      state = applyAction(state, bt!).nextState;
+    }
+    if (state.phase === 'PENDING_CHOICE') {
+      state = applyAction(state, { type: 'RESOLVE_BANISH_CARDS', playerId: 'p1', instanceIds: [] }).nextState;
+    }
+    expect(state.players[0].realmIndex).toBe(4);
+    expect(state.players[0].qi).toBe(0);
+
+    // 结束回合时指定保留 heldCard 带入下一回合：p2 过完回合轮回 p1 时，p1 在保留牌基础上补抽 5 张，手握 6 张牌！
+    state = applyAction(state, {
+      type: 'END_TURN',
+      playerId: 'p1',
+      keepCardInstanceId: heldCard.instanceId,
+    }).nextState;
+    const m2 = getLegalActions(state, 'p2').find((a) => a.type === 'MOVE')!;
+    state = applyAction(state, m2).nextState;
+    state = applyAction(state, { type: 'END_TURN', playerId: 'p2' }).nextState;
+
+    // 断言战术留牌跨回合结算结果：
+    // - 玩家 p1 在练气期（默认常规留牌上限 0）主动提交 `keepCardInstanceId: heldCard.instanceId` 结束回合；
+    // - 保留的 1 张关键牌未进弃牌堆，且在抽牌阶段叠加上固定新抽的 5 张牌，使下一回合起始手牌精准达到 `1 + 5 = 6` 张！
+    expect(state.players[0].hand).toHaveLength(6);
+    expect(state.players[0].hand.some((c) => c.instanceId === heldCard.instanceId)).toBe(true);
+  });
 });
 
+// 战利品双轨回收契约验证套件：实体妖兽卡回流外圈公共弃牌堆以防长局牌池枯竭，奇遇虚拟战利品原地销毁以防非卡牌对象混入洗牌池
 describe('规则 4：外圈斩妖、战利品与 6 流派双分支转职', () => {
   it('击杀外圈妖兽获奖励与战利品；满足最小子集转职后实体战利品归入外圈弃牌堆，虚拟战利品直接销毁', () => {
     // 验证外圈斩妖与流派成长闭环（规则 4）：
@@ -231,7 +281,8 @@ describe('规则 4：外圈斩妖、战利品与 6 流派双分支转职', () =>
       state = applyAction(state, { type: 'RESOLVE_ENCOUNTER_OPTION', playerId: 'p1', choice: 'A' }).nextState;
     }
 
-    // 在外圈牌列放入玄铁剑傀（5法力，剑修 Lv1 首次斩 >=4法 大妖减 1 法力，仅需 4 法力！2经验+[玄铁]）
+    // 在外圈牌列放入玄铁剑傀（原费 5 紫法力；剑修 Lv1 天生被动“每回合首次打 4 费及以上大妖兽省 1 法力”，故仅需 4 点法力即可讨伐并收入 2 经验+[玄铁] 战利品）
+    // 同时验证讨伐结算后直接入账 2 枚金灵石且妖兽实体暂存于个人 `trophies` 槽（尚未回流中央外圈弃牌堆，直至升级功法消耗时才回流）
     state = {
       ...state,
       outerRow: [{ instanceId: 'mon_test_1', cardId: 'mon_jiankui' }, ...state.outerRow.slice(1)],
@@ -247,7 +298,8 @@ describe('规则 4：外圈斩妖、战利品与 6 流派双分支转职', () =>
     expect(state.players[0].stones).toBe(2);
     expect(state.players[0].trophies).toHaveLength(1);
 
-    // 剑修 Lv2 需 >=2 经验 + 1 玄铁，此时单张玄铁剑傀恰好满足最小子集升级 Lv2
+    // 剑修升 Lv2 需凑满 2 点经验 + 1 件玄铁材料：
+    // 验证引擎 `getLegalActions` 自动识别单张《玄铁剑傀》战利品为极小充分子集，执行升级后战利品槽清空且该实体妖兽卡回流至 `state.outerDiscard` 循环池
     const lv2Upgrade = getLegalActions(state, 'p1').find(
       (a) => a.type === 'UPGRADE_LINEAGE' && a.targetLevel === 2,
     );

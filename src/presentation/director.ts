@@ -293,10 +293,10 @@ export class PresentationDirector {
           const pos = nodePos(ev.playerId);
           if (ev.tribulationStarted) {
             board?.vfxLayer.playTribulationLightning(pos, false, this.speedScale);
-            board?.vfxLayer.spawnFloatingLabel(pos, '引动元婴雷劫！', 0xc084fc);
+            board?.vfxLayer.spawnFloatingLabel(pos, '引动问鼎天劫！', 0xc084fc);
             logs.push(
               this.makeLog(view.round, 'highlight', [
-                { text: `【${nameOf(ev.playerId)}】引动元婴雷劫！进入一轮护道期（破财/遁令移位将中断渡劫）！` },
+                { text: `【${nameOf(ev.playerId)}】引动终极问鼎天劫！进入一轮护道期（花钱逃跑或遁令移位会打断渡劫）！` },
               ]),
             );
           } else {
@@ -350,7 +350,7 @@ export class PresentationDirector {
           audioBus.play('dice_roll');
           const rollInfo = ev.guaranteed
             ? '持虚空挪移令必成'
-            : `掷出 1D6=${ev.roll} (${ev.succeeded ? '≥3 突围成功' : '<3 突围失败'})`;
+            : `掷出 ${ev.roll} 点（${ev.succeeded ? '满3点免战成功' : '不足3点免战失败'}）`;
           logs.push(
             this.makeLog(view.round, ev.succeeded ? 'highlight' : 'combat', [
               {
@@ -470,9 +470,9 @@ export class PresentationDirector {
           logs.push(
             this.makeLog(view.round, 'highlight', [
               {
-                text: `【${nameOf(ev.playerId)}】元婴渡劫掷出 ${ev.dice[0]}+${ev.dice[1]}，总判定 ${ev.totalScore} ${
-                  ev.succeeded ? '≥ 9 证道飞升！' : '< 9 渡劫受挫(-1道基)'
-                }`,
+                text: `【${nameOf(ev.playerId)}】问鼎渡劫两颗骰子掷出 ${ev.dice[0]}+${ev.dice[1]}，总分 ${ev.totalScore} 点（${
+                  ev.succeeded ? '满 9 点踏破问鼎飞升！' : '未满 9 点渡劫受挫，道基 -1'
+                }）`,
               },
             ]),
           );
@@ -485,7 +485,7 @@ export class PresentationDirector {
               {
                 text: `【${nameOf(ev.winnerId)}】${
                   ev.reason === 'nascent_soul_ascension'
-                    ? '渡过九天雷劫，元婴飞升获胜！'
+                    ? '渡过终极问鼎天劫，大道飞升获胜！'
                     : '镇压全场强敌，唯我独尊获胜！'
                 }`,
               },

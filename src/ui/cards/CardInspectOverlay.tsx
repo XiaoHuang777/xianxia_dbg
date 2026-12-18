@@ -52,7 +52,9 @@
 //   当在 `PlayerInspectModal` 悬停对手的暗置战斗法宝时，收到 `{ kind: 'card', cardId: 'hidden_treasure', zoneLabel: '对手暗藏纳戒' }`；
 //   组件直接跳过 `db.cardById` 配表查表（因 `hidden_treasure` 并非实体配表卡），渲染专属玄紫保密说明卡，避免空配表引用返回空白；
 // - 奇遇回溯数据流样例：
-//   当在 `ChronicleLog` 悬停 `《上古剑冢》` 时，收到 `{ kind: 'encounter', encounterId: 'enc_03' }`，即时从 `db.encounterById` 与 `bundle.encounters` 并列拼装 A/B 选项与 `2D6` 门槛。
+//   当在 `ChronicleLog` 悬停 `《上古剑冢》` 时，收到 `{ kind: 'encounter', encounterId: 'enc_03' }`，即时从 `db.encounterById` 与 `bundle.encounters` 并列拼装 A/B 选项与白话双骰点数门槛。
+// - 右栏一屏零滚动渐进披露支撑契约：
+//   右栏 `MarketPanel`（88u 微缩牌面）、单行法宝图标槽与单行职业功法条之所以能彻底省去滚动条，正是依托本浮层在鼠标悬停 0 延迟展开完整卡牌词条、法宝主动/被动详述以及 `upgradeHint` 三色战利品升级进度。
 import React from 'react';
 import {
   getProceduralCardVisual,
@@ -65,10 +67,11 @@ import { useInspectedTarget } from '../state/inspect-context';
 
 /**
  * 2.2× 高清悬浮检视组件：
- * 唯一订阅 inspect-context 外部微存储的叶片节点，根据 target.kind 分三路呈现：
- * - 'card'   : 完整未截断大字卡牌正文、高清大立绘窗、妖兽战利品掉落明细、法宝循环/一次性品性及原子关键词（放逐/弃置/基础牌）权威释义；
- * - 'node'   : 星图 16 格节点的完整地形规则、当前野生灵草株数及万宝楼船停泊状态；
- * - 'lineage': 六大修仙流派从 Lv1 -> Lv2 -> Lv3-A / Lv3-B 双分支完整神通成长树对照。
+ * 唯一订阅 inspect-context 外部微存储的叶片节点，根据 target.kind 分四路呈现（作为右栏微缩仙市卡、单行法宝图标槽与单行功法条的悬停详情承载层）：
+ * - 'card'     : 完整未截断大字卡牌正文、高清大立绘窗、妖兽战利品掉落明细、法宝循环/一次性品性及原子关键词（放逐/弃置/基础牌）权威释义；
+ * - 'node'     : 星图 16 格节点的完整地形规则、当前野生灵草株数、奇遇迷雾及万宝楼船停泊状态；
+ * - 'encounter': 天机战报中已触发奇遇的 A/B 双选项稳健与搏机缘完整复盘对照；
+ * - 'lineage'  : 六大修仙流派从 Lv1 -> Lv2 -> Lv3-A / Lv3-B 双分支完整神通成长树与当前战利品材料缺口（`upgradeHint`）。
  */
 export const CardInspectOverlay: React.FC = () => {
   const target = useInspectedTarget();
@@ -107,8 +110,8 @@ export const CardInspectOverlay: React.FC = () => {
           </div>
           <div style={{ fontSize: '1.04em', lineHeight: 1.5, color: '#f8fafc' }}>
             {isEn
-              ? 'This opponent equipped a combat/defense Treasure in secret. Its exact passive and burst power stay hidden until a 2D6 Duel or Nascent Tribulation begins!'
-              : '该修士将一件战斗攻防法宝暗藏于纳戒之中。在正式开启 2D6 决斗或引动元婴雷劫前，其余玩家无法窥探其具体常驻战力与爆发杀招，出手夺宝前请谨慎权衡！'}
+              ? 'This opponent equipped a combat/defense Treasure in secret. Its exact passive and burst power stay hidden until a Duel or Final Tribulation begins!'
+              : '该修士将一件战斗攻防法宝暗藏在纳戒戒指中。在正式开启对决或引来终极天劫前，其他玩家看不到具体是哪件法宝，出手抢牌前请留神！'}
           </div>
         </div>
       );
@@ -406,8 +409,8 @@ export const CardInspectOverlay: React.FC = () => {
           {encText.optB}
           {encCfg?.optionB.rollTarget
             ? isEn
-              ? ` (2D6 ≥ ${encCfg.optionB.rollTarget})`
-              : `（检定门槛 2D6 ≥ ${encCfg.optionB.rollTarget}）`
+              ? ` (Roll ${encCfg.optionB.rollTarget} or higher on 2 dice)`
+              : `（两颗骰子需掷出 ${encCfg.optionB.rollTarget} 点或以上）`
             : ''}
         </div>
       </div>
@@ -443,6 +446,21 @@ export const CardInspectOverlay: React.FC = () => {
       {/* 流派一句话大白话选人定位摘要（与择道备战室同源，帮助局内玩家悬停对手席位时一眼看懂该对手的核心发力方向） */}
       {linText.summary && (
         <div style={{ fontSize: '0.92em', color: '#cbd5e1', lineHeight: 1.4 }}>{linText.summary}</div>
+      )}
+      {target.upgradeHint && (
+        <div
+          style={{
+            fontSize: '0.9em',
+            color: '#fde047',
+            background: 'rgba(120, 83, 20, 0.36)',
+            border: '1px solid rgba(250, 204, 21, 0.45)',
+            borderRadius: 7,
+            padding: '5px 9px',
+            fontWeight: 700,
+          }}
+        >
+          📦 {target.upgradeHint}
+        </div>
       )}
       {/* 四阶段完整成长路线对照表：每级标题直接嵌入 ⚔️战力 与 👣步数 图标，下方配零黑话口语技能描述 */}
       <div style={{ fontSize: '0.93em', lineHeight: 1.46, color: '#e2e8f0', display: 'flex', flexDirection: 'column', gap: 6 }}>

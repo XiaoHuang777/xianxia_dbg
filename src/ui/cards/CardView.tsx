@@ -23,8 +23,13 @@
 // React.memo 渲染隔离保证：
 // - 牌桌每秒更新联机倒计时（turnRemainingSec）或顶部快捷传音气泡时，由于传入单张手牌与市场牌的标量 props 未变，
 //   `CardView` 100% 命中 memo 缓存短路跳过重绘，确保同屏 20+ 张实体卡牌始终维持 60~144Hz 满帧流畅度；
-// - 飞牌坐标捕获时机：必须在调用 `onClick()` 导致父树重排或移除该手牌节点【之前】，先同步读取 `cardRef.current.getBoundingClientRect()`，
-//   否则卡牌从手牌数组移除后矩形将退化为 `{ left: 0, top: 0 }` 导致飞牌流光从屏幕左上角异常射出。
+// 三档尺寸模式（默认手牌 / `compact` / `mini`）的空间分工契约：
+// - 默认手牌模式（底部 `HandFanBar`，`114u × 154u`）：完整展示大立绘窗、2~3 行规则正文、右上角 `📌` 战术留牌微钮与底部“打出运功/装备法宝”状态角标；
+// - `compact` 紧凑模式（备战室本命卡预览、牌堆检视弹窗、`100u × 132u`）：适度收紧内外边距，适合弹窗网格批量陈列；
+// - `mini` 微缩图标牌面模式（右栏 `MarketPanel` 仙市 3×2 牌列，`88u` 固定高度）：
+//   专为右栏“100% 一屏零滚动”打造——仅保留顶栏卡名+费用晶石、40u 横幅插画窗与 `summarizeMiniCardInfo` 提炼的 1 行核心数值短标，隐藏底部冗余角标，鼠标悬停即刻在左下弹出 `2.2×` 高清完整大卡！
+// 战术留牌（`isHeld` / `onToggleHold`）视觉反馈规范：
+// - 当玩家点击手牌右上角 `📌` 锁定时，卡牌外框切换为 `#38bdf8` 天青辉光描边，顶栏按钮变更为 `📌已留`，底部状态条同步翻转为“📌 已留至下回合”，三重反馈确保绝不误看。
 import React, { useRef } from 'react';
 import {
   getProceduralCardVisual,
@@ -53,24 +58,67 @@ import { setInspectedTarget } from '../state/inspect-context';
 export interface CardViewProps {
   cardId: string;
   compact?: boolean;
+  /** 右栏商店微缩图标牌面模式：仅展示卡名+费用+立绘与 1 行核心简标，完整说明移交悬停 2.2× 大卡 */
+  mini?: boolean;
   actionMode?: 'none' | 'playable' | 'slayable' | 'selected';
   actionBadge?: string;
   overrideCost?: number;
   zoneLabel?: string;
   flightKind?: CardFlightKind;
   speedScale?: 1 | 2;
+  /** 战术留牌标记：手牌右上角点击 📌 锁定本牌带入下一回合 */
+  isHeld?: boolean;
+  onToggleHold?: () => void;
   onClick?: () => void;
+}
+
+/**
+ * 为右栏仙市商店的微缩牌面（`mini=true`，高度锁死 88u）提炼 6~14 字以内的单行核心数值摘要，完整长句描述统一移交鼠标悬停 2.2× 高清大卡承载。
+ * 三类卡牌提炼规则与输入 -> 输出样例：
+ * 1. 妖兽卡（`category === 'monster'`）：提取击杀灵石/灵草奖励 + 战利品经验与材料词条，如 `mon_jiankui` -> `"得2石·2经[玄铁]"`；
+ * 2. 常驻法宝卡（`category === 'treasure'`）：按优先级提取前 2 项被动/入场属性，如 `in_putuan` -> `"每回+1灵"`、`in_qinggang` -> `"战+1"`；
+ * 3. 法术卡（`category === 'spell'`）：截取首句分号或括号前的核心收益短语，超过 14 字安全截断，杜绝多行文本撑破右栏零滚动预算。
+ */
+function summarizeMiniCardInfo(cardId: string, fullDesc: string, isEn: boolean): string {
+  const db = loadGameDatabase();
+  const bundle = getBundle();
+  const cfg = db.cardById[cardId];
+  if (!cfg) return fullDesc;
+  if (cfg.category === 'monster' && cfg.monster) {
+    const m = cfg.monster;
+    const mats = m.trophyMaterials.map((x) => bundle.materials[x] ?? x).join('/');
+    return isEn
+      ? `+${m.rewardStones}St · ${m.trophyExp}Exp[${mats}]`
+      : `得${m.rewardStones}石${m.rewardHerbs ? `+${m.rewardHerbs}草` : ''}·${m.trophyExp}经[${mats}]`;
+  }
+  if (cfg.category === 'treasure' && cfg.treasure) {
+    const t = cfg.treasure;
+    const tags: string[] = [];
+    if (t.passiveQi > 0) tags.push(isEn ? `+${t.passiveQi}Qi/t` : `每回+${t.passiveQi}灵`);
+    if (t.passiveMana > 0) tags.push(isEn ? `+${t.passiveMana}MP/t` : `每回+${t.passiveMana}法`);
+    if (t.passiveCombat > 0) tags.push(isEn ? `Atk+${t.passiveCombat}` : `战+${t.passiveCombat}`);
+    if (t.passiveDefense > 0) tags.push(isEn ? `Def+${t.passiveDefense}` : `防+${t.passiveDefense}`);
+    if (t.passiveMove > 0) tags.push(isEn ? `Mv+${t.passiveMove}` : `步+${t.passiveMove}`);
+    if (t.passiveTribulation > 0) tags.push(isEn ? `Trib+${t.passiveTribulation}` : `劫+${t.passiveTribulation}`);
+    if (t.onEquipHerbs > 0) tags.push(isEn ? `+${t.onEquipHerbs}Herb` : `入场+${t.onEquipHerbs}草`);
+    if (tags.length > 0) return tags.slice(0, 2).join(' · ');
+  }
+  const firstClause = fullDesc.split(/[；｜|（(]/)[0]?.trim() ?? fullDesc;
+  return firstClause.length > 14 ? firstClause.slice(0, 14) : firstClause;
 }
 
 const CardViewInner: React.FC<CardViewProps> = ({
   cardId,
   compact = false,
+  mini = false,
   actionMode = 'none',
   actionBadge,
   overrideCost,
   zoneLabel,
   flightKind,
   speedScale = 1,
+  isHeld = false,
+  onToggleHold,
   onClick,
 }) => {
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -210,29 +258,62 @@ const CardViewInner: React.FC<CardViewProps> = ({
     onClick();
   };
 
+  const isEnCard = (bundle.ui.unitQi ?? '').includes('Qi');
+
   return (
     <div
       ref={cardRef}
-      className={`xx-card ${compact ? 'compact' : ''} src-${cfg.deckSource} cat-${cfg.category} ${modeClass}`}
+      className={`xx-card ${mini ? 'mini' : compact ? 'compact' : ''} src-${cfg.deckSource} cat-${cfg.category} ${modeClass}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onClick={actionMode !== 'none' ? handleClick : undefined}
       style={{
         ...(frameUrl ? { backgroundImage: `url(${frameUrl})`, backgroundSize: 'cover' } : {}),
-        ...(actionMode === 'selected'
-          ? { outline: '2.5px solid #34d399', transform: 'translate3d(0, -8px, 0)' }
-          : {}),
+        ...(isHeld
+          ? { outline: '2px solid #38bdf8', boxShadow: '0 0 14px rgba(56, 189, 248, 0.55)' }
+          : actionMode === 'selected'
+            ? { outline: '2.5px solid #34d399', transform: 'translate3d(0, -8px, 0)' }
+            : {}),
       }}
     >
-      {/* 顶栏：大字卡名 + 费用晶石 */}
+      {/* 顶栏：左侧单行卡名，右侧按区域分流——仙市商店牌展示蓝灵力/紫法力/金灵石费用徽章，底部 0 费手牌（传入 onToggleHold 时）展示 📌 战术留牌微钮；
+          点击 📌 时必须调用 `ev.stopPropagation()` 阻断冒泡，防止把“锁定留到下回合的牌”当场误触打出去！ */}
       <div className="xx-card-top">
         <span className="xx-card-name">{text.name}</span>
-        {cfg.costType !== 'none' && (
+        {cfg.costType !== 'none' ? (
           <span className={`xx-cost-badge ${costClass}`}>{costUnit}</span>
-        )}
+        ) : onToggleHold ? (
+          <button
+            type="button"
+            title={
+              isEnCard
+                ? 'Pin 1 card to hold for next turn (up to 6 cards next turn!)'
+                : '战术留牌：把这张牌留到下回合（下回合新抽 5 张凑 6 张爆发！）'
+            }
+            onClick={(ev) => {
+              ev.stopPropagation();
+              onToggleHold();
+            }}
+            style={{
+              appearance: 'none',
+              border: `1px solid ${isHeld ? '#38bdf8' : 'rgba(201,164,92,0.4)'}`,
+              background: isHeld ? 'rgba(14, 116, 144, 0.92)' : 'rgba(15, 45, 58, 0.72)',
+              color: isHeld ? '#e0f2fe' : '#cbd5e1',
+              borderRadius: 4,
+              padding: '0px 4px',
+              fontSize: 'calc(10 * var(--u))',
+              fontWeight: 700,
+              cursor: 'pointer',
+              lineHeight: 1.35,
+              flexShrink: 0,
+            }}
+          >
+            {isHeld ? (isEnCard ? '📌Held' : '📌已留') : '📌'}
+          </button>
+        ) : null}
       </div>
 
-      {/* 中部：42% 立绘插画窗（有外部 WebP 显立绘，无图显国风流派/品阶纹章与品阶副标） */}
+      {/* 中部：立绘插画窗（有外部 WebP 显立绘，无图显国风流派/品阶纹章） */}
       <div
         className="xx-card-art-window"
         style={{ background: artUrl ? '#185466' : procVisual.artBgGradient }}
@@ -246,15 +327,15 @@ const CardViewInner: React.FC<CardViewProps> = ({
               alignItems: 'center',
               justifyContent: 'space-between',
               width: '100%',
-              padding: '0 8px',
+              padding: '0 6px',
             }}
           >
-            <span style={{ fontSize: compact ? '1.35em' : '1.75em', lineHeight: 1 }}>
+            <span style={{ fontSize: mini || compact ? '1.25em' : '1.6em', lineHeight: 1 }}>
               {procVisual.emblem}
             </span>
             <span
               style={{
-                fontSize: '0.82em',
+                fontSize: '0.78em',
                 color: procVisual.accentHex,
                 fontWeight: 700,
                 opacity: 0.92,
@@ -266,33 +347,55 @@ const CardViewInner: React.FC<CardViewProps> = ({
         )}
       </div>
 
-      {/* 下部：高对比规则数值摘要（完整长文在悬停侧边 2.2× 高清大卡中无截断展开） */}
-      <div className="xx-card-desc">{text.desc}</div>
-
-      {/* 底部：动态交互动作角标 */}
-      {actionBadge && (
+      {/* 下部：mini 模式仅显 1 行核心简标防撑高右栏，手牌模式展示精炼规则（完整长文悬停 2.2× 大卡即刻呈现） */}
+      {mini ? (
         <div
           style={{
-            fontSize: '0.82em',
-            fontWeight: 700,
-            textAlign: 'center',
-            borderRadius: 5,
-            padding: '2px 5px',
-            background:
-              actionMode === 'slayable'
-                ? 'rgba(244, 63, 94, 0.28)'
-                : actionMode === 'selected'
-                  ? 'rgba(16, 185, 129, 0.28)'
-                  : 'rgba(234, 179, 8, 0.26)',
-            color:
-              actionMode === 'slayable'
-                ? '#ffe4e6'
-                : actionMode === 'selected'
-                  ? '#d1fae5'
-                  : '#fef08a',
+            fontSize: 'calc(10.5 * var(--u))',
+            color: actionMode === 'slayable' ? '#fecdd3' : actionMode === 'playable' ? '#fef08a' : '#dbeafe',
+            fontWeight: 600,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            lineHeight: 1.2,
           }}
         >
-          {actionBadge}
+          {summarizeMiniCardInfo(cardId, text.desc, isEnCard)}
+        </div>
+      ) : (
+        <div className="xx-card-desc">{text.desc}</div>
+      )}
+
+      {/* 底部动态交互状态条：
+          - `mini` 仙市微缩模式下隐藏本栏以严控 88u 单卡总高；
+          - 手牌被玩家点亮 `isHeld`（📌战术留牌）时，覆写为醒目天青色“📌 已留至下回合”标签，明确反馈该牌回合结束不会进弃牌堆。 */}
+      {!mini && actionBadge && (
+        <div
+          style={{
+            fontSize: '0.78em',
+            fontWeight: 700,
+            textAlign: 'center',
+            borderRadius: 4,
+            padding: '1px 4px',
+            background:
+              isHeld
+                ? 'rgba(14, 116, 144, 0.35)'
+                : actionMode === 'slayable'
+                  ? 'rgba(244, 63, 94, 0.28)'
+                  : actionMode === 'selected'
+                    ? 'rgba(16, 185, 129, 0.28)'
+                    : 'rgba(234, 179, 8, 0.26)',
+            color:
+              isHeld
+                ? '#bae6fd'
+                : actionMode === 'slayable'
+                  ? '#ffe4e6'
+                  : actionMode === 'selected'
+                    ? '#d1fae5'
+                    : '#fef08a',
+          }}
+        >
+          {isHeld ? (isEnCard ? '📌 Hold for Next Turn' : '📌 已留至下回合') : actionBadge}
         </div>
       )}
     </div>

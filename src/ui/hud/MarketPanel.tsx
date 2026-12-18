@@ -84,27 +84,27 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
     (activeTab === 'current' && !inInner) || (activeTab === 'other' && inInner);
 
   return (
-    <div className="xx-panel-card">
+    <div className="xx-panel-card" data-tut-zone="market">
       <div className="xx-panel-header">
-        <span>{bundle.ui.marketHeader}</span>
-        <div style={{ display: 'flex', gap: 5 }}>
+        <span style={{ fontSize: '0.96em' }}>{bundle.ui.marketHeader}</span>
+        <div style={{ display: 'flex', gap: 4 }}>
           <button
             className={`xx-btn ${activeTab === 'current' ? 'xx-btn-gold' : ''}`}
-            style={{ padding: '3px 9px', fontSize: '0.88em' }}
+            style={{ padding: '2px 7px', fontSize: '0.8em' }}
             onClick={() => setActiveTab('current')}
           >
             {inInner ? bundle.ui.tabSect : bundle.ui.tabWild}
           </button>
           <button
             className={`xx-btn ${activeTab === 'other' ? 'xx-btn-gold' : ''}`}
-            style={{ padding: '3px 9px', fontSize: '0.88em' }}
+            style={{ padding: '2px 7px', fontSize: '0.8em' }}
             onClick={() => setActiveTab('other')}
           >
             {inInner ? bundle.ui.tabPeekWild : bundle.ui.tabPeekSect}
           </button>
           <button
             className={`xx-btn ${activeTab === 'auction' ? 'xx-btn-gold' : ''}`}
-            style={{ padding: '3px 9px', fontSize: '0.88em' }}
+            style={{ padding: '2px 7px', fontSize: '0.8em' }}
             onClick={() => setActiveTab('auction')}
           >
             {bundle.ui.tabAuction}
@@ -112,13 +112,13 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
         </div>
       </div>
 
-      {/* 分支 1：内圈宗门 3 格过渡牌列（24 张买完不重洗，仅限身处 I-1..I-4 的修士使用灵力购入） */}
+      {/* 分支 1：内圈宗门 3 格过渡微缩牌列（悬停任意牌面即刻展开完整高清大卡） */}
       {showingInner && (
         <div>
-          <div style={{ fontSize: '0.88em', color: '#a8b5ca', marginBottom: 6 }}>
+          <div style={{ fontSize: '0.8em', color: '#cbd5e1', marginBottom: 4 }}>
             {isEn
-              ? `Inner Sect Shop (${view.innerDeckCount} left)${!inInner ? ' · You are in Outer Ring (switch to Wilds Shop)' : ' · Spend Blue Qi to buy'}`
-              : `宗门过渡商店（余 ${view.innerDeckCount} 张）${!inInner ? ' · 你现在在外圈，请切回【外圈买牌·打怪】页签' : ' · 用蓝色灵力点击发光卡牌买进牌库'}`}
+              ? `Sect Shop (${view.innerDeckCount}) · Hover any card for full info`
+              : `宗门商店(余${view.innerDeckCount}) · 蓝灵买发光牌 ｜ 悬停看完整牌面`}
           </div>
           <div className="xx-market-grid">
             {view.innerRow.map((item) => {
@@ -128,9 +128,9 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
                   key={item.instanceId}
                   cardId={item.cardId}
                   compact
+                  mini
                   zoneLabel={isEn ? 'Inner Sect' : '宗门牌列'}
                   actionMode={buyAct ? 'playable' : 'none'}
-                  actionBadge={buyAct ? (isEn ? 'Buy' : '点击购入') : undefined}
                   flightKind={buyAct ? 'buy_card' : undefined}
                   speedScale={speedScale}
                   onClick={buyAct ? () => onAction(buyAct) : undefined}
@@ -141,13 +141,13 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
         </div>
       )}
 
-      {/* 分支 2：外圈大荒 6 格混合牌列（法术/法宝响应灵力购买并留意邻格夺宝风险；妖兽卡响应法力斩杀直接落袋灵石与转职战利品） */}
+      {/* 分支 2：外圈大荒 6 格混合微缩牌列（蓝灵买牌 / 紫法斩红框妖兽，悬停即看完整详情） */}
       {showingOuter && (
         <div>
-          <div style={{ fontSize: '0.88em', color: '#a8b5ca', marginBottom: 6 }}>
+          <div style={{ fontSize: '0.8em', color: '#cbd5e1', marginBottom: 4 }}>
             {isEn
-              ? `Outer Wilds Shop (${view.outerDeckCount} left)${inInner ? ' · Step out of your Sect first to buy or fight!' : ' · Blue Qi = Buy Card | Purple Mana = Fight Red Monster'}`
-              : `外圈强牌与妖兽（余 ${view.outerDeckCount} 张）${inInner ? ' · 你现在在宗门内圈，走出山门就能买大牌和打妖兽啦！' : ' · 蓝灵力买好牌 ｜ 紫法力打红框妖兽拿升级材料'}`}
+              ? `Wilds Shop (${view.outerDeckCount})${inInner ? ' · Exit Sect first' : ' · Qi=Buy | Mana=Slay Red Monster'}`
+              : `外圈商店(余${view.outerDeckCount})${inInner ? ' · 走出山门后可买/打' : ' · 蓝灵买牌｜紫法打红框妖兽(悬停看详)'}`}
           </div>
           <div className="xx-market-grid">
             {view.outerRow.map((item) => {
@@ -158,19 +158,9 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
                   key={item.instanceId}
                   cardId={item.cardId}
                   compact
+                  mini
                   zoneLabel={isEn ? 'Outer Wilds' : '大荒牌列'}
                   actionMode={slayAct ? 'slayable' : buyAct ? 'playable' : 'none'}
-                  actionBadge={
-                    slayAct
-                      ? isEn
-                        ? '⚔️ Slay'
-                        : '⚔️ 斩杀妖兽'
-                      : buyAct
-                        ? isEn
-                          ? 'Buy'
-                          : '点击购入'
-                        : undefined
-                  }
                   flightKind={slayAct ? 'slay_monster' : buyAct ? 'buy_card' : undefined}
                   speedScale={speedScale}
                   onClick={
@@ -187,13 +177,13 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
         </div>
       )}
 
-      {/* 分支 3：万宝坊市稀有拍品 3 格预览区（万宝楼船按 3-5-4 不规则节拍抵 O-3/O-8/O-12 时开拍置牌库顶） */}
+      {/* 分支 3：万宝坊市稀有拍品 3 格微缩预览区 */}
       {activeTab === 'auction' && (
         <div>
-          <div style={{ fontSize: '0.88em', color: '#a8b5ca', marginBottom: 6 }}>
+          <div style={{ fontSize: '0.8em', color: '#cbd5e1', marginBottom: 4 }}>
             {isEn
-              ? `Auction Preview (${view.auctionDeckCount} left · Opens when Boat hits Market space; won card goes to Deck Top!)`
-              : `拍卖神装预告（余 ${view.auctionDeckCount} 张 · 宝船开到坊市格时用金灵石竞拍，拍到直接放抽牌堆最上面！）`}
+              ? `Auction Relics (${view.auctionDeckCount}) · Boat at Market opens bidding (goes to Deck Top!)`
+              : `坊市神装(余${view.auctionDeckCount}) · 宝船到坊市开拍，拍得直放抽牌堆最上面！`}
           </div>
           <div className="xx-market-grid">
             {view.auctionRow.map((item) => (
@@ -201,6 +191,7 @@ export const MarketPanel: React.FC<MarketPanelProps> = ({
                 key={item.instanceId}
                 cardId={item.cardId}
                 compact
+                mini
                 zoneLabel={isEn ? 'Auction Preview' : '万宝坊市预览'}
               />
             ))}

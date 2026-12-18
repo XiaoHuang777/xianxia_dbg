@@ -194,7 +194,7 @@ function buildDeckInstances(
  */
 export function createGame(options: CreateGameOptions): FullGameState {
   if (options.seats.length < 2 || options.seats.length > 4) {
-    throw new Error('《问鼎元婴》仅支持 2~4 人对局');
+    throw new Error('《修仙第一步》仅支持 2~4 人对局');
   }
   const db = loadGameDatabase();
   const rng = new SeededRng(options.seed);
@@ -328,10 +328,13 @@ function beginActivePlayerTurn(
     return;
   }
 
-  // 1. 若挂有元婴护道标记且仍身处结丹后期外圈，回合初优先切入元婴雷劫渡劫决策；
-  //    防御性清理：若因异常状态挂着标记但人已不在结丹后期外圈，安全抹除标记转入正常回合。
+  // 1. 若挂有终极天劫护道标记且仍身处最高境后期（triggersTribulation=true）外圈，回合初优先切入天劫渡劫决策；
+  //    防御性清理：若因异常状态挂着标记但人已不在最高境后期外圈，安全抹除标记转入正常回合。
   if (player.tribulationPending) {
-    if (player.realmIndex === 8 && db.mapById[player.nodeId].ring === 'outer') {
+    if (
+      db.realms[player.realmIndex]?.triggersTribulation &&
+      db.mapById[player.nodeId].ring === 'outer'
+    ) {
       // 进入元婴雷劫渡劫台时翻开全部暗藏法宝，方便全桌与本人精准核对渡劫被动与献祭选项
       for (const eq of player.treasures) eq.revealed = true;
       state.tribulation = { playerId: player.id, rolledDice: null };
@@ -400,7 +403,10 @@ function enterNormalTurnDrawAndMove(
       ? 6
       : 5;
   const poisonPenalty = player.poisonedBy ? 2 : 0;
-  const drawCount = Math.max(0, baseDraw - player.drawPenaltyNextTurn - poisonPenalty);
+  // 若上回合末启用了“战术留 1 张手牌蓄力”，新回合补抽 baseDraw 张后手牌最多可达 baseDraw + 1（常规 6 张 / 神符天师 7 张）
+  const maxHandAfterDraw = baseDraw + (player.hand.length > 0 ? 1 : 0);
+  const rawDraw = Math.max(0, baseDraw - player.drawPenaltyNextTurn - poisonPenalty);
+  const drawCount = Math.max(0, Math.min(rawDraw, maxHandAfterDraw - player.hand.length));
   player.drawPenaltyNextTurn = 0;
 
   drawCardsForPlayer(player, drawCount, rng, events);
@@ -448,6 +454,7 @@ function finishCurrentTurnAndAdvance(
   wasSkipped: boolean,
   rng: SeededRng,
   events: GameEvent[],
+  keepCardInstanceId?: string,
 ): void {
   const player = state.players[state.activePlayerIndex];
   if (!wasSkipped) {
@@ -456,8 +463,17 @@ function finishCurrentTurnAndAdvance(
       player.playedCards = [];
     }
     if (player.hand.length > 0) {
-      player.discard.push(...player.hand);
-      player.hand = [];
+      // 战术留牌蓄力契约：若玩家在结束回合时显式指定保留 1 张当前手牌（keepCardInstanceId），
+      // 则仅将该张牌留存在手牌中带入下一回合（下回合并新抽 5 张形成 6 牌爆发），其余未打手牌照常归入个人弃牌堆。
+      const keptCard = keepCardInstanceId
+        ? player.hand.find((c) => c.instanceId === keepCardInstanceId)
+        : undefined;
+      for (const hc of player.hand) {
+        if (!keptCard || hc.instanceId !== keptCard.instanceId) {
+          player.discard.push(hc);
+        }
+      }
+      player.hand = keptCard ? [keptCard] : [];
     }
     player.qi = 0;
     player.mana = 0;
@@ -1069,9 +1085,9 @@ export function applyAction(prevState: FullGameState, action: GameAction): Actio
       break;
     }
 
-    // 玩家主动宣告结束行动阶段：回收打出的法术与剩余手牌入弃牌堆，并推进万宝楼船顺时针走 1 格
+    // 玩家主动宣告结束行动阶段：支持可选保留 1 张手牌蓄力至下回合，回收其余法术与手牌入弃牌堆，并推进万宝楼船顺时针走 1 格
     case 'END_TURN':
-      finishCurrentTurnAndAdvance(state, false, rng, events);
+      finishCurrentTurnAndAdvance(state, false, rng, events, action.keepCardInstanceId);
       break;
 
     // 场外夺宝顺时针询问响应（规则 5 边界：每次买牌至多触发 1 次夺宝）：

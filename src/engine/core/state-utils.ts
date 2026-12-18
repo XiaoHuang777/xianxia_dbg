@@ -418,7 +418,7 @@ export function promoteFreeSmallRealm(
   // 2. 练气后期(2) 与筑基后期(5) 带有 isBottleneck=true 大瓶颈锁，必须走正式 BREAKTHROUGH 交足灵草方可破境。
   const db = loadGameDatabase();
   const currentRealm = db.realms[player.realmIndex];
-  if (player.realmIndex >= 8 || currentRealm.isBottleneck) {
+  if (player.realmIndex >= db.realms.length - 1 || currentRealm.isBottleneck) {
     return false;
   }
   const from = player.realmIndex;

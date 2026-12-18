@@ -239,10 +239,10 @@ class XianxiaAudioBus {
   private bgmEnabled = true;
   // 当前业务路由期望播放的目标场景曲目（即便尚未发生手势解锁也先行记录，首击瞬间精准切入该曲）
   private desiredBgmScene: BgmTrackKey = 'main_theme';
-  // 当前实际正在发声的活跃 BGM 曲目键（用于跨场景 650ms 交叉淡出旧曲与同曲幂等去重）
+  // 当前实际正在发声的活跃 BGM 曲目键（用于跨场景交叉淡出旧曲与同曲幂等去重）
   private playingBgmKey: BgmTrackKey | null = null;
-  // 单调递增的切歌事务令牌：防止快速进出二级页面时旧的 setTimeout 回调误暂停刚切回的音轨
-  private bgmSwitchToken = 0;
+  // 按曲目独立托管的淡出停止定时器表：彻底根治“主殿->试炼殿->牌桌 10ms 连续两次切歌导致首条音轨定时器失效而双 BGM 混音”的竞态缺陷！
+  private fadeTimers = new Map<BgmTrackKey, ReturnType<typeof setTimeout>>();
   private sfxVolume = 0.65;
   private bgmVolume = 0.28;
   private lastHoverSoundMs = 0;
@@ -317,38 +317,60 @@ class XianxiaAudioBus {
     window.addEventListener('keydown', unlock, { passive: true });
   }
 
-  /** 执行 650ms 跨场景平滑交叉淡入淡出切歌（同曲目重入保持幂等，不中断当前旋律进度） */
+  /** 清理指定音轨（或不传参时清理全部音轨）挂起的淡出定时器 */
+  private clearFadeTimer(track?: BgmTrackKey): void {
+    if (track) {
+      const t = this.fadeTimers.get(track);
+      if (t) {
+        clearTimeout(t);
+        this.fadeTimers.delete(track);
+      }
+      return;
+    }
+    for (const t of this.fadeTimers.values()) {
+      clearTimeout(t);
+    }
+    this.fadeTimers.clear();
+  }
+
+  /** 执行跨场景平滑单声源互斥切歌（保证任意连续快速跳转下全局最多只有 1 首 BGM 发声，彻底杜绝双曲混音） */
   private transitionToScene(nextScene: BgmTrackKey): void {
     if (!this.bgmEnabled || !this.gestureUnlocked || typeof window === 'undefined') return;
     const nextHowl = this.getOrCreateBgmHowl(nextScene);
     if (!nextHowl) return;
 
-    // 幂等守卫：若目标曲目已在播放中（例如从藏经阁切去洞府道果均属 bgm_sanctuary），绝不打断重头播
-    if (this.playingBgmKey === nextScene) {
-      if (!nextHowl.playing() && !isOneShotJingle(nextScene)) {
-        nextHowl.volume(this.bgmVolume);
-        nextHowl.play();
-      }
+    // 取消目标曲目自身可能残留的旧淡出停止定时器，防止切走又切回时被旧定时器误停
+    this.clearFadeTimer(nextScene);
+
+    // 幂等守卫：若目标曲目已在独占播放中（例如从藏经阁切去洞府道果均属 bgm_sanctuary），仅确保其余非目标轨全部静默即可
+    if (this.playingBgmKey === nextScene && nextHowl.playing()) {
+      nextHowl.volume(this.bgmVolume);
       return;
     }
 
-    // 淡出上一场景在播音轨（560ms 线性归零后挂起暂停，释放混音通道且保留播放游标）
-    const token = ++this.bgmSwitchToken;
-    const prevKey = this.playingBgmKey;
-    if (prevKey && prevKey !== nextScene) {
-      const prevHowl = this.bgmPool.get(prevKey);
-      if (prevHowl && prevHowl.playing()) {
-        prevHowl.fade(prevHowl.volume(), 0, 560);
-        setTimeout(() => {
-          if (this.bgmSwitchToken === token && this.playingBgmKey !== prevKey) {
-            prevHowl.pause();
+    this.playingBgmKey = nextScene;
+
+    // 遍历整个 bgmPool 强制收缴所有非目标音轨：
+    // 1. 若某非目标音轨尚处于异步解码中（state() === 'loading'）或未在播放，立即调用 stop() 清空其待播队列，防止 50ms 解码完成后突然冒出来混音！
+    // 2. 若某非目标音轨正在发声，用独立单轨定时器在 420ms 柔和淡出后无条件 stop()（只要此刻 playingBgmKey 仍不是它）。
+    for (const [key, howl] of this.bgmPool.entries()) {
+      if (key === nextScene) continue;
+      this.clearFadeTimer(key);
+      if (howl.playing()) {
+        howl.fade(howl.volume(), 0, 420);
+        const timer = setTimeout(() => {
+          this.fadeTimers.delete(key);
+          if (this.playingBgmKey !== key) {
+            howl.stop();
           }
-        }, 590);
+        }, 450);
+        this.fadeTimers.set(key, timer);
+      } else {
+        howl.stop();
       }
     }
 
-    this.playingBgmKey = nextScene;
-    // 终局胜负结算短乐章（jingle_victory / jingle_defeat）从头完整单次奏响；循环 BGM 则从 0 音量 650ms 柔和渐入
+    // 终局胜负结算短乐章（jingle_victory / jingle_defeat）从头完整单次奏响；循环 BGM 则从 0 音量 580ms 柔和渐入
     if (isOneShotJingle(nextScene)) {
       nextHowl.stop();
       nextHowl.volume(this.bgmVolume);
@@ -358,7 +380,7 @@ class XianxiaAudioBus {
       if (!nextHowl.playing()) {
         nextHowl.play();
       }
-      nextHowl.fade(0, this.bgmVolume, 650);
+      nextHowl.fade(0, this.bgmVolume, 580);
     }
   }
 
@@ -400,11 +422,9 @@ class XianxiaAudioBus {
       this.playingBgmKey = null;
       this.transitionToScene(this.desiredBgmScene);
     } else {
-      this.bgmSwitchToken++;
+      this.clearFadeTimer();
       for (const howl of this.bgmPool.values()) {
-        if (howl.playing()) {
-          howl.pause();
-        }
+        howl.stop();
       }
       this.playingBgmKey = null;
     }
@@ -458,8 +478,9 @@ class XianxiaAudioBus {
       this.bgmEnabled = cfg.bgmEnabled;
       this.bindUserGestureUnlock();
       if (!cfg.bgmEnabled) {
+        this.clearFadeTimer();
         for (const howl of this.bgmPool.values()) {
-          if (howl.playing()) howl.pause();
+          howl.stop();
         }
         this.playingBgmKey = null;
       } else if (this.gestureUnlocked) {

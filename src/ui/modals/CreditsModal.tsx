@@ -36,10 +36,10 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ locale, onClose }) =
         {/* 顶部鎏金版本抬头与东方仙侠桌游核心定位副标题 */}
         <div>
           <div style={{ fontSize: 'calc(12.5 * var(--u))', color: '#facc15', letterSpacing: 2 }}>
-            ASCEND TO NASCENT SOUL · STEAM COMMERCIAL EDITION
+            FIRST STEP TO IMMORTALITY · STEAM COMMERCIAL EDITION
           </div>
           <h2 style={{ margin: '6px 0 4px', color: '#fffbeb', fontFamily: 'var(--font-serif)' }}>
-            《问鼎元婴》v0.3.0 · 鸣谢名录
+            《修仙第一步》v0.3.3 · 鸣谢名录
           </h2>
           <div style={{ fontSize: 'calc(13 * var(--u))', color: 'var(--text-secondary)' }}>
             {isZh
@@ -69,8 +69,8 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ locale, onClose }) =
             </strong>
             <div style={{ color: 'var(--text-secondary)' }}>
               {isZh
-                ? '16 格周天星宿内外双环 · 四期九阶破境追赶 · 六大修仙流派 Lv3 双分支 · 158 张零废牌 PnP 实体配表体系'
-                : '16-Node Dual-Ring Star Board · 9-Tier Breakthrough · 6 Lineages Dual-Branch · 158-Card PnP System'}
+                ? '16 格周天星宿内外双环 · 七大境二十一阶厚积薄发连破 · 六大修仙流派双分支 · 158 张零废牌实体配表体系'
+                : '16-Node Dual-Ring Star Board · 7-Realm 21-Stage Burst Breakthrough · 6 Lineages Dual-Branch · 158-Card System'}
             </div>
           </div>
 
@@ -102,8 +102,8 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ locale, onClose }) =
             </strong>
             <div style={{ color: 'var(--text-secondary)' }}>
               {isZh
-                ? '感谢每一位参与试玩调优、提出宝贵玩法博弈建议的修仙桌游道友！愿诸君早证大道，问鼎元婴！'
-                : 'Heartfelt thanks to every playtester and tabletop cultivator! May you ascend to the Nascent Soul!'}
+                ? '感谢每一位参与试玩调优、提出宝贵玩法博弈建议的修仙桌游道友！愿诸君迈好修仙第一步，踏破问鼎大道飞升！'
+                : 'Heartfelt thanks to every playtester and tabletop cultivator! May your First Step lead to Grand Ascension!'}
             </div>
           </div>
         </div>
