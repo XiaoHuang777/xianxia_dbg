@@ -13,6 +13,9 @@ import { SteamPlatformBridge } from './steam-bridge';
 
 // 为 Steam Overlay 帧缓冲注入开启 GPU 光栅化兼容开关，并在 app.whenReady() 之前提前注册 Overlay 钩子（传入 true 禁用每帧 60FPS 空转重绘，守住静止期 0% GPU 契约）
 app.commandLine.appendSwitch('enable-gpu-rasterization');
+// 新版联机只连接项目自有公网中继；强制直连可避免 Windows 系统代理
+// （如 Clash 等 127.0.0.1 代理）拦截 ws:// WebSocket 握手导致大厅连接失败。
+app.commandLine.appendSwitch('no-proxy-server');
 SteamPlatformBridge.enableSteamOverlayBeforeReady();
 
 let mainWindow: BrowserWindow | null = null;
